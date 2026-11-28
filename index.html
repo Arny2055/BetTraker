@@ -8494,6 +8494,16 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 if (!groups.has(league)) groups.set(league, []);
                 groups.get(league).push(item);
             });
+            // La cantidad de partidos ya disputados de la liga es informativa:
+            // una muestra menor de 15 se marca como "MUESTRA POBRE", pero nunca
+            // excluye partidos pendientes que ya superaron los demás filtros A1.
+            const settledMatchesByLeague = new Map();
+            (Array.isArray(modelPredictionRecords) ? modelPredictionRecords : [])
+                .filter(record => record && record.status === 'SETTLED')
+                .forEach(record => {
+                    const leagueKey = normalizePoissonLeague(record.league || 'Sin competición');
+                    settledMatchesByLeague.set(leagueKey, (settledMatchesByLeague.get(leagueKey) || 0) + 1);
+                });
             if (countEl) countEl.textContent = String(eligibleRecords.length);
             if (leaguesEl) leaguesEl.textContent = String(groups.size);
             if (notice) notice.textContent = eligibleRecords.length
@@ -8506,10 +8516,13 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const esc = value => escapeModelPredictionHtml(String(value ?? ''));
             const pct = value => `${(value * 100).toFixed(1)}%`;
             const signedPp = value => `${value > 0 ? '+' : ''}${(value * 100).toFixed(1)} pp`;
-            root.innerHTML = Array.from(groups.entries()).sort((a,b)=>a[0].localeCompare(b[0])).map(([league, items], index) => `
+            root.innerHTML = Array.from(groups.entries()).sort((a,b)=>a[0].localeCompare(b[0])).map(([league, items], index) => {
+                const leaguePlayedCount = settledMatchesByLeague.get(normalizePoissonLeague(league)) || 0;
+                const poorSample = leaguePlayedCount < 15;
+                return `
                 <details class="rounded-xl border border-slate-700/80 bg-slate-950/45 overflow-hidden" ${index===0?'open':''}>
                     <summary class="cursor-pointer list-none flex items-center justify-between gap-2 px-3 py-3 bg-slate-900/80">
-                        <span class="min-w-0"><b class="block text-[11px] text-white truncate">${esc(league)}</b><small class="text-[8px] text-slate-400">${items.length} partido(s) que cumplen ±2.0 pp</small></span>
+                        <span class="min-w-0"><b class="block text-[11px] text-white truncate">${esc(league)}</b><small class="text-[8px] text-slate-400">${items.length} partido(s) que cumplen ±2.0 pp · ${leaguePlayedCount} disputados ${poorSample ? '· MUESTRA POBRE' : ''}</small></span>
                         <span class="text-[9px] font-black text-amber-200 border border-amber-500/30 bg-amber-500/10 rounded-lg px-2 py-1">VER PARTIDOS <i class="fa-solid fa-chevron-down ml-1"></i></span>
                     </summary>
                     <div class="p-2 space-y-2">${items.map(({record, markets:m, eligibleKeys}) => {
@@ -8543,7 +8556,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                         </article>`;
                     }).join('')}</div>
                 </details>
-            `).join('');
+            `;
+            }).join('');
         }
 
         // Puntuación integral del preselector. Es una capa de ranking:
