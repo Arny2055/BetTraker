@@ -8255,6 +8255,40 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         }
 
 
+        // Rachas recientes por equipo: usa únicamente partidos A1 resueltos en la bitácora.
+        // No modifica resultados, probabilidades ni estados; muestra la secuencia vigente.
+        function getA1TeamMarketStreaks(teamName) {
+            const teamKey = normalizeTeamKey(String(teamName || ''));
+            if (!teamKey) return null;
+            const matches = (Array.isArray(modelPredictionRecords) ? modelPredictionRecords : [])
+                .filter(r => r && r.status === 'SETTLED' &&
+                    Number.isInteger(Number(r.actualHomeGoals)) && Number.isInteger(Number(r.actualAwayGoals)) &&
+                    (normalizeTeamKey(String(r.home || '')) === teamKey || normalizeTeamKey(String(r.away || '')) === teamKey))
+                .sort((a, b) => {
+                    const dateA = Date.parse(String(a.matchDate || '').slice(0,10)) || Date.parse(a.settledAt || a.analyzedAt || '') || 0;
+                    const dateB = Date.parse(String(b.matchDate || '').slice(0,10)) || Date.parse(b.settledAt || b.analyzedAt || '') || 0;
+                    if (dateB !== dateA) return dateB - dateA;
+                    return String(b.kickoff || '').localeCompare(String(a.kickoff || ''));
+                });
+            if (!matches.length) return null;
+            const outcomes = matches.map(r => {
+                const homeGoals = Number(r.actualHomeGoals), awayGoals = Number(r.actualAwayGoals);
+                const total = homeGoals + awayGoals;
+                const bothScored = homeGoals > 0 && awayGoals > 0;
+                return { ou: total >= 3 ? 'OVER 2.5' : 'UNDER 2.5', btts: bothScored ? 'BTTS SÍ' : 'BTTS NO' };
+            });
+            const streak = key => {
+                const label = outcomes[0][key];
+                let count = 0;
+                for (const outcome of outcomes) {
+                    if (outcome[key] !== label) break;
+                    count++;
+                }
+                return { label, count };
+            };
+            return { ou: streak('ou'), btts: streak('btts'), matches: matches.length };
+        }
+
         // ============================================================
         // ÁREA 1 → BITÁCORA: mercados OU 2.5 y BTTS desde Poisson geométrico.
         // Lee exclusivamente registros pendientes; no altera sus datos ni estados.
@@ -8529,6 +8563,14 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                         const matchId = esc(record.id);
                         const matchName = `${esc(record.home || 'Local')} vs ${esc(record.away || 'Visitante')}`;
                         const dateLine = `${esc(record.matchDate || 'Fecha no disponible')}${record.kickoff ? ' · '+esc(record.kickoff) : ''}`;
+                        const homeStreak = getA1TeamMarketStreaks(record.home);
+                        const awayStreak = getA1TeamMarketStreaks(record.away);
+                        const streakLine = (team, data) => {
+                            if (!data) return `<div class="text-[7px] text-slate-500">${esc(team)}: sin historial resuelto</div>`;
+                            const ouTone = data.ou.label === 'OVER 2.5' ? 'text-emerald-300' : 'text-slate-300';
+                            const bttsTone = data.btts.label === 'BTTS SÍ' ? 'text-amber-200' : 'text-slate-300';
+                            return `<div class="rounded-md bg-slate-950/70 border border-slate-800 px-2 py-1.5"><b class="block text-[8px] text-white mb-1">${esc(team)}</b><div class="flex flex-wrap gap-x-3 gap-y-1 text-[7px]"><span class="${ouTone}">${data.ou.label}: <b>${data.ou.count} seg.</b></span><span class="${bttsTone}">${data.btts.label}: <b>${data.btts.count} seg.</b></span><span class="text-slate-500">${data.matches} PJ en bitácora</span></div></div>`;
+                        };
                         const card = (key,label,prob,color) => {
                             const fairOdds = Number(prob) > 0 ? (1 / Number(prob)) : null;
                             const calibration = m.calibration[key] || {};
@@ -8552,6 +8594,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                         ].filter(([key]) => eligibleKeys.includes(key)).map(([key,label,prob,color]) => card(key,label,prob,color)).join('');
                         return `<article class="rounded-xl border border-slate-700/70 bg-slate-950/55 p-2.5">
                             <div class="flex items-start justify-between gap-2 mb-2"><div class="min-w-0"><b class="block text-[10px] text-white break-words">${matchName}</b><span class="text-[8px] text-slate-500">${dateLine}</span></div><span class="shrink-0 text-[8px] font-black text-cyan-200">λ ${m.lambdaHome.toFixed(2)} / ${m.lambdaAway.toFixed(2)}</span></div>
+                            <div class="mb-2 rounded-lg border border-slate-800 bg-slate-900/50 p-2"><div class="text-[8px] uppercase tracking-wide text-cyan-200 font-black mb-1.5"><i class="fa-solid fa-fire mr-1"></i>RACHAS RECIENTES · BITÁCORA A1</div><div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">${streakLine(record.home,homeStreak)}${streakLine(record.away,awayStreak)}</div></div>
                             <div class="grid grid-cols-2 gap-2">${marketCards}</div>
                         </article>`;
                     }).join('')}</div>
