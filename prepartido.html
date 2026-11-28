@@ -705,6 +705,49 @@
         </div>
       </div>
 
+      <!-- Filtros independientes por rango de probabilidad -->
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mt-3 pt-3 border-t border-[#172036]">
+        <div class="rounded-lg border border-sky-500/20 bg-[#080f1d] p-2.5">
+          <div class="text-[10px] font-extrabold uppercase tracking-wider text-sky-300 mb-2">Rango de probabilidad · 1X2</div>
+          <div class="grid grid-cols-2 gap-2">
+            <label class="text-[10px] text-slate-400">Mínimo (%)
+              <input id="prob1x2Min" type="number" min="0" max="100" step="0.1" placeholder="0" oninput="renderBoard()" class="w-full mt-1 bg-[#060a14] border border-[#1f2d47] focus:border-sky-400 rounded-md px-2.5 py-2 text-xs text-white outline-none">
+            </label>
+            <label class="text-[10px] text-slate-400">Máximo (%)
+              <input id="prob1x2Max" type="number" min="0" max="100" step="0.1" placeholder="100" oninput="renderBoard()" class="w-full mt-1 bg-[#060a14] border border-[#1f2d47] focus:border-sky-400 rounded-md px-2.5 py-2 text-xs text-white outline-none">
+            </label>
+          </div>
+          <p class="text-[9px] text-slate-500 mt-1">Local, empate o visita: cualquiera dentro del rango.</p>
+          <p id="prob1x2Error" class="hidden text-[10px] text-rose-400 mt-1">El mínimo no puede superar el máximo.</p>
+        </div>
+        <div class="rounded-lg border border-amber-500/20 bg-[#080f1d] p-2.5">
+          <div class="text-[10px] font-extrabold uppercase tracking-wider text-amber-300 mb-2">Rango de probabilidad · Over / Under 2.5</div>
+          <div class="grid grid-cols-2 gap-2">
+            <label class="text-[10px] text-slate-400">Mínimo (%)
+              <input id="probOuMin" type="number" min="0" max="100" step="0.1" placeholder="0" oninput="renderBoard()" class="w-full mt-1 bg-[#060a14] border border-[#1f2d47] focus:border-amber-400 rounded-md px-2.5 py-2 text-xs text-white outline-none">
+            </label>
+            <label class="text-[10px] text-slate-400">Máximo (%)
+              <input id="probOuMax" type="number" min="0" max="100" step="0.1" placeholder="100" oninput="renderBoard()" class="w-full mt-1 bg-[#060a14] border border-[#1f2d47] focus:border-amber-400 rounded-md px-2.5 py-2 text-xs text-white outline-none">
+            </label>
+          </div>
+          <p class="text-[9px] text-slate-500 mt-1">Over o Under 2.5: cualquiera dentro del rango.</p>
+          <p id="probOuError" class="hidden text-[10px] text-rose-400 mt-1">El mínimo no puede superar el máximo.</p>
+        </div>
+        <div class="rounded-lg border border-emerald-500/20 bg-[#080f1d] p-2.5">
+          <div class="text-[10px] font-extrabold uppercase tracking-wider text-emerald-300 mb-2">Rango de probabilidad · BTTS</div>
+          <div class="grid grid-cols-2 gap-2">
+            <label class="text-[10px] text-slate-400">Mínimo (%)
+              <input id="probBttsMin" type="number" min="0" max="100" step="0.1" placeholder="0" oninput="renderBoard()" class="w-full mt-1 bg-[#060a14] border border-[#1f2d47] focus:border-emerald-400 rounded-md px-2.5 py-2 text-xs text-white outline-none">
+            </label>
+            <label class="text-[10px] text-slate-400">Máximo (%)
+              <input id="probBttsMax" type="number" min="0" max="100" step="0.1" placeholder="100" oninput="renderBoard()" class="w-full mt-1 bg-[#060a14] border border-[#1f2d47] focus:border-emerald-400 rounded-md px-2.5 py-2 text-xs text-white outline-none">
+            </label>
+          </div>
+          <p class="text-[9px] text-slate-500 mt-1">BTTS Sí o BTTS No: cualquiera dentro del rango.</p>
+          <p id="probBttsError" class="hidden text-[10px] text-rose-400 mt-1">El mínimo no puede superar el máximo.</p>
+        </div>
+      </div>
+
       <div class="flex flex-wrap items-center justify-between gap-3 mt-3 pt-3 border-t border-[#172036]">
         <div class="flex flex-wrap items-center gap-2 text-[11px] font-mono font-bold">
           <span class="text-[10.5px] font-sans font-bold uppercase tracking-wider text-slate-400 mr-1">Foco de mercado:</span>
@@ -823,6 +866,9 @@
       document.getElementById('statusFilter').value = 'all';
       document.getElementById('leagueFilter').value = '';
       document.getElementById('dateFilter').value = '';
+      ['prob1x2Min', 'prob1x2Max', 'probOuMin', 'probOuMax', 'probBttsMin', 'probBttsMax'].forEach(id => {
+        document.getElementById(id).value = '';
+      });
       setMarketFocus('all');
     }
 
@@ -1056,7 +1102,33 @@
       </article>`;
     }
 
+    function readProbabilityRange(minId, maxId, errorId) {
+      const minRaw = document.getElementById(minId).value.trim();
+      const maxRaw = document.getElementById(maxId).value.trim();
+      const min = minRaw === '' ? null : Number(minRaw);
+      const max = maxRaw === '' ? null : Number(maxRaw);
+      const invalid = (min !== null && (!Number.isFinite(min) || min < 0 || min > 100)) ||
+        (max !== null && (!Number.isFinite(max) || max < 0 || max > 100)) ||
+        (min !== null && max !== null && min > max);
+      document.getElementById(errorId).classList.toggle('hidden', !invalid);
+      return { min, max, active: min !== null || max !== null, invalid };
+    }
+
+    function probabilityInRange(values, range) {
+      if (!range.active) return true;
+      if (range.invalid) return true; // Un rango inválido no elimina partidos; se muestra aviso.
+      return values.some(value => {
+        if (value === null || value === undefined || !Number.isFinite(Number(value))) return false;
+        const percent = Number(value) * 100;
+        return (range.min === null || percent >= range.min) &&
+          (range.max === null || percent <= range.max);
+      });
+    }
+
     function renderBoard() {
+      const range1x2 = readProbabilityRange('prob1x2Min', 'prob1x2Max', 'prob1x2Error');
+      const rangeOu = readProbabilityRange('probOuMin', 'probOuMax', 'probOuError');
+      const rangeBtts = readProbabilityRange('probBttsMin', 'probBttsMax', 'probBttsError');
       let q = norm(document.getElementById('searchInput').value),
           statusMode = document.getElementById('statusFilter').value,
           league = document.getElementById('leagueFilter').value,
@@ -1073,6 +1145,13 @@
           if (statusMode === 'settled' && !settled) return false;
           if (league && (r.league || 'Sin liga') !== league) return false;
           if (q && !norm([r.home, r.away, r.league].join(' ')).includes(q)) return false;
+
+          const p = r.probabilities || {};
+          // OR dentro de cada mercado (cualquier selección puede coincidir)
+          // y AND entre mercados cuando se configuran varios rangos.
+          if (!probabilityInRange([p.homeWin, p.draw, p.awayWin], range1x2)) return false;
+          if (!probabilityInRange([p.over25, p.under25], rangeOu)) return false;
+          if (!probabilityInRange([p.bttsYes, p.bttsNo], rangeBtts)) return false;
 
           // Los filtros de fecha solo acotan los resueltos. Los pendientes
           // permanecen visibles aunque la fecha seleccionada sea otra.
