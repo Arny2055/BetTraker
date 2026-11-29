@@ -500,6 +500,30 @@
                     </div>
                     <button type="button" onclick="renderA1PendingMarkets()" class="shrink-0 text-[9px] font-black bg-amber-500/10 border border-amber-400/30 text-amber-200 rounded-lg px-2.5 py-2"><i class="fa-solid fa-rotate mr-1"></i>ACTUALIZAR</button>
                 </div>
+                <details id="a1PendingRulesPanel" class="rounded-xl border border-amber-500/25 bg-slate-950/55 overflow-hidden">
+                    <summary class="cursor-pointer list-none flex items-center justify-between gap-2 px-3 py-2.5 text-[10px] font-black text-amber-200">
+                        <span><i class="fa-solid fa-sliders mr-1.5"></i>CONFIGURAR REGLAS DE SELECCIÓN</span>
+                        <i class="fa-solid fa-chevron-down text-amber-300"></i>
+                    </summary>
+                    <div class="p-3 pt-1 space-y-3">
+                        <label class="flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-900/70 p-2">
+                            <span class="text-[9px] text-slate-200 font-bold">Exigir calibración Platt validada</span>
+                            <input id="a1RuleRequirePlatt" type="checkbox" checked class="accent-amber-400 w-4 h-4">
+                        </label>
+                        <div class="grid grid-cols-2 gap-2">
+                            <label class="text-[8px] text-slate-400 font-bold">AJUSTE MÍNIMO (pp)<input id="a1RuleMinAdjustment" type="number" step="0.1" value="-2" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-2 text-xs font-black text-white"></label>
+                            <label class="text-[8px] text-slate-400 font-bold">AJUSTE MÁXIMO (pp)<input id="a1RuleMaxAdjustment" type="number" step="0.1" value="2" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-2 text-xs font-black text-white"></label>
+                            <label class="text-[8px] text-slate-400 font-bold">MÍNIMO DE OBSERVACIONES<input id="a1RuleMinCount" type="number" min="1" step="1" value="15" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-2 text-xs font-black text-white"></label>
+                            <label class="text-[8px] text-slate-400 font-bold">MÍNIMO DE ACIERTOS<input id="a1RuleMinWins" type="number" min="0" step="1" value="5" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-2 text-xs font-black text-white"></label>
+                            <label class="text-[8px] text-slate-400 font-bold col-span-2">MÍNIMO DE FALLOS<input id="a1RuleMinLosses" type="number" min="0" step="1" value="5" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-2 text-xs font-black text-white"></label>
+                        </div>
+                        <div class="flex gap-2">
+                            <button type="button" onclick="saveA1PendingRules()" class="flex-1 rounded-lg bg-amber-500/15 border border-amber-400/40 text-amber-200 text-[9px] font-black py-2.5"><i class="fa-solid fa-floppy-disk mr-1"></i>GUARDAR REGLAS</button>
+                            <button type="button" onclick="resetA1PendingRules()" class="rounded-lg bg-slate-800 border border-slate-700 text-slate-300 text-[9px] font-black px-3 py-2.5">RESTABLECER</button>
+                        </div>
+                        <p class="text-[8px] leading-relaxed text-slate-500">Los cambios afectan únicamente qué partidos y mercados aparecen en esta sección. No modifican el historial, las probabilidades originales ni los resultados liquidados. Se guardan en este dispositivo.</p>
+                    </div>
+                </details>
                 <div class="grid grid-cols-2 gap-2">
                     <div class="rounded-xl bg-slate-950/70 border border-slate-800 p-2 text-center"><span class="block text-[8px] text-slate-500 font-bold">PARTIDOS PENDIENTES</span><b id="a1PendingMarketsCount" class="block text-lg text-amber-200 tabular-nums">0</b></div>
                     <div class="rounded-xl bg-slate-950/70 border border-slate-800 p-2 text-center"><span class="block text-[8px] text-slate-500 font-bold">LIGAS</span><b id="a1PendingMarketsLeagues" class="block text-lg text-cyan-200 tabular-nums">0</b></div>
@@ -6872,7 +6896,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                     ? Math.max(0, (now - getModelPredictionCalibrationTimestamp(row)) / 86400000) : null }));
         }
 
-        function fitPoissonMarketModel(rows) {
+        function fitPoissonMarketModel(rows, minimums = {}) {
             const samples = (rows || [])
                 .filter(row => row.is_parlay !== true && row.is_parlay !== 'true' &&
                     (row.status === 'WON' || row.status === 'LOST'))
@@ -6889,7 +6913,10 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 ? (weightTotal * weightTotal) / samples.reduce((sum, sample) => sum + sample.sampleWeight * sample.sampleWeight, 0)
                 : 0;
 
-            if (samples.length < 15 || wins < 5 || losses < 5) {
+            const minCount = Math.max(1, Number(minimums.minCount ?? 15));
+            const minWins = Math.max(0, Number(minimums.minWins ?? 5));
+            const minLosses = Math.max(0, Number(minimums.minLosses ?? 5));
+            if (samples.length < minCount || wins < minWins || losses < minLosses) {
                 return { ready: false, count: samples.length, effectiveCount, wins, losses, a: 0, b: 1 };
             }
 
@@ -8290,6 +8317,63 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         }
 
         // ============================================================
+        // ÁREA 1 → REGLAS CONFIGURABLES DE PARTIDOS PENDIENTES.
+        // Los valores predeterminados reproducen el filtro original Platt ±2 pp,
+        // con mínimo 15 observaciones, 5 aciertos y 5 fallos.
+        // ============================================================
+        const A1_PENDING_RULES_KEY = 'betags_a1_pending_rules_v1';
+        const A1_PENDING_RULES_DEFAULTS = Object.freeze({
+            requirePlatt: true, minAdjustmentPp: -2, maxAdjustmentPp: 2,
+            minCount: 15, minWins: 5, minLosses: 5
+        });
+        let a1PendingRules = { ...A1_PENDING_RULES_DEFAULTS };
+
+        function loadA1PendingRules() {
+            try {
+                const saved = JSON.parse(localStorage.getItem(A1_PENDING_RULES_KEY) || 'null');
+                if (saved && typeof saved === 'object') a1PendingRules = { ...A1_PENDING_RULES_DEFAULTS, ...saved };
+            } catch (error) { console.warn('No se pudieron cargar las reglas A1:', error); }
+            const ids = {
+                requirePlatt:'a1RuleRequirePlatt', minAdjustmentPp:'a1RuleMinAdjustment',
+                maxAdjustmentPp:'a1RuleMaxAdjustment', minCount:'a1RuleMinCount',
+                minWins:'a1RuleMinWins', minLosses:'a1RuleMinLosses'
+            };
+            Object.entries(ids).forEach(([key,id]) => {
+                const el = document.getElementById(id);
+                if (el) el.type === 'checkbox' ? el.checked = !!a1PendingRules[key] : el.value = a1PendingRules[key];
+            });
+        }
+
+        function saveA1PendingRules() {
+            const number = id => Number(document.getElementById(id)?.value);
+            const minAdjustmentPp = number('a1RuleMinAdjustment');
+            const maxAdjustmentPp = number('a1RuleMaxAdjustment');
+            const minCount = Math.max(1, Math.floor(number('a1RuleMinCount')));
+            const minWins = Math.max(0, Math.floor(number('a1RuleMinWins')));
+            const minLosses = Math.max(0, Math.floor(number('a1RuleMinLosses')));
+            if (![minAdjustmentPp,maxAdjustmentPp,minCount,minWins,minLosses].every(Number.isFinite) || minAdjustmentPp > maxAdjustmentPp) {
+                showToast('Revisa las reglas: los valores deben ser válidos y el ajuste mínimo no puede superar al máximo.');
+                return;
+            }
+            a1PendingRules = {
+                requirePlatt: !!document.getElementById('a1RuleRequirePlatt')?.checked,
+                minAdjustmentPp, maxAdjustmentPp, minCount, minWins, minLosses
+            };
+            try { localStorage.setItem(A1_PENDING_RULES_KEY, JSON.stringify(a1PendingRules)); }
+            catch (error) { console.warn('No se pudieron guardar las reglas A1:', error); showToast('No se pudieron guardar las reglas en este dispositivo.'); return; }
+            showToast('Reglas de partidos pendientes A1 guardadas.');
+            renderA1PendingMarkets();
+        }
+
+        function resetA1PendingRules() {
+            a1PendingRules = { ...A1_PENDING_RULES_DEFAULTS };
+            try { localStorage.removeItem(A1_PENDING_RULES_KEY); } catch (error) { console.warn(error); }
+            loadA1PendingRules();
+            showToast('Reglas A1 restablecidas a los valores originales.');
+            renderA1PendingMarkets();
+        }
+
+        // ============================================================
         // ÁREA 1 → BITÁCORA: mercados OU 2.5 y BTTS desde Poisson geométrico.
         // Lee exclusivamente registros pendientes; no altera sus datos ni estados.
         // ============================================================
@@ -8369,7 +8453,9 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 return sum + error * error * Number(row.calibrationWeight || 0);
             }, 0) / weightTotal : null;
             const gap = Number.isFinite(observed) && Number.isFinite(meanPredicted) ? observed - meanPredicted : null;
-            const model = fitPoissonMarketModel(recentRows);
+            const model = fitPoissonMarketModel(recentRows, {
+                minCount: a1PendingRules.minCount, minWins: a1PendingRules.minWins, minLosses: a1PendingRules.minLosses
+            });
             return { rows: recentRows, count, allCount, wins, losses, effectiveCount: model.effectiveCount || 0,
                 windowLimit: MODEL_PREDICTION_CALIBRATION_WINDOW, halfLifeDays: MODEL_PREDICTION_CALIBRATION_HALF_LIFE_DAYS,
                 meanPredicted, observed, gap, brier, model };
@@ -8387,8 +8473,10 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const result = { ...original, original: { ...original }, calibration: {} };
             Object.entries(definitions).forEach(([key, definition]) => {
                 const history = buildA1GeometricPendingSelectionHistory(record.league, definition.market, definition.selection);
-                const valid = history.count >= 15 && history.wins >= 5 && history.losses >= 5 &&
-                    !!history.model?.ready && Number.isFinite(history.brier) && Number.isFinite(history.gap);
+                const rules = a1PendingRules || A1_PENDING_RULES_DEFAULTS;
+                const valid = history.count >= Number(rules.minCount) && history.wins >= Number(rules.minWins) &&
+                    history.losses >= Number(rules.minLosses) && !!history.model?.ready &&
+                    Number.isFinite(history.brier) && Number.isFinite(history.gap);
                 const rawProbability = Number(original[key]);
                 const calibratedProbability = valid
                     ? Math.max(0.000001, Math.min(0.999999,
@@ -8501,9 +8589,11 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 return;
             }
 
-            // Filtro de visualización: solo selecciones con Platt validado y ajuste absoluto <= 2 pp.
+            // Filtro de visualización configurable por el usuario.
             // No modifica registros, probabilidades, estados ni datos guardados.
-            const A1_PLATT_MAX_ADJUSTMENT = 0.02;
+            const rules = a1PendingRules || A1_PENDING_RULES_DEFAULTS;
+            const minAdjustment = Number(rules.minAdjustmentPp) / 100;
+            const maxAdjustment = Number(rules.maxAdjustmentPp) / 100;
             const pending = (Array.isArray(modelPredictionRecords) ? modelPredictionRecords : [])
                 .filter(record => record && record.status !== 'SETTLED' && record.inputs &&
                     ['homeGF','homeGA','awayGF','awayGA'].every(key => Number.isFinite(Number(record.inputs[key]))))
@@ -8515,9 +8605,10 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 if (!markets) return null;
                 const eligibleKeys = ['over25','under25','bttsYes','bttsNo'].filter(key => {
                     const calibration = markets.calibration && markets.calibration[key];
-                    if (!calibration || calibration.active !== true) return false;
+                    if (!calibration) return false;
+                    if (rules.requirePlatt && calibration.active !== true) return false;
                     const adjustment = Number(calibration.calibratedProbability) - Number(calibration.rawProbability);
-                    return Number.isFinite(adjustment) && Math.abs(adjustment) <= A1_PLATT_MAX_ADJUSTMENT + 1e-12;
+                    return Number.isFinite(adjustment) && adjustment >= minAdjustment - 1e-12 && adjustment <= maxAdjustment + 1e-12;
                 });
                 return eligibleKeys.length ? { record, markets, eligibleKeys } : null;
             }).filter(Boolean);
@@ -8540,11 +8631,12 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 });
             if (countEl) countEl.textContent = String(eligibleRecords.length);
             if (leaguesEl) leaguesEl.textContent = String(groups.size);
+            const ruleSummary = `${rules.requirePlatt ? 'Platt validado' : 'Platt opcional'} · ajuste ${Number(rules.minAdjustmentPp).toFixed(1)} a ${Number(rules.maxAdjustmentPp).toFixed(1)} pp · muestra ${rules.minCount}/${rules.minWins} aciertos/${rules.minLosses} fallos`;
             if (notice) notice.textContent = eligibleRecords.length
-                ? `${eligibleRecords.length} partidos en ${groups.size} ligas cumplen Platt validado con ajuste entre −2.0 y +2.0 pp. Solo se muestran los mercados que pasan el filtro.`
-                : 'No hay partidos pendientes con Platt validado y al menos un mercado cuyo ajuste esté entre −2.0 y +2.0 pp.';
+                ? `${eligibleRecords.length} partidos en ${groups.size} ligas cumplen las reglas actuales (${ruleSummary}). Solo se muestran los mercados que pasan el filtro.`
+                : `No hay partidos pendientes que cumplan las reglas actuales (${ruleSummary}). Los registros permanecen guardados.`;
             if (!eligibleRecords.length) {
-                root.innerHTML = '<p class="text-[9px] text-slate-500 text-center py-4">No hay partidos que cumplan el filtro Platt ±2.0 pp. Los partidos sin muestra validada o con ajustes fuera del umbral permanecen guardados, pero no se muestran aquí.</p>';
+                root.innerHTML = '<p class="text-[9px] text-slate-500 text-center py-4">Ningún partido cumple las reglas configuradas. Los partidos y sus datos permanecen guardados; modifica los criterios o restablece los valores originales.</p>';
                 return;
             }
             const esc = value => escapeModelPredictionHtml(String(value ?? ''));
@@ -8575,7 +8667,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                             const fairOdds = Number(prob) > 0 ? (1 / Number(prob)) : null;
                             const calibration = m.calibration[key] || {};
                             const adjustment = Number(calibration.calibratedProbability) - Number(calibration.rawProbability);
-                            const calibrationLine = `<div class="mt-1 text-[8px] text-cyan-200">Platt Área 1: ${pct(calibration.calibratedProbability)} · Original: ${pct(calibration.rawProbability)} · ${signedPp(adjustment)} ajuste</div><div class="text-[7px] text-cyan-300/70">Fuente: Área 1 · ${calibration.count}/${calibration.allCount} recientes · N efectivo ${Number(calibration.effectiveCount || 0).toFixed(1)} · ventana ${calibration.windowLimit} · vida media ${calibration.halfLifeDays} días</div>`;
+                            const calibrationLine = `<div class="mt-1 text-[8px] text-cyan-200">${calibration.active ? 'Platt Área 1' : 'Poisson original (Platt no activo)'}: ${pct(calibration.calibratedProbability)} · Original: ${pct(calibration.rawProbability)} · ${signedPp(adjustment)} ajuste</div><div class="text-[7px] text-cyan-300/70">Fuente: Área 1 · ${calibration.count}/${calibration.allCount} recientes · N efectivo ${Number(calibration.effectiveCount || 0).toFixed(1)} · ventana ${calibration.windowLimit} · vida media ${calibration.halfLifeDays} días</div>`;
                             return `<div class="rounded-lg border border-slate-800 bg-slate-900/80 p-2">
                             <div class="flex items-center justify-between gap-1"><b class="text-[9px] ${color}">${label}</b><strong class="text-sm ${color} tabular-nums">${pct(prob)}</strong></div>
                             ${calibrationLine}
@@ -10672,5 +10764,6 @@ document.addEventListener('keydown', function(event) {
             </div>
         </div>
     </div>
+<script>window.addEventListener('DOMContentLoaded', loadA1PendingRules);</script>
 </body>
 </html>
