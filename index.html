@@ -434,6 +434,9 @@
                 <button onclick="toggleBacktestingModal(true)" class="bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 text-cyan-400 text-xs px-2 py-1.5 rounded-xl font-bold flex items-center gap-1 transition-all active:scale-95">
                     <i class="fa-solid fa-flask-vial"></i> Backtesting
                 </button>
+                <button onclick="toggleOddsBacktestModal(true)" class="bg-fuchsia-500/10 hover:bg-fuchsia-500/20 border border-fuchsia-500/30 text-fuchsia-300 text-xs px-2 py-1.5 rounded-xl font-bold flex items-center gap-1 transition-all active:scale-95">
+                    <i class="fa-solid fa-chart-column"></i> Backtesting A1
+                </button>
                 <button onclick="toggleTrackerModal(true)" class="bg-gold-500/10 hover:bg-gold-500/20 border border-gold-500/30 text-gold-400 text-xs px-2 py-1.5 rounded-xl font-bold flex items-center gap-1 transition-all active:scale-95">
                     <i class="fa-solid fa-receipt"></i> Bitácora
                 </button>
@@ -1762,6 +1765,36 @@
                     <button onclick="toggleBacktestingModal(false)" class="bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs px-4 py-1.5 rounded-xl">Cerrar</button>
                 </div>
             </div>
+        </div>
+    </div>
+
+
+    <!-- MÓDULO NUEVO E INDEPENDIENTE: BACKTESTING DE CUOTAS SOBRE PRONÓSTICOS A1 LIQUIDADOS -->
+    <div id="oddsBacktestModal" class="fixed inset-0 bg-slate-950/90 backdrop-blur-md z-[78] hidden flex items-center justify-center p-2 sm:p-4">
+        <div class="glass-card w-full max-w-6xl max-h-[96vh] rounded-2xl border border-fuchsia-500/40 flex flex-col shadow-2xl overflow-hidden">
+            <div class="p-3.5 bg-slate-900/95 border-b border-fuchsia-500/30 flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2.5"><div class="w-8 h-8 rounded-lg bg-fuchsia-500/15 border border-fuchsia-400/30 flex items-center justify-center text-fuchsia-300"><i class="fa-solid fa-chart-column"></i></div><div><h3 class="font-black text-sm text-white">Backtesting A1 · Cuotas históricas</h3><p class="text-[9px] text-slate-400">Pronósticos liquidados + cuotas pegadas + valor esperado + stake con Max DD 10%</p></div></div>
+                <button onclick="toggleOddsBacktestModal(false)" class="text-slate-400 hover:text-white p-1"><i class="fa-solid fa-xmark text-lg"></i></button>
+            </div>
+            <div class="p-3.5 space-y-3 overflow-y-auto flex-1">
+                <div class="rounded-xl border border-fuchsia-500/25 bg-fuchsia-950/15 p-3 space-y-2">
+                    <div class="flex items-center justify-between gap-2"><b class="text-[10px] text-fuchsia-200 uppercase">1 · Pega las cuotas históricas</b><span id="oddsBacktestStoredBadge" class="text-[9px] text-slate-400">Sin datos cargados</span></div>
+                    <p class="text-[9px] text-slate-400">Formato tabulado: Match, Local, Empate, Visitante, Over 2.5, Under 2.5, BTTs Yes, BTTs No. El nombre del partido debe corresponder a Local - Visitante en los pronósticos liquidados de Área 1.</p>
+                    <textarea id="oddsBacktestPaste" rows="8" spellcheck="false" placeholder="Match&#9;Local&#9;Empate&#9;Visitante&#9;Over 2.5&#9;Under 2.5&#9;BTTs Yes&#9;BTTs No&#10;Diriangén - Matagalpa&#9;1.22&#9;5.75&#9;8.50&#9;5.75&#9;8.50&#9;5.75&#9;8.50" class="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-[10px] leading-relaxed text-slate-200 font-mono focus:outline-none focus:border-fuchsia-400"></textarea>
+                    <div class="grid grid-cols-2 gap-2"><label class="text-[9px] text-slate-400 font-bold">DESDE (fecha del partido)<input id="oddsBacktestFrom" type="date" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-white"></label><label class="text-[9px] text-slate-400 font-bold">HASTA (fecha del partido)<input id="oddsBacktestTo" type="date" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-white"></label></div>
+                    <div class="grid grid-cols-2 gap-2"><label class="text-[9px] text-slate-400 font-bold">BANKROLL INICIAL ($)<input id="oddsBacktestBankroll" type="number" min="1" step="50" value="1000" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-white"></label><label class="text-[9px] text-slate-400 font-bold">MAX DRAWDOWN OBJETIVO (%)<input id="oddsBacktestTargetDD" type="number" min="0.1" max="50" step="0.5" value="10" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-white"></label></div>
+                    <div class="flex flex-wrap gap-2"><button onclick="runOddsBacktest()" class="flex-1 min-w-[150px] bg-fuchsia-500 hover:bg-fuchsia-400 text-slate-950 font-black text-[10px] py-2.5 rounded-lg"><i class="fa-solid fa-play mr-1"></i> ANALIZAR Y SIMULAR</button><button onclick="clearOddsBacktestData()" class="bg-rose-950/40 border border-rose-500/40 text-rose-300 font-black text-[10px] px-3 py-2.5 rounded-lg"><i class="fa-solid fa-trash mr-1"></i> BORRAR TODO</button></div>
+                    <p class="text-[8px] text-slate-500">Este módulo guarda sus cuotas por separado. Borrar aquí no elimina pronósticos, liquidaciones, apuestas ni datos del Backtesting anterior.</p>
+                </div>
+                <div id="oddsBacktestStatus" class="hidden rounded-lg border border-slate-700 bg-slate-900 p-2 text-[10px] text-slate-300"></div>
+                <div id="oddsBacktestSummary" class="hidden space-y-2">
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2" id="oddsBacktestKpis"></div>
+                    <div class="rounded-xl border border-slate-800 bg-slate-900/80 p-2.5 space-y-2"><div class="flex justify-between items-center"><b class="text-[10px] text-white">Selecciones con valor esperado positivo</b><span id="oddsBacktestPickCount" class="text-[9px] text-fuchsia-300"></span></div><div class="overflow-x-auto max-h-[420px]"><table class="w-full text-[9px] min-w-[760px]"><thead class="sticky top-0 bg-slate-950 text-slate-400"><tr><th class="p-2 text-left">Partido</th><th class="p-2">Mercado</th><th class="p-2">Prob. modelo</th><th class="p-2">Cuota</th><th class="p-2">EV</th><th class="p-2">Resultado</th><th class="p-2">Stake</th><th class="p-2">P/L</th></tr></thead><tbody id="oddsBacktestPicksBody" class="divide-y divide-slate-800"></tbody></table></div></div>
+                    <div class="rounded-xl border border-slate-800 bg-slate-900/80 p-2.5"><b class="text-[10px] text-white">Conciliación de partidos pegados</b><div class="overflow-x-auto max-h-52 mt-2"><table class="w-full text-[9px] min-w-[500px]"><thead class="bg-slate-950 text-slate-400"><tr><th class="p-2 text-left">Partido</th><th class="p-2">Estado de cruce</th><th class="p-2">Marcador</th><th class="p-2">Fecha</th></tr></thead><tbody id="oddsBacktestMatchesBody" class="divide-y divide-slate-800"></tbody></table></div></div>
+                    <p class="text-[8px] text-slate-500">El stake se calcula mediante simulación histórica secuencial: busca el mayor porcentaje fijo del bankroll que no supera el Max Drawdown objetivo en esta muestra. Es una estimación retrospectiva, no una garantía de drawdown futuro.</p>
+                </div>
+            </div>
+            <div class="p-3 bg-slate-900/90 border-t border-fuchsia-500/20 flex justify-end"><button onclick="toggleOddsBacktestModal(false)" class="bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs px-4 py-2 rounded-xl">Cerrar</button></div>
         </div>
     </div>
 
@@ -10830,5 +10863,64 @@ document.addEventListener('keydown', function(event) {
         </div>
     </div>
 <script>window.addEventListener('DOMContentLoaded', loadA1PendingRules);</script>
+
+<script>
+// Backtesting A1 independiente: no escribe ni modifica modelPredictionRecords.
+(function(){
+    const STORAGE_KEY='betags_odds_backtesting_a1_v1';
+    let lastOddsBacktest=null;
+    const $=id=>document.getElementById(id);
+    const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const norm=v=>String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().replace(/\s+/g,' ');
+    const money=v=>'$'+Number(v||0).toLocaleString('es-MX',{minimumFractionDigits:2,maximumFractionDigits:2});
+    const pct=v=>Number(v||0).toFixed(2)+'%';
+    function load(){try{return localStorage.getItem(STORAGE_KEY)||'';}catch(e){return '';}}
+    function store(v){try{localStorage.setItem(STORAGE_KEY,v);}catch(e){console.warn('No se pudo guardar el lote de cuotas',e);}}
+    window.toggleOddsBacktestModal=function(show){const m=$('oddsBacktestModal');if(!m)return;m.classList.toggle('hidden',!show);if(show){if(!$('oddsBacktestPaste').value)$('oddsBacktestPaste').value=load();updateBadge();}};
+    function updateBadge(){const el=$('oddsBacktestStoredBadge');if(el){const n=($('oddsBacktestPaste').value||'').trim().split(/\r?\n/).filter(Boolean).length;el.textContent=n?`${Math.max(0,n-1)} filas pegadas`:'Sin datos cargados';}}
+    $('oddsBacktestPaste')?.addEventListener('input',()=>{store($('oddsBacktestPaste').value);updateBadge();});
+    function parseOdds(text){
+        const lines=String(text||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);const rows=[],errors=[];
+        lines.forEach((line,i)=>{let c=line.includes('\t')?line.split('\t'):line.split(/[;,]/);c=c.map(x=>x.trim().replace(/^"|"$/g,''));
+            if(i===0&&/match|partido/i.test(c[0]||''))return;
+            if(c.length<8){errors.push(`Fila ${i+1}: se esperan 8 columnas y se encontraron ${c.length}.`);return;}
+            const match=c[0];const odds=c.slice(1,8).map(x=>Number(String(x).replace(',','.')));
+            if(!match||odds.some(x=>!Number.isFinite(x)||x<=1)){errors.push(`Fila ${i+1}: partido o cuota inválida (todas las cuotas deben ser mayores que 1.00).`);return;}
+            const sep=match.split(/\s+(?:-|–|—)\s+/);if(sep.length!==2){errors.push(`Fila ${i+1}: usa el formato Local - Visitante en Match.`);return;}
+            rows.push({match,home:sep[0].trim(),away:sep[1].trim(),odds,sourceRow:i+1});
+        });return {rows,errors};
+    }
+    function getSettled(){return (typeof modelPredictionRecords!=='undefined'&&Array.isArray(modelPredictionRecords)?modelPredictionRecords:[]).filter(r=>String(r?.status||'').toUpperCase()==='SETTLED'&&Number.isInteger(Number(r.actualHomeGoals))&&Number.isInteger(Number(r.actualAwayGoals))&&r.probabilities);}
+    function recordDate(r){return /^\d{4}-\d{2}-\d{2}$/.test(String(r.matchDate||''))?String(r.matchDate):String(r.settledAt||r.analyzedAt||'').slice(0,10);}
+    function matchRecord(row,settled,from,to){const candidates=settled.filter(r=>norm(r.home)===norm(row.home)&&norm(r.away)===norm(row.away)).filter(r=>{const d=recordDate(r);return (!from||d>=from)&&(!to||d<=to);});return candidates.length===1?{record:candidates[0],state:'Conciliado'}:candidates.length>1?{record:null,state:`Ambiguo: ${candidates.length} coincidencias`}:{record:null,state:'Sin coincidencia liquidada'};}
+    function outcomeFor(key,h,a){if(key==='homeWin')return h>a;if(key==='draw')return h===a;if(key==='awayWin')return h<a;if(key==='over25')return h+a>=3;if(key==='under25')return h+a<=2;if(key==='bttsYes')return h>0&&a>0;if(key==='bttsNo')return h===0||a===0;return false;}
+    const markets=[['Local','homeWin',0],['Empate','draw',1],['Visitante','awayWin',2],['Over 2.5','over25',3],['Under 2.5','under25',4],['BTTs Yes','bttsYes',5],['BTTs No','bttsNo',6]];
+    function simulate(picks,bank,pctStake){let balance=bank,peak=bank,maxDD=0,staked=0,wins=0,losses=0;const results=[];for(const p of picks){const stake=Math.max(0,balance*pctStake);const pnl=p.won?stake*(p.odds-1):-stake;balance+=pnl;staked+=stake;if(p.won)wins++;else losses++;peak=Math.max(peak,balance);const dd=peak>0?(peak-balance)/peak*100:0;maxDD=Math.max(maxDD,dd);results.push({...p,stake,pnl,balance,maxDD:dd});}return {balance,profit:balance-bank,roi:bank>0?(balance-bank)/bank*100:0,yield:staked>0?(balance-bank)/staked*100:0,staked,wins,losses,maxDD,results};}
+    function stakeForDD(picks,bank,target){if(!picks.length)return 0;let lo=0,hi=.20;for(let i=0;i<55;i++){const mid=(lo+hi)/2;const sim=simulate(picks,bank,mid);if(sim.maxDD<=target+1e-8)lo=mid;else hi=mid;}return lo;}
+    window.runOddsBacktest=function(){
+        const status=$('oddsBacktestStatus'),summary=$('oddsBacktestSummary');status.classList.remove('hidden');summary.classList.add('hidden');
+        try{
+            const parsed=parseOdds($('oddsBacktestPaste').value);if(!parsed.rows.length)throw new Error(parsed.errors[0]||'Pega al menos un partido con sus siete cuotas.');
+            const settled=getSettled();if(!settled.length)throw new Error('No hay partidos SETTLED con marcador y probabilidades guardadas en la memoria de Área 1.');
+            const from=$('oddsBacktestFrom').value,to=$('oddsBacktestTo').value;if(from&&to&&from>to)throw new Error('La fecha Desde no puede ser posterior a Hasta.');
+            const bank=Number($('oddsBacktestBankroll').value),target=Number($('oddsBacktestTargetDD').value);if(!(bank>0)||!(target>0&&target<=50))throw new Error('Revisa el bankroll inicial y el Max Drawdown objetivo (0.1 a 50%).');
+            const picks=[],matchRows=[];let matched=0,ambiguous=0;
+            parsed.rows.forEach(row=>{const found=matchRecord(row,settled,from,to);if(!found.record){if(found.state.startsWith('Ambiguo'))ambiguous++;matchRows.push({row,state:found.state});return;}matched++;const r=found.record,h=Number(r.actualHomeGoals),a=Number(r.actualAwayGoals),d=recordDate(r);matchRows.push({row,state:found.state,score:`${h}-${a}`,date:d});
+                markets.forEach(([label,key,idx])=>{const prob=Number(r.probabilities[key]);const odds=row.odds[idx];if(!Number.isFinite(prob)||prob<0||prob>1)return;const ev=(prob*odds-1)*100;if(ev>1e-9)picks.push({match:row.match,market:label,key,prob,odds,ev,won:outcomeFor(key,h,a),date:d,score:`${h}-${a}`,recordId:r.id});});
+            });
+            picks.sort((a,b)=>String(a.date).localeCompare(String(b.date))||String(a.match).localeCompare(String(b.match))||a.key.localeCompare(b.key));
+            const stakePct=stakeForDD(picks,bank,target),sim=simulate(picks,bank,stakePct);
+            lastOddsBacktest={picks,sim,bank,target,stakePct,matchRows,parsedAt:new Date().toISOString()};
+            $('oddsBacktestKpis').innerHTML=[['Partidos pegados',parsed.rows.length],['Conciliados',matched],['Selecciones EV+',picks.length],['Stake calculado',pct(stakePct*100)],['Stake inicial',money(bank*stakePct)],['Bankroll final',money(sim.balance)],['ROI',pct(sim.roi)],['Max DD',pct(sim.maxDD)]].map(([k,v])=>`<div class="rounded-lg border border-slate-800 bg-slate-950/80 p-2"><span class="block text-[8px] uppercase text-slate-500">${esc(k)}</span><b class="text-[12px] text-white">${esc(v)}</b></div>`).join('');
+            $('oddsBacktestPickCount').textContent=`${sim.wins} ganadas · ${sim.losses} perdidas`;
+            $('oddsBacktestPicksBody').innerHTML=sim.results.map(p=>`<tr><td class="p-2 text-white">${esc(p.match)}<span class="block text-slate-500">${esc(p.date)} · ${esc(p.score)}</span></td><td class="p-2 text-center">${esc(p.market)}</td><td class="p-2 text-center">${(p.prob*100).toFixed(2)}%</td><td class="p-2 text-center">${p.odds.toFixed(2)}</td><td class="p-2 text-center text-emerald-300">+${p.ev.toFixed(2)}%</td><td class="p-2 text-center ${p.won?'text-emerald-300':'text-rose-300'}">${p.won?'GANADA':'PERDIDA'}</td><td class="p-2 text-center">${money(p.stake)}</td><td class="p-2 text-center ${p.pnl>=0?'text-emerald-300':'text-rose-300'}">${p.pnl>=0?'+':''}${money(p.pnl)}</td></tr>`).join('')||'<tr><td colspan="8" class="p-3 text-center text-slate-500">Ninguna selección tuvo EV positivo con estas cuotas.</td></tr>';
+            $('oddsBacktestMatchesBody').innerHTML=matchRows.map(x=>`<tr><td class="p-2 text-white">${esc(x.row.match)}</td><td class="p-2 text-center ${x.state==='Conciliado'?'text-emerald-300':x.state.startsWith('Ambiguo')?'text-amber-300':'text-rose-300'}">${esc(x.state)}</td><td class="p-2 text-center">${esc(x.score||'—')}</td><td class="p-2 text-center">${esc(x.date||'—')}</td></tr>`).join('');
+            summary.classList.remove('hidden');status.innerHTML=`<b class="text-emerald-300">Análisis completado.</b> ${matched}/${parsed.rows.length} partidos conciliados; ${picks.length} selecciones con EV positivo. ${parsed.errors.length?`<span class="text-amber-300">${parsed.errors.length} filas omitidas por formato.</span>`:''} ${ambiguous?`<span class="text-amber-300">${ambiguous} partidos ambiguos excluidos.</span>`:''} Se usaron únicamente probabilidades congeladas y marcadores de partidos liquidados.`;
+        }catch(e){status.innerHTML=`<span class="text-rose-300">${esc(e.message||e)}</span>`;}
+    };
+    window.clearOddsBacktestData=function(){if(!confirm('¿Borrar todas las cuotas pegadas y los resultados de este Backtesting A1? No se borrará ningún otro dato de BETAGS.'))return;try{localStorage.removeItem(STORAGE_KEY);}catch(e){}$('oddsBacktestPaste').value='';$('oddsBacktestStatus').classList.add('hidden');$('oddsBacktestSummary').classList.add('hidden');$('oddsBacktestKpis').innerHTML='';$('oddsBacktestPicksBody').innerHTML='';$('oddsBacktestMatchesBody').innerHTML='';lastOddsBacktest=null;updateBadge();if(typeof showToast==='function')showToast('Datos del Backtesting A1 eliminados.');};
+})();
+</script>
+
 </body>
 </html>
