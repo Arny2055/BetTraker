@@ -7531,9 +7531,58 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             return String(value || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ');
         }
 
+        function modelPredictionLocalDate() {
+            const now = new Date();
+            const local = new Date(now.getTime() - now.getTimezoneOffset() * 60000);
+            return local.toISOString().slice(0, 10);
+        }
+
+        // Convierte fechas habituales del proveedor a ISO sin confundir la fecha
+        // del partido con analyzedAt (momento en que se registró el pronóstico).
+        function normalizeModelMatchDate(value) {
+            const raw = String(value || '').trim();
+            if (!raw) return modelPredictionLocalDate();
+            let m = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+            if (m) return `${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`;
+            m = raw.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/);
+            if (m) return `${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`;
+            const parsed = new Date(raw);
+            return Number.isNaN(parsed.getTime()) ? modelPredictionLocalDate() : `${parsed.getFullYear()}-${String(parsed.getMonth()+1).padStart(2,'0')}-${String(parsed.getDate()).padStart(2,'0')}`;
+        }
+
         function modelPredictionFingerprint(row) {
-            const day = row.matchDate || new Date().toISOString().slice(0,10);
+            const day = normalizeModelMatchDate(row.matchDate);
             return [modelPredictionNormalize(row.league), modelPredictionNormalize(row.home), modelPredictionNormalize(row.away), day, String(row.kickoff || '').trim()].join('|');
+        }
+
+        function updateModelPredictionPreviewDate(index, value) {
+            const row = modelPredictionPreviewRows[index];
+            if (!row || !/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) return;
+            row.matchDate = value;
+            row.fingerprint = modelPredictionFingerprint(row);
+            const existing = new Set(modelPredictionRecords.map(r => r.fingerprint));
+            const seen = new Set();
+            modelPredictionPreviewRows.forEach(item => {
+                item.duplicate = existing.has(item.fingerprint) || seen.has(item.fingerprint);
+                seen.add(item.fingerprint);
+            });
+            const saveBtn = document.getElementById('saveModelPredictionBatchBtn');
+            const preview = document.getElementById('modelPredictionPreview');
+            const status = document.getElementById('modelPredictionParseStatus');
+            if (saveBtn) saveBtn.disabled = !modelPredictionPreviewRows.some(item => !item.duplicate);
+            if (status) status.innerText = `${modelPredictionPreviewRows.filter(item => !item.duplicate).length} nuevos · ${modelPredictionPreviewRows.filter(item => item.duplicate).length} duplicados. Fecha del partido actualizada; la fecha de registro no cambia.`;
+            if (preview) preview.querySelectorAll('[data-model-date-index]').forEach(input => {
+                const i = Number(input.dataset.modelDateIndex);
+                const item = modelPredictionPreviewRows[i];
+                if (item) {
+                    input.value = item.matchDate;
+                    const stateCell = input.closest('tr')?.lastElementChild;
+                    if (stateCell) {
+                        stateCell.textContent = item.duplicate ? 'Duplicado' : 'Nuevo';
+                        stateCell.className = `p-2 text-center ${item.duplicate ? 'text-amber-300' : 'text-emerald-300'}`;
+                    }
+                }
+            });
         }
 
         function modelPredictionHeaderIndex(headers, names, start, end) {
@@ -7606,7 +7655,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 const row = {
                     league: String(cells[compIdx] || '').trim(), home: String(cells[homeIdx] || '').trim(), away: String(cells[awayIdx] || '').trim(),
                     kickoff: timeIdx >= 0 ? String(cells[timeIdx] || '').trim() : '',
-                    matchDate: dateIdx >= 0 ? String(cells[dateIdx] || '').trim() : new Date().toISOString().slice(0,10),
+                    matchDate: normalizeModelMatchDate(dateIdx >= 0 ? String(cells[dateIdx] || '').trim() : ''),
                     homeGF: modelPredictionNumber(cells[hGfIdx]), homeGA: modelPredictionNumber(cells[hGaIdx]),
                     awayGF: modelPredictionNumber(cells[aGfIdx]), awayGA: modelPredictionNumber(cells[aGaIdx]),
                     sourceRow: lineNo + 1
@@ -7667,20 +7716,31 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
 
         function previewModelPredictionBatch() {
             if (!isArea1Admin()) { showToast('Solo el administrador puede cargar pronósticos en Área 1.'); return; }
+            const batchDateInput = document.getElementById('modelPredictionBatchDate');
+            if (batchDateInput && !batchDateInput.value) batchDateInput.value = modelPredictionLocalDate();
             const status = document.getElementById('modelPredictionParseStatus');
             const preview = document.getElementById('modelPredictionPreview');
             const saveBtn = document.getElementById('saveModelPredictionBatchBtn');
             try {
                 const parsed = parseModelPredictionTable(document.getElementById('modelPredictionPaste').value);
+                const batchDateInput = document.getElementById('modelPredictionBatchDate');
+                const selectedBatchDate = String(batchDateInput?.value || '').trim();
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(selectedBatchDate)) throw new Error('Selecciona una fecha válida para todos los partidos antes de revisar.');
+                // La fecha elegida en el panel prevalece sobre cualquier fecha incluida
+                // en la tabla pegada y se asigna en bloque a todos sus partidos.
+                parsed.rows.forEach(r => {
+                    r.matchDate = selectedBatchDate;
+                    r.fingerprint = modelPredictionFingerprint(r);
+                });
                 const existing = new Set(modelPredictionRecords.map(r=>r.fingerprint));
                 const batch = new Set();
                 parsed.rows.forEach(r=>{r.duplicate=existing.has(r.fingerprint)||batch.has(r.fingerprint);batch.add(r.fingerprint);});
-                modelPredictionPreviewRows = parsed.rows.filter(r=>!r.duplicate);
+                modelPredictionPreviewRows = parsed.rows;
                 const errHtml = parsed.errors.length ? `<div class="p-2 text-rose-300 bg-rose-950/30">${parsed.errors.map(escapeModelPredictionHtml).join('<br>')}</div>` : '';
-                preview.innerHTML = `${errHtml}<table class="w-full text-[9px]"><thead class="bg-slate-900 text-slate-400"><tr><th class="p-2 text-left">Competición / Partido</th><th class="p-2">λ L/V</th><th class="p-2">1X2</th><th class="p-2">O2.5</th><th class="p-2">BTTS Sí</th><th class="p-2">Estado</th></tr></thead><tbody>${parsed.rows.map(r=>`<tr class="border-t border-slate-800"><td class="p-2"><b>${escapeModelPredictionHtml(r.league)}</b><br>${escapeModelPredictionHtml(r.home)} vs ${escapeModelPredictionHtml(r.away)}<span class="block text-slate-500">${escapeModelPredictionHtml(r.kickoff)}</span></td><td class="p-2 text-center">${r.lambdaHome.toFixed(2)} / ${r.lambdaAway.toFixed(2)}</td><td class="p-2 text-center">${(r.probabilities.homeWin*100).toFixed(1)} / ${(r.probabilities.draw*100).toFixed(1)} / ${(r.probabilities.awayWin*100).toFixed(1)}</td><td class="p-2 text-center">${(r.probabilities.over25*100).toFixed(1)}%</td><td class="p-2 text-center">${(r.probabilities.bttsYes*100).toFixed(1)}%</td><td class="p-2 text-center ${r.duplicate?'text-amber-300':'text-emerald-300'}">${r.duplicate?'Duplicado':'Nuevo'}</td></tr>`).join('')}</tbody></table>`;
+                preview.innerHTML = `${errHtml}<div class="p-2 text-[9px] text-indigo-200 bg-indigo-950/30 border-b border-slate-800">Fecha común aplicada a todos los partidos: <b>${escapeModelPredictionHtml(selectedBatchDate)}</b>. La fecha de registro se conserva por separado.</div><table class="w-full text-[9px]"><thead class="bg-slate-900 text-slate-400"><tr><th class="p-2 text-left">Competición / Partido</th><th class="p-2">Fecha del partido</th><th class="p-2">λ L/V</th><th class="p-2">1X2</th><th class="p-2">O2.5</th><th class="p-2">BTTS Sí</th><th class="p-2">Estado</th></tr></thead><tbody>${parsed.rows.map((r,i)=>`<tr class="border-t border-slate-800"><td class="p-2"><b>${escapeModelPredictionHtml(r.league)}</b><br>${escapeModelPredictionHtml(r.home)} vs ${escapeModelPredictionHtml(r.away)}<span class="block text-slate-500">${escapeModelPredictionHtml(r.kickoff)}</span></td><td class="p-2 text-center">${escapeModelPredictionHtml(r.matchDate)}</td><td class="p-2 text-center">${r.lambdaHome.toFixed(2)} / ${r.lambdaAway.toFixed(2)}</td><td class="p-2 text-center">${(r.probabilities.homeWin*100).toFixed(1)} / ${(r.probabilities.draw*100).toFixed(1)} / ${(r.probabilities.awayWin*100).toFixed(1)}</td><td class="p-2 text-center">${(r.probabilities.over25*100).toFixed(1)}%</td><td class="p-2 text-center">${(r.probabilities.bttsYes*100).toFixed(1)}%</td><td class="p-2 text-center ${r.duplicate?'text-amber-300':'text-emerald-300'}">${r.duplicate?'Duplicado':'Nuevo'}</td></tr>`).join('')}</tbody></table>`;
                 preview.classList.remove('hidden');
-                saveBtn.disabled = modelPredictionPreviewRows.length === 0;
-                status.innerHTML = `<b class="text-emerald-300">${modelPredictionPreviewRows.length} nuevos</b> · ${parsed.rows.filter(r=>r.duplicate).length} duplicados omitidos · ${parsed.errors.length} filas con error. Las cuotas se pueden añadir después.`;
+                saveBtn.disabled = !modelPredictionPreviewRows.some(r=>!r.duplicate);
+                status.innerHTML = `<b class="text-emerald-300">${modelPredictionPreviewRows.filter(r=>!r.duplicate).length} nuevos</b> · ${parsed.rows.filter(r=>r.duplicate).length} duplicados omitidos · ${parsed.errors.length} filas con error. Las cuotas se pueden añadir después.`;
             } catch(e) { modelPredictionPreviewRows=[]; saveBtn.disabled=true; preview.classList.add('hidden'); status.innerText=e.message; }
         }
 
@@ -7690,12 +7750,12 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
 
         async function saveModelPredictionBatch() {
             if (!isArea1Admin()) { showToast('Solo el administrador puede cargar pronósticos en Área 1.'); return; }
-            if (!modelPredictionPreviewRows.length) return;
+            if (!modelPredictionPreviewRows.some(r=>!r.duplicate)) return;
             const now = new Date().toISOString();
-            const newRows = modelPredictionPreviewRows.map(r=>({
+            const newRows = modelPredictionPreviewRows.filter(r=>!r.duplicate).map(r=>({
                 id: (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random()*16|0; return (c==='x'?r:(r&0x3|0x8)).toString(16); }),
                 fingerprint:r.fingerprint, matchKey:`${r.home} vs ${r.away}`, league:r.league, home:r.home, away:r.away,
-                matchDate:r.matchDate, kickoff:r.kickoff, analyzedAt:now, modelVersion:r.modelVersion,
+                matchDate:normalizeModelMatchDate(r.matchDate), kickoff:r.kickoff, analyzedAt:now, modelVersion:r.modelVersion,
                 inputs:{homeGF:r.homeGF,homeGA:r.homeGA,awayGF:r.awayGF,awayGA:r.awayGA},
                 lambdas:{home:r.lambdaHome,away:r.lambdaAway}, probabilities:r.probabilities,
                 odds:{homeWin:'',draw:'',awayWin:'',over25:'',under25:'',bttsYes:'',bttsNo:''},
@@ -9371,7 +9431,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 return `<article class="rounded-2xl border ${isSettled?'border-emerald-500/20 bg-gradient-to-br from-slate-900/95 to-slate-950/90':'border-indigo-500/25 bg-gradient-to-br from-slate-900 to-slate-950'} p-3 space-y-3 shadow-sm">
                     <div class="flex items-start justify-between gap-3">
                         <div class="min-w-0 flex-1">
-                            <div class="flex flex-wrap items-center gap-1.5 mb-1.5"><span class="text-[8px] uppercase tracking-wider font-black text-indigo-300">${escapeModelPredictionHtml(r.league||'Sin competición')}</span><span class="text-slate-600">•</span><span class="text-[8px] text-slate-400">${escapeModelPredictionHtml(r.matchDate||'')}${r.kickoff?' · '+escapeModelPredictionHtml(r.kickoff):''}</span></div>
+                            <div class="flex flex-wrap items-center gap-1.5 mb-1.5"><span class="text-[8px] uppercase tracking-wider font-black text-indigo-300">${escapeModelPredictionHtml(r.league||'Sin competición')}</span><span class="text-slate-600">•</span><span class="text-[8px] text-slate-400">Partido: ${escapeModelPredictionHtml(r.matchDate||'Fecha no definida')}${r.kickoff?' · '+escapeModelPredictionHtml(r.kickoff):''} · Registro: ${escapeModelPredictionHtml(r.analyzedAt ? new Date(r.analyzedAt).toLocaleDateString('es-MX') : 'N/D')}</span></div>
                             <div class="text-[13px] sm:text-sm font-black leading-snug text-white break-words">${escapeModelPredictionHtml(r.home)} <span class="text-slate-500 font-semibold">vs</span> ${escapeModelPredictionHtml(r.away)}</div>
                             <div class="text-[8px] text-slate-500 mt-1">Modelo: ${escapeModelPredictionHtml(r.modelVersion||'Poisson')} <span class="mx-1">·</span> λ ${Number(r.lambdas?.home||0).toFixed(3)} / ${Number(r.lambdas?.away||0).toFixed(3)}</div>
                         </div>
@@ -10637,6 +10697,11 @@ document.addEventListener('keydown', function(event) {
                     <span id="modelPredictionCount" class="shrink-0 text-[9px] font-black bg-indigo-500/15 text-indigo-200 border border-indigo-500/30 px-2 py-1 rounded-lg">0 registros</span>
                 </div>
                 <textarea id="modelPredictionPaste" rows="6" spellcheck="false" placeholder="Pega aquí la tabla completa, incluidos los encabezados..." class="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-[10px] leading-relaxed text-slate-200 font-mono focus:outline-none focus:border-indigo-400"></textarea>
+                <div class="rounded-xl border border-indigo-500/35 bg-indigo-950/25 p-3 space-y-1.5">
+                    <label for="modelPredictionBatchDate" class="block text-[10px] font-black text-indigo-200">Fecha para todos los partidos</label>
+                    <input id="modelPredictionBatchDate" type="date" class="w-full bg-slate-950 border border-indigo-500/40 rounded-lg p-2 text-sm text-white">
+                    <p class="text-[9px] text-slate-400">Selecciona una sola fecha antes de revisar y guardar. Se aplicará a todos los partidos pegados, sin modificar uno por uno.</p>
+                </div>
                 <div class="grid grid-cols-2 gap-2">
                     <button onclick="previewModelPredictionBatch()" class="py-2.5 rounded-xl bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 font-black text-[11px]"><i class="fa-solid fa-magnifying-glass mr-1"></i> Revisar tabla</button>
                     <button onclick="saveModelPredictionBatch()" id="saveModelPredictionBatchBtn" disabled class="py-2.5 rounded-xl bg-emerald-500/20 border border-emerald-500/30 text-emerald-200 font-black text-[11px] disabled:opacity-40"><i class="fa-solid fa-floppy-disk mr-1"></i> Guardar pronósticos</button>
