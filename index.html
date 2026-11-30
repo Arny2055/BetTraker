@@ -1826,6 +1826,18 @@
                         <div><label for="oddsBacktestMaxOdds" class="block text-[10px] font-black uppercase text-amber-200">Cuota máxima</label><input id="oddsBacktestMaxOdds" type="number" min="1.01" step="0.01" value="1000" onchange="runOddsBacktest()" class="mt-1 w-full bg-slate-950 border border-amber-500/40 rounded-lg p-2 text-xs text-white"></div>
                         <p class="col-span-2 text-[8px] text-slate-500">Filtra la cuota decimal de cada selección. Los límites son inclusivos y se combinan con mercado, liga y probabilidad del modelo.</p>
                     </div>
+                    <div class="rounded-xl border border-fuchsia-500/30 bg-fuchsia-950/10 p-2.5 space-y-2">
+                        <div class="flex items-center justify-between gap-2"><b class="text-[10px] font-black uppercase text-fuchsia-200">Buscador automático de rangos rentables</b><span class="text-[8px] text-slate-500">Por mercado</span></div>
+                        <p class="text-[8px] leading-relaxed text-slate-400">Busca combinaciones de probabilidad original del modelo y cuota decimal que produjeron el mayor yield histórico. Analiza todos los resultados conciliados, incluso selecciones con EV negativo; no modifica tus filtros hasta que elijas aplicar un rango.</p>
+                        <div class="grid grid-cols-2 gap-2">
+                            <label class="text-[9px] font-bold text-slate-300">MUESTRA MÍNIMA POR RANGO<input id="oddsBacktestOptimizerMinSample" type="number" min="5" max="500" step="5" value="20" class="mt-1 w-full bg-slate-950 border border-fuchsia-500/30 rounded-lg p-2 text-xs text-white"></label>
+                            <label class="text-[9px] font-bold text-slate-300">MÉTRICA DE ORDEN<input type="text" value="Yield neto (stake plano)" readonly class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-slate-400"></label>
+                        </div>
+                        <button type="button" onclick="optimizeOddsBacktestRanges()" class="w-full py-2.5 rounded-xl bg-fuchsia-500/20 border border-fuchsia-400/40 text-fuchsia-100 font-black text-[10px]"><i class="fa-solid fa-wand-magic-sparkles mr-1"></i> BUSCAR MEJORES RANGOS POR MERCADO</button>
+                        <div id="oddsBacktestOptimizerStatus" class="hidden text-[9px] text-slate-300"></div>
+                        <div class="overflow-x-auto"><table class="w-full text-[8px] min-w-[650px]"><thead class="bg-slate-950 text-slate-400"><tr><th class="p-2 text-left">Mercado</th><th class="p-2">Probabilidad original</th><th class="p-2">Cuota</th><th class="p-2">N</th><th class="p-2">G/P</th><th class="p-2">Yield</th><th class="p-2">Acción</th></tr></thead><tbody id="oddsBacktestOptimizerBody"><tr><td colspan="7" class="p-3 text-center text-slate-500">Ejecuta primero el backtesting y después la búsqueda automática.</td></tr></tbody></table></div>
+                        <p class="text-[8px] text-amber-200/80">Advertencia: el mejor rango encontrado en los mismos datos puede estar sobreajustado. Es una hipótesis para validar con partidos nuevos, no una garantía ni una recomendación automática de apuesta.</p>
+                    </div>
                     <div class="grid grid-cols-2 sm:grid-cols-4 gap-2" id="oddsBacktestKpis"></div>
                     <div class="rounded-xl border border-cyan-500/25 bg-slate-900/80 p-2.5 space-y-2"><div class="flex items-center justify-between gap-2"><b class="text-[10px] text-cyan-200 uppercase">Rentabilidad por liga</b><span class="text-[8px] text-slate-500">Comparativa del mercado activo</span></div><div class="overflow-x-auto"><table class="w-full text-[9px] min-w-[560px]"><thead class="bg-slate-950 text-slate-400"><tr><th class="p-2 text-left">Liga</th><th class="p-2">Selecciones</th><th class="p-2">G/P</th><th class="p-2">Stake total</th><th class="p-2">Beneficio / pérdida</th><th class="p-2">Yield</th></tr></thead><tbody id="oddsBacktestLeaguesBody" class="divide-y divide-slate-800"></tbody></table></div><p class="text-[8px] text-slate-500">La comparativa usa las selecciones EV+ del mercado activo. Selecciona una liga arriba para recalcular su ROI, stake, Max DD y tramos EV de forma independiente.</p></div>
                     <div class="rounded-xl border border-cyan-500/25 bg-slate-900/80 p-2.5 space-y-2"><div class="flex items-center justify-between gap-2"><b class="text-[10px] text-cyan-200 uppercase">Rentabilidad por tramos de valor (EV)</b><span class="text-[8px] text-slate-500">Según los filtros activos</span></div><div class="overflow-x-auto"><table class="w-full text-[9px] min-w-[540px]"><thead class="bg-slate-950 text-slate-400"><tr><th class="p-2 text-left">Tramo EV</th><th class="p-2">Selecciones</th><th class="p-2">G/P</th><th class="p-2">Stake total</th><th class="p-2">Beneficio / pérdida</th><th class="p-2">Rentabilidad</th></tr></thead><tbody id="oddsBacktestEvRangesBody" class="divide-y divide-slate-800"></tbody></table></div><p class="text-[8px] text-slate-500">La rentabilidad del tramo es el beneficio o pérdida neta dividido entre el stake total de sus selecciones (yield). Los tramos se asignan por EV: 0 a &lt;5%, 5 a &lt;10%, 10 a &lt;15% y 15% o más.</p></div>
@@ -10953,6 +10965,7 @@ document.addEventListener('keydown', function(event) {
 (function(){
     const STORAGE_KEY='betags_odds_backtesting_a1_v1';
     let lastOddsBacktest=null;
+    let lastOddsOptimizationData=null;
     const $=id=>document.getElementById(id);
     const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const norm=v=>String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().replace(/\s+/g,' ');
@@ -11006,10 +11019,11 @@ document.addEventListener('keydown', function(event) {
             const from=$('oddsBacktestFrom').value,to=$('oddsBacktestTo').value;if(from&&to&&from>to)throw new Error('La fecha Desde no puede ser posterior a Hasta.');
             const dateTolerance=Math.max(0,Math.min(3,Number($('oddsBacktestDateTolerance')?.value??1)||0));
             const bank=Number($('oddsBacktestBankroll').value),target=Number($('oddsBacktestTargetDD').value);if(!(bank>0)||!(target>0&&target<=50))throw new Error('Revisa el bankroll inicial y el Max Drawdown objetivo (0.1 a 50%).');
-            let picks=[],matchRows=[];let matched=0,ambiguous=0;
+            let picks=[],optimizationPicks=[],matchRows=[];let matched=0,ambiguous=0;
             parsed.rows.forEach(row=>{const found=matchRecord(row,settled,from,to,dateTolerance);if(!found.record){if(found.state.startsWith('Revisión'))ambiguous++;matchRows.push({row,state:found.state,candidate:found.candidate?.record?{match:`${found.candidate.record.home} - ${found.candidate.record.away}`,date:recordDate(found.candidate.record),score:`${found.candidate.record.actualHomeGoals}-${found.candidate.record.actualAwayGoals}`,confidence:found.confidence}:null});return;}matched++;const r=found.record,h=Number(r.actualHomeGoals),a=Number(r.actualAwayGoals),d=recordDate(r);matchRows.push({row,state:found.state,confidence:found.confidence??100,dayDiff:found.dayDiff,foundMatch:`${r.home} - ${r.away}`,score:`${h}-${a}`,date:d,league:String(r.league||'Liga no identificada').trim()||'Liga no identificada'});
-                markets.forEach(([label,key,idx])=>{const prob=Number(r.probabilities[key]);const odds=row.odds[idx];if(!Number.isFinite(prob)||prob<0||prob>1)return;const ev=(prob*odds-1)*100;if(ev>1e-9)picks.push({match:row.match,market:label,key,prob,odds,ev,won:outcomeFor(key,h,a),date:d,score:`${h}-${a}`,league:String(r.league||'Liga no identificada').trim()||'Liga no identificada',recordId:r.id});});
+                markets.forEach(([label,key,idx])=>{const prob=Number(r.probabilities[key]);const odds=row.odds[idx];if(!Number.isFinite(prob)||prob<0||prob>1)return;const ev=(prob*odds-1)*100;const item={match:row.match,market:label,key,prob,odds,ev,won:outcomeFor(key,h,a),date:d,score:`${h}-${a}`,league:String(r.league||'Liga no identificada').trim()||'Liga no identificada',recordId:r.id};optimizationPicks.push(item);if(ev>1e-9)picks.push(item);});
             });
+            lastOddsOptimizationData={picks:optimizationPicks,matched,parsedRows:parsed.rows.length,from,to,dateTolerance};
             const selectedMarket=$('oddsBacktestMarketFilter')?.value||'all';
             const allMarketPicks=picks.slice();
             const minProbInput=$('oddsBacktestMinProb'),maxProbInput=$('oddsBacktestMaxProb');
@@ -11049,7 +11063,65 @@ document.addEventListener('keydown', function(event) {
             summary.classList.remove('hidden');status.innerHTML=`<b class="text-emerald-300">Análisis completado.</b> Filtros: mercado <b>${esc(selectedMarketLabel)}</b> · liga <b>${esc(selectedLeagueLabel)}</b> · probabilidad del modelo <b>${esc(probabilityRangeLabel)}</b> · cuota decimal <b>${esc(oddsRangeLabel)}</b>. ${matched}/${parsed.rows.length} partidos conciliados; ${picks.length} selecciones EV+ en este filtro (${allMarketPicks.length} EV+ antes del filtro de probabilidad y mercado). ${parsed.errors.length?`<span class="text-amber-300">${parsed.errors.length} filas omitidas por formato.</span>`:''} ${ambiguous?`<span class="text-amber-300">${ambiguous} partidos requieren revisión y fueron excluidos.</span>`:''} Ventana Desde/Hasta ampliada ±${dateTolerance} día(s); el pegado actual no contiene una fecha individual por fila. Las métricas, ROI, curva de capital y stake se calcularon únicamente con la combinación de mercado y liga seleccionada; la tabla comparativa de ligas respeta el mercado, rango de probabilidad y rango de cuotas activos y usa una simulación de stake comparable. Se usaron probabilidades congeladas y marcadores liquidados.`;
         }catch(e){status.innerHTML=`<span class="text-rose-300">${esc(e.message||e)}</span>`;}
     };
-    window.clearOddsBacktestData=function(){if(!confirm('¿Borrar todas las cuotas pegadas y los resultados de este Backtesting A1? No se borrará ningún otro dato de BETAGS.'))return;try{localStorage.removeItem(STORAGE_KEY);}catch(e){}$('oddsBacktestPaste').value='';$('oddsBacktestStatus').classList.add('hidden');$('oddsBacktestSummary').classList.add('hidden');$('oddsBacktestKpis').innerHTML='';$('oddsBacktestEvRangesBody').innerHTML='';$('oddsBacktestLeaguesBody').innerHTML='';if($('oddsBacktestLeagueFilter'))$('oddsBacktestLeagueFilter').innerHTML='<option value="all">Todas las ligas</option>'; $('oddsBacktestPicksBody').innerHTML='';$('oddsBacktestMatchesBody').innerHTML='';lastOddsBacktest=null;updateBadge();if(typeof showToast==='function')showToast('Datos del Backtesting A1 eliminados.');};
+    function quantileCuts(values,limit=13){
+        const sorted=[...new Set(values.filter(Number.isFinite).sort((a,b)=>a-b))];
+        if(sorted.length<=limit)return sorted;
+        const cuts=[];for(let i=0;i<limit;i++){const idx=Math.round(i*(sorted.length-1)/(limit-1));if(!cuts.includes(sorted[idx]))cuts.push(sorted[idx]);}
+        return cuts;
+    }
+    window.applyOddsBacktestOptimizedRange=function(key,minProb,maxProb,minOdds,maxOdds){
+        const market=$('oddsBacktestMarketFilter');if(market)market.value=key;
+        $('oddsBacktestMinProb').value=String(Math.max(0,minProb).toFixed(2));
+        $('oddsBacktestMaxProb').value=String(Math.min(100,maxProb).toFixed(2));
+        $('oddsBacktestMinOdds').value=String(Math.max(1.01,minOdds).toFixed(2));
+        $('oddsBacktestMaxOdds').value=String(Math.max(minOdds,maxOdds).toFixed(2));
+        window.runOddsBacktest();
+        $('oddsBacktestOptimizerStatus').classList.remove('hidden');
+        $('oddsBacktestOptimizerStatus').textContent='Rangos aplicados a los filtros del backtesting. Vuelve a ejecutar la búsqueda si quieres comparar otros rangos.';
+    };
+    window.optimizeOddsBacktestRanges=function(){
+        const status=$('oddsBacktestOptimizerStatus'),body=$('oddsBacktestOptimizerBody');
+        status.classList.remove('hidden');status.textContent='Buscando combinaciones por mercado…';
+        try{
+            const data=lastOddsOptimizationData?.picks||[];
+            if(!data.length)throw new Error('Primero ejecuta el Backtesting A1 y asegúrate de tener partidos conciliados con cuotas válidas.');
+            const minSample=Math.max(5,Math.min(500,Math.floor(Number($('oddsBacktestOptimizerMinSample')?.value)||20)));
+            const labels=markets;
+            const rows=[];
+            labels.forEach(([label,key])=>{
+                const items=data.filter(p=>p.key===key);
+                if(items.length<minSample){rows.push({label,key,insufficient:true,count:items.length,minSample});return;}
+                // Candidate boundaries are drawn from the empirical distribution to keep the search tractable.
+                const pCuts=quantileCuts(items.map(p=>p.prob*100),13);
+                const oCuts=quantileCuts(items.map(p=>p.odds),13);
+                let best=null;
+                for(let pi=0;pi<pCuts.length;pi++)for(let pj=pi;pj<pCuts.length;pj++){
+                    const pMin=pCuts[pi],pMax=pCuts[pj];
+                    // Avoid microscopic probability windows; a single observed value is allowed only when data demand it.
+                    if(pMax-pMin<2 && pCuts.length>2)continue;
+                    for(let oi=0;oi<oCuts.length;oi++)for(let oj=oi;oj<oCuts.length;oj++){
+                        const oMin=oCuts[oi],oMax=oCuts[oj];
+                        const group=items.filter(x=>x.prob*100>=pMin-1e-9&&x.prob*100<=pMax+1e-9&&x.odds>=oMin-1e-9&&x.odds<=oMax+1e-9);
+                        if(group.length<minSample)continue;
+                        const pnl=group.reduce((s,x)=>s+(x.won?x.odds-1:-1),0);
+                        const yieldPct=pnl/group.length*100;
+                        const wins=group.filter(x=>x.won).length;
+                        if(!best||yieldPct>best.yieldPct+1e-9||(Math.abs(yieldPct-best.yieldPct)<1e-9&&group.length>best.count)){
+                            best={label,key,pMin,pMax,oMin,oMax,count:group.length,wins,losses:group.length-wins,pnl,yieldPct};
+                        }
+                    }
+                }
+                rows.push(best||{label,key,insufficient:true,count:items.length,minSample});
+            });
+            body.innerHTML=rows.map(x=>x.insufficient
+                ?`<tr><td class="p-2 text-white font-bold">${esc(x.label)}</td><td colspan="5" class="p-2 text-center text-amber-300">Muestra insuficiente: ${x.count}/${x.minSample}</td><td class="p-2 text-center">—</td></tr>`
+                :`<tr><td class="p-2 text-white font-bold">${esc(x.label)}</td><td class="p-2 text-center">${x.pMin.toFixed(2)}%–${x.pMax.toFixed(2)}%</td><td class="p-2 text-center">${x.oMin.toFixed(2)}–${x.oMax.toFixed(2)}</td><td class="p-2 text-center">${x.count}</td><td class="p-2 text-center"><span class="text-emerald-300">${x.wins}</span>/<span class="text-rose-300">${x.losses}</span></td><td class="p-2 text-center font-black ${x.yieldPct>=0?'text-emerald-300':'text-rose-300'}">${x.yieldPct>=0?'+':''}${x.yieldPct.toFixed(2)}%</td><td class="p-2 text-center"><button type="button" onclick="applyOddsBacktestOptimizedRange('${x.key}',${x.pMin},${x.pMax},${x.oMin},${x.oMax})" class="rounded-lg px-2 py-1 bg-fuchsia-500/20 border border-fuchsia-400/30 text-fuchsia-100 font-bold">Aplicar</button></td></tr>`
+            ).join('');
+            const valid=rows.filter(x=>!x.insufficient);
+            status.textContent=`Búsqueda terminada: ${valid.length} de ${labels.length} mercados encontraron un rango con al menos ${minSample} selecciones. Se analizaron ${data.length} resultados conciliados, incluyendo EV negativo. Yield calculado con stake plano por selección; los rangos se buscan por mercado de forma independiente.`;
+        }catch(e){status.textContent=String(e.message||e);body.innerHTML='<tr><td colspan="7" class="p-3 text-center text-rose-300">No se pudo completar la búsqueda.</td></tr>';}
+    };
+    window.clearOddsBacktestData=function(){if(!confirm('¿Borrar todas las cuotas pegadas y los resultados de este Backtesting A1? No se borrará ningún otro dato de BETAGS.'))return;try{localStorage.removeItem(STORAGE_KEY);}catch(e){}$('oddsBacktestPaste').value='';$('oddsBacktestStatus').classList.add('hidden');$('oddsBacktestSummary').classList.add('hidden');$('oddsBacktestKpis').innerHTML='';$('oddsBacktestEvRangesBody').innerHTML='';$('oddsBacktestLeaguesBody').innerHTML='';if($('oddsBacktestLeagueFilter'))$('oddsBacktestLeagueFilter').innerHTML='<option value="all">Todas las ligas</option>'; $('oddsBacktestPicksBody').innerHTML='';$('oddsBacktestMatchesBody').innerHTML='';$('oddsBacktestOptimizerBody').innerHTML='<tr><td colspan="7" class="p-3 text-center text-slate-500">Ejecuta primero el backtesting.</td></tr>';if($('oddsBacktestOptimizerStatus'))$('oddsBacktestOptimizerStatus').classList.add('hidden');lastOddsBacktest=null;lastOddsOptimizationData=null;updateBadge();if(typeof showToast==='function')showToast('Datos del Backtesting A1 eliminados.');};
 })();
 </script>
 
