@@ -8773,11 +8773,15 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                     if (rules.requirePlatt && calibration.active !== true) return false;
                     const adjustment = Number(calibration.calibratedProbability) - Number(calibration.rawProbability);
                     if (!(Number.isFinite(adjustment) && adjustment >= minAdjustment - 1e-12 && adjustment <= maxAdjustment + 1e-12)) return false;
-                    if (key === 'homeWin' || key === 'draw' || key === 'awayWin') return a1PendingProbabilityInRange(markets[key], 'oneXTwoMin', 'oneXTwoMax');
-                    if (key === 'over25') return a1PendingProbabilityInRange(markets[key], 'overMin', 'overMax');
-                    if (key === 'under25') return a1PendingProbabilityInRange(markets[key], 'underMin', 'underMax');
-                    if (key === 'bttsYes') return a1PendingProbabilityInRange(markets[key], 'bttsYesMin', 'bttsYesMax');
-                    if (key === 'bttsNo') return a1PendingProbabilityInRange(markets[key], 'bttsNoMin', 'bttsNoMax');
+                    // Los rangos de los filtros se comparan SIEMPRE contra la probabilidad Poisson original,
+                    // antes de aplicar Platt. La probabilidad calibrada sigue mostrándose en la tarjeta
+                    // y se conserva para el resto del flujo; este cambio solo afecta la selección por filtros.
+                    const originalProbability = Number(calibration.rawProbability);
+                    if (key === 'homeWin' || key === 'draw' || key === 'awayWin') return a1PendingProbabilityInRange(originalProbability, 'oneXTwoMin', 'oneXTwoMax');
+                    if (key === 'over25') return a1PendingProbabilityInRange(originalProbability, 'overMin', 'overMax');
+                    if (key === 'under25') return a1PendingProbabilityInRange(originalProbability, 'underMin', 'underMax');
+                    if (key === 'bttsYes') return a1PendingProbabilityInRange(originalProbability, 'bttsYesMin', 'bttsYesMax');
+                    if (key === 'bttsNo') return a1PendingProbabilityInRange(originalProbability, 'bttsNoMin', 'bttsNoMax');
                     return false;
                 });
                 return eligibleKeys.length ? { record, markets, eligibleKeys } : null;
