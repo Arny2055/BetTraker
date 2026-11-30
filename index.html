@@ -8737,6 +8737,49 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             oneXTwoMin:'', oneXTwoMax:'', overMin:'', overMax:'', underMin:'', underMax:'', bttsYesMin:'', bttsYesMax:'', bttsNoMin:'', bttsNoMax:''
         });
         let a1PendingProbabilityFilters = { ...A1_PENDING_PROB_FILTERS_DEFAULTS };
+        // Rangos de cuota/probabilidad sugeridos por el optimizador de Backtesting A1.
+        // Se guardan aparte: no alteran cuotas reales, historial ni probabilidades del modelo.
+        const A1_PENDING_ODDS_TARGETS_KEY = 'betags_a1_pending_odds_targets_v1';
+        let a1PendingOddsTargets = {};
+        function loadA1PendingOddsTargets() {
+            try {
+                const saved = JSON.parse(localStorage.getItem(A1_PENDING_ODDS_TARGETS_KEY) || '{}');
+                a1PendingOddsTargets = saved && typeof saved === 'object' ? saved : {};
+            } catch (e) { a1PendingOddsTargets = {}; console.warn('No se pudieron cargar los rangos de cuota sugeridos A1:', e); }
+        }
+        function applyA1PendingRangesFromOddsOptimizer(rows) {
+            const valid = (Array.isArray(rows) ? rows : []).filter(x => x && !x.insufficient &&
+                [x.pMin,x.pMax,x.oMin,x.oMax].every(Number.isFinite));
+            if (!valid.length) {
+                showToast('No hay rangos con muestra suficiente para actualizar los filtros A1.');
+                return 0;
+            }
+            const nextTargets = {};
+            valid.forEach(x => { nextTargets[x.key] = { pMin:x.pMin, pMax:x.pMax, oMin:x.oMin, oMax:x.oMax, count:x.count, yieldPct:x.yieldPct }; });
+            a1PendingOddsTargets = nextTargets;
+            try { localStorage.setItem(A1_PENDING_ODDS_TARGETS_KEY, JSON.stringify(nextTargets)); }
+            catch (e) { console.warn('No se pudieron guardar los rangos sugeridos A1:', e); }
+            // El optimizador sustituye los filtros anteriores: mercados sin rango fiable quedan sin límite,
+            // evitando conservar por accidente un rango antiguo que ya no fue validado.
+            const nextFilters = { ...A1_PENDING_PROB_FILTERS_DEFAULTS };
+            const assign = (prefix, entries) => {
+                if (!entries.length) return;
+                nextFilters[prefix+'Min'] = String(Math.min(...entries.map(x=>x.pMin).filter(Number.isFinite)).toFixed(2));
+                nextFilters[prefix+'Max'] = String(Math.max(...entries.map(x=>x.pMax).filter(Number.isFinite)).toFixed(2));
+            };
+            assign('oneXTwo', valid.filter(x=>['homeWin','draw','awayWin'].includes(x.key)));
+            assign('over', valid.filter(x=>x.key==='over25'));
+            assign('under', valid.filter(x=>x.key==='under25'));
+            assign('bttsYes', valid.filter(x=>x.key==='bttsYes'));
+            assign('bttsNo', valid.filter(x=>x.key==='bttsNo'));
+            a1PendingProbabilityFilters = nextFilters;
+            try { localStorage.setItem(A1_PENDING_PROB_FILTER_KEY, JSON.stringify(nextFilters)); }
+            catch (e) { console.warn('No se pudieron guardar los filtros de probabilidad A1:', e); }
+            const ids = {oneXTwoMin:'a1Prob1x2Min',oneXTwoMax:'a1Prob1x2Max',overMin:'a1ProbOverMin',overMax:'a1ProbOverMax',underMin:'a1ProbUnderMin',underMax:'a1ProbUnderMax',bttsYesMin:'a1ProbBttsYesMin',bttsYesMax:'a1ProbBttsYesMax',bttsNoMin:'a1ProbBttsNoMin',bttsNoMax:'a1ProbBttsNoMax'};
+            Object.entries(ids).forEach(([key,id])=>{ const el=document.getElementById(id); if(el) el.value=nextFilters[key] ?? ''; });
+            renderA1PendingMarkets();
+            return valid.length;
+        }
         function loadA1PendingProbabilityFilters() {
             try { const saved = JSON.parse(localStorage.getItem(A1_PENDING_PROB_FILTER_KEY) || 'null'); if (saved && typeof saved === 'object') a1PendingProbabilityFilters = { ...A1_PENDING_PROB_FILTERS_DEFAULTS, ...saved }; } catch (e) { console.warn('No se pudieron cargar filtros de probabilidad A1:', e); }
             const ids = {oneXTwoMin:'a1Prob1x2Min',oneXTwoMax:'a1Prob1x2Max',overMin:'a1ProbOverMin',overMax:'a1ProbOverMax',underMin:'a1ProbUnderMin',underMax:'a1ProbUnderMax',bttsYesMin:'a1ProbBttsYesMin',bttsYesMax:'a1ProbBttsYesMax',bttsNoMin:'a1ProbBttsNoMin',bttsNoMax:'a1ProbBttsNoMax'};
@@ -8752,6 +8795,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         function a1PendingProbabilityInRange(prob, minKey, maxKey) { const f=a1PendingProbabilityFilters||A1_PENDING_PROB_FILTERS_DEFAULTS; const value=Number(prob)*100; if(!Number.isFinite(value))return false; const min=f[minKey]===''||f[minKey]===undefined?0:Number(f[minKey]); const max=f[maxKey]===''||f[maxKey]===undefined?100:Number(f[maxKey]); return value+1e-9>=min && value-1e-9<=max; }
 
         function renderA1PendingMarkets() {
+            loadA1PendingOddsTargets();
             const root = document.getElementById('a1PendingMarketsLeagueList');
             const countEl = document.getElementById('a1PendingMarketsCount');
             const leaguesEl = document.getElementById('a1PendingMarketsLeagues');
@@ -8854,9 +8898,14 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                             const calibration = m.calibration[key] || {};
                             const adjustment = Number(calibration.calibratedProbability) - Number(calibration.rawProbability);
                             const calibrationLine = `<div class="mt-1 text-[8px] text-cyan-200">${calibration.active ? 'Platt Área 1' : 'Poisson original (Platt no activo)'}: ${pct(calibration.calibratedProbability)} · Original: ${pct(calibration.rawProbability)} · ${signedPp(adjustment)} ajuste</div><div class="text-[7px] text-cyan-300/70">Fuente: Área 1 · ${calibration.count}/${calibration.allCount} recientes · N efectivo ${Number(calibration.effectiveCount || 0).toFixed(1)} · ventana ${calibration.windowLimit} · vida media ${calibration.halfLifeDays} días</div>`;
+                            const oddsTarget = a1PendingOddsTargets[key];
+                            const oddsTargetLine = oddsTarget && [oddsTarget.oMin,oddsTarget.oMax].every(Number.isFinite)
+                                ? `<div class="mt-1 rounded-md border border-fuchsia-500/30 bg-fuchsia-950/25 px-2 py-1"><div class="text-[8px] font-black text-fuchsia-200"><i class="fa-solid fa-bullseye mr-1"></i>CUOTA A BUSCAR: ${Number(oddsTarget.oMin).toFixed(2)}–${Number(oddsTarget.oMax).toFixed(2)}</div><div class="text-[7px] text-fuchsia-200/70">Rango probado: ${Number(oddsTarget.pMin).toFixed(2)}%–${Number(oddsTarget.pMax).toFixed(2)}% · ${Number(oddsTarget.count)||0} casos · Yield ${Number(oddsTarget.yieldPct)>=0?'+':''}${Number(oddsTarget.yieldPct).toFixed(2)}%</div></div>`
+                                : `<div class="mt-1 text-[7px] text-slate-500">Cuota a buscar: sin rango validado en Backtesting A1</div>`;
                             return `<div class="rounded-lg border border-slate-800 bg-slate-900/80 p-2">
                             <div class="flex items-center justify-between gap-1"><b class="text-[9px] ${color}">${label}</b><strong class="text-sm ${color} tabular-nums">${pct(prob)}</strong></div>
                             ${calibrationLine}
+                            ${oddsTargetLine}
                             <div class="flex items-center justify-between gap-1 mt-1 rounded-md bg-slate-950/70 border border-slate-800/80 px-2 py-1"><span class="text-[8px] uppercase tracking-wide text-slate-500 font-bold">Cuota justa</span><strong class="text-[11px] text-cyan-300 font-black tabular-nums">${fairOdds !== null && Number.isFinite(fairOdds) ? fairOdds.toFixed(2) : '—'}</strong></div>
                             <div class="grid grid-cols-2 gap-1 mt-2">
                                 <button type="button" onclick="registerA1PendingMarketBet('${matchId}','${key}',false)" class="rounded-md border border-emerald-500/35 bg-emerald-500/10 text-emerald-200 text-[8px] font-black py-2"><i class="fa-solid fa-plus mr-1"></i>SENCILLA</button>
@@ -11121,7 +11170,8 @@ document.addEventListener('keydown', function(event) {
                 :`<tr><td class="p-2 text-white font-bold">${esc(x.label)}</td><td class="p-2 text-center">${x.pMin.toFixed(2)}%–${x.pMax.toFixed(2)}%</td><td class="p-2 text-center">${x.oMin.toFixed(2)}–${x.oMax.toFixed(2)}</td><td class="p-2 text-center">${x.count}</td><td class="p-2 text-center"><span class="text-emerald-300">${x.wins}</span>/<span class="text-rose-300">${x.losses}</span></td><td class="p-2 text-center font-black ${x.yieldPct>=0?'text-emerald-300':'text-rose-300'}">${x.yieldPct>=0?'+':''}${x.yieldPct.toFixed(2)}%</td><td class="p-2 text-center"><button type="button" onclick="applyOddsBacktestOptimizedRange('${x.key}',${x.pMin},${x.pMax},${x.oMin},${x.oMax})" class="rounded-lg px-2 py-1 bg-fuchsia-500/20 border border-fuchsia-400/30 text-fuchsia-100 font-bold">Aplicar</button></td></tr>`
             ).join('');
             const valid=rows.filter(x=>!x.insufficient);
-            status.textContent=`Búsqueda terminada: ${valid.length} de ${labels.length} mercados encontraron un rango con al menos ${minSample} cuotas de valor. Se analizaron ${data.length} selecciones con EV positivo (de ${allData.length} resultados conciliados). Cuota de valor = probabilidad original × cuota > 1. Yield calculado con stake plano por selección; los rangos se buscan por mercado de forma independiente.`;
+            const updatedFilters = applyA1PendingRangesFromOddsOptimizer(valid);
+            status.textContent=`Búsqueda terminada: ${valid.length} de ${labels.length} mercados encontraron un rango con al menos ${minSample} cuotas de valor. ${updatedFilters ? `Se actualizaron automáticamente los filtros de probabilidad de Partidos pendientes A1 (${updatedFilters} selecciones/mercados con rango válido) y se guardaron sus rangos de cuota para mostrarlos en cada partido.` : 'No hubo rangos suficientes para actualizar los filtros A1.'} Se analizaron ${data.length} selecciones con EV positivo (de ${allData.length} resultados conciliados). Cuota de valor = probabilidad original × cuota > 1. Yield calculado con stake plano por selección; los rangos se buscan por mercado de forma independiente.`;
         }catch(e){status.textContent=String(e.message||e);body.innerHTML='<tr><td colspan="7" class="p-3 text-center text-rose-300">No se pudo completar la búsqueda.</td></tr>';}
     };
     window.clearOddsBacktestData=function(){if(!confirm('¿Borrar todas las cuotas pegadas y los resultados de este Backtesting A1? No se borrará ningún otro dato de BETAGS.'))return;try{localStorage.removeItem(STORAGE_KEY);}catch(e){}$('oddsBacktestPaste').value='';$('oddsBacktestStatus').classList.add('hidden');$('oddsBacktestSummary').classList.add('hidden');$('oddsBacktestKpis').innerHTML='';$('oddsBacktestEvRangesBody').innerHTML='';$('oddsBacktestLeaguesBody').innerHTML='';if($('oddsBacktestLeagueFilter'))$('oddsBacktestLeagueFilter').innerHTML='<option value="all">Todas las ligas</option>'; $('oddsBacktestPicksBody').innerHTML='';$('oddsBacktestMatchesBody').innerHTML='';$('oddsBacktestOptimizerBody').innerHTML='<tr><td colspan="7" class="p-3 text-center text-slate-500">Ejecuta primero el backtesting.</td></tr>';if($('oddsBacktestOptimizerStatus'))$('oddsBacktestOptimizerStatus').classList.add('hidden');lastOddsBacktest=null;lastOddsOptimizationData=null;updateBadge();if(typeof showToast==='function')showToast('Datos del Backtesting A1 eliminados.');};
