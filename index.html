@@ -8837,6 +8837,28 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                     if (key === 'over25') return a1PendingProbabilityInRange(originalProbability, 'overMin', 'overMax');
                     if (key === 'under25') return a1PendingProbabilityInRange(originalProbability, 'underMin', 'underMax');
                     if (key === 'bttsYes') return a1PendingProbabilityInRange(originalProbability, 'bttsYesMin', 'bttsYesMax');
+                    if (key === 'bttsNo' && !a1PendingProbabilityInRange(originalProbability, 'bttsNoMin', 'bttsNoMax')) return false;
+                    if (key !== 'bttsNo' && key !== 'homeWin' && key !== 'draw' && key !== 'awayWin' &&
+                        key !== 'over25' && key !== 'under25' && key !== 'bttsYes') return false;
+
+                    // FILTRO DE VIABILIDAD POR CUOTA JUSTA:
+                    // Si Backtesting A1 ya definió un rango rentable para este mercado,
+                    // no mostramos selecciones cuya cuota justa exceda la cuota máxima
+                    // que el optimizador recomienda buscar en la casa. Se evalúa por
+                    // selección: el partido solo desaparece si ninguna selección pasa.
+                    const oddsTarget = a1PendingOddsTargets && a1PendingOddsTargets[key];
+                    const maxOddsToSearch = Number(oddsTarget && oddsTarget.oMax);
+                    const selectionProbability = Number(markets[key]);
+                    if (Number.isFinite(maxOddsToSearch) && maxOddsToSearch > 1 &&
+                        Number.isFinite(selectionProbability) && selectionProbability > 0) {
+                        const fairOdds = 1 / selectionProbability;
+                        if (fairOdds > maxOddsToSearch + 1e-9) return false;
+                    }
+
+                    if (key === 'homeWin' || key === 'draw' || key === 'awayWin') return a1PendingProbabilityInRange(originalProbability, 'oneXTwoMin', 'oneXTwoMax');
+                    if (key === 'over25') return a1PendingProbabilityInRange(originalProbability, 'overMin', 'overMax');
+                    if (key === 'under25') return a1PendingProbabilityInRange(originalProbability, 'underMin', 'underMax');
+                    if (key === 'bttsYes') return a1PendingProbabilityInRange(originalProbability, 'bttsYesMin', 'bttsYesMax');
                     if (key === 'bttsNo') return a1PendingProbabilityInRange(originalProbability, 'bttsNoMin', 'bttsNoMax');
                     return false;
                 });
