@@ -527,6 +527,25 @@
                         <p class="text-[8px] leading-relaxed text-slate-500">Los cambios afectan únicamente qué partidos y mercados aparecen en esta sección. No modifican el historial, las probabilidades originales ni los resultados liquidados. Se guardan en este dispositivo.</p>
                     </div>
                 </details>
+                <details id="a1PendingProbabilityFilters" class="rounded-xl border border-cyan-500/25 bg-slate-950/55 overflow-hidden">
+                    <summary class="cursor-pointer list-none flex items-center justify-between gap-2 px-3 py-2.5 text-[10px] font-black text-cyan-200"><span><i class="fa-solid fa-filter mr-1.5"></i>FILTROS DE PROBABILIDAD POR MERCADO</span><i class="fa-solid fa-chevron-down"></i></summary>
+                    <div class="p-3 pt-1 space-y-2">
+                        <p class="text-[8px] text-slate-500">Rangos inclusivos en porcentaje. En 1X2 se muestra cada resultado (Local, Empate y Visitante) si su probabilidad está dentro del rango. Los filtros solo ocultan/ muestran selecciones; no cambian las probabilidades ni los registros.</p>
+                        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                            <label class="text-[8px] text-slate-400 font-bold">1X2 · MÍN. %<input id="a1Prob1x2Min" type="number" min="0" max="100" step="0.1" placeholder="0" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-2 text-xs font-black text-white"></label>
+                            <label class="text-[8px] text-slate-400 font-bold">1X2 · MÁX. %<input id="a1Prob1x2Max" type="number" min="0" max="100" step="0.1" placeholder="100" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-2 text-xs font-black text-white"></label>
+                            <label class="text-[8px] text-slate-400 font-bold">OVER 2.5 · MÍN. %<input id="a1ProbOverMin" type="number" min="0" max="100" step="0.1" placeholder="0" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-2 text-xs font-black text-white"></label>
+                            <label class="text-[8px] text-slate-400 font-bold">OVER 2.5 · MÁX. %<input id="a1ProbOverMax" type="number" min="0" max="100" step="0.1" placeholder="100" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-2 text-xs font-black text-white"></label>
+                            <label class="text-[8px] text-slate-400 font-bold">UNDER 2.5 · MÍN. %<input id="a1ProbUnderMin" type="number" min="0" max="100" step="0.1" placeholder="0" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-2 text-xs font-black text-white"></label>
+                            <label class="text-[8px] text-slate-400 font-bold">UNDER 2.5 · MÁX. %<input id="a1ProbUnderMax" type="number" min="0" max="100" step="0.1" placeholder="100" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-2 text-xs font-black text-white"></label>
+                            <label class="text-[8px] text-slate-400 font-bold">BTTS YES · MÍN. %<input id="a1ProbBttsYesMin" type="number" min="0" max="100" step="0.1" placeholder="0" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-2 text-xs font-black text-white"></label>
+                            <label class="text-[8px] text-slate-400 font-bold">BTTS YES · MÁX. %<input id="a1ProbBttsYesMax" type="number" min="0" max="100" step="0.1" placeholder="100" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-2 text-xs font-black text-white"></label>
+                            <label class="text-[8px] text-slate-400 font-bold">BTTS NO · MÍN. %<input id="a1ProbBttsNoMin" type="number" min="0" max="100" step="0.1" placeholder="0" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-2 text-xs font-black text-white"></label>
+                            <label class="text-[8px] text-slate-400 font-bold">BTTS NO · MÁX. %<input id="a1ProbBttsNoMax" type="number" min="0" max="100" step="0.1" placeholder="100" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-2 text-xs font-black text-white"></label>
+                        </div>
+                        <div class="flex gap-2"><button type="button" onclick="saveA1PendingProbabilityFilters()" class="flex-1 rounded-lg bg-cyan-500/15 border border-cyan-400/40 text-cyan-200 text-[9px] font-black py-2.5"><i class="fa-solid fa-filter mr-1"></i>APLICAR FILTROS</button><button type="button" onclick="resetA1PendingProbabilityFilters()" class="rounded-lg bg-slate-800 border border-slate-700 text-slate-300 text-[9px] font-black px-3 py-2.5">LIMPIAR</button></div>
+                    </div>
+                </details>
                 <div class="grid grid-cols-2 gap-2">
                     <div class="rounded-xl bg-slate-950/70 border border-slate-800 p-2 text-center"><span class="block text-[8px] text-slate-500 font-bold">PARTIDOS PENDIENTES</span><b id="a1PendingMarketsCount" class="block text-lg text-amber-200 tabular-nums">0</b></div>
                     <div class="rounded-xl bg-slate-950/70 border border-slate-800 p-2 text-center"><span class="block text-[8px] text-slate-500 font-bold">LIGAS</span><b id="a1PendingMarketsLeagues" class="block text-lg text-cyan-200 tabular-nums">0</b></div>
@@ -8504,11 +8523,12 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             };
             const home = Array.from({length:maxGoals + 1}, (_,k) => poisson(k,lambdaHome));
             const away = Array.from({length:maxGoals + 1}, (_,k) => poisson(k,lambdaAway));
-            let total = 0, over = 0, bttsYes = 0;
+            let total = 0, over = 0, bttsYes = 0, homeWin = 0, draw = 0, awayWin = 0;
             for (let h = 0; h <= maxGoals; h++) {
                 for (let a = 0; a <= maxGoals; a++) {
                     const p = home[h] * away[a];
                     total += p;
+                    if (h > a) homeWin += p; else if (h === a) draw += p; else awayWin += p;
                     if (h + a >= 3) over += p;
                     if (h > 0 && a > 0) bttsYes += p;
                 }
@@ -8518,6 +8538,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const pBtts = Math.max(0, Math.min(1, bttsYes / total));
             return {
                 lambdaHome, lambdaAway,
+                homeWin:homeWin/total, draw:draw/total, awayWin:awayWin/total,
                 over25:pOver, under25:1-pOver,
                 bttsYes:pBtts, bttsNo:1-pBtts
             };
@@ -8544,6 +8565,10 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 } else if (market === 'Ambos Anotan') {
                     if (selection === 'Ambos Anotan Si') { probability = historicalMarkets.bttsYes; won = Number(r.actualHomeGoals) > 0 && Number(r.actualAwayGoals) > 0; }
                     else if (selection === 'Ambos Anotan No') { probability = historicalMarkets.bttsNo; won = !(Number(r.actualHomeGoals) > 0 && Number(r.actualAwayGoals) > 0); }
+                } else if (market === 'Resultado Final (1X2)') {
+                    if (selection === 'Local') { probability = historicalMarkets.homeWin; won = Number(r.actualHomeGoals) > Number(r.actualAwayGoals); }
+                    else if (selection === 'Empate (X)') { probability = historicalMarkets.draw; won = Number(r.actualHomeGoals) === Number(r.actualAwayGoals); }
+                    else if (selection === 'Visitante') { probability = historicalMarkets.awayWin; won = Number(r.actualHomeGoals) < Number(r.actualAwayGoals); }
                 }
                 probability = Number(probability);
                 if (Number.isFinite(probability) && probability > 0 && probability < 1) {
@@ -8579,6 +8604,9 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const original = calculateA1PendingGeometricMarkets(record);
             if (!original) return null;
             const definitions = {
+                homeWin: { market:'Resultado Final (1X2)', selection:'Local' },
+                draw: { market:'Resultado Final (1X2)', selection:'Empate (X)' },
+                awayWin: { market:'Resultado Final (1X2)', selection:'Visitante' },
                 over25: { market:'Over / Under Goles', selection:'Over 2.5' },
                 under25: { market:'Over / Under Goles', selection:'Under 2.5' },
                 bttsYes: { market:'Ambos Anotan', selection:'Ambos Anotan Si' },
@@ -8620,6 +8648,9 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const markets = getA1PendingGeometricMarkets(record);
             if (!markets) { showToast('No se pudieron calcular los mercados: revisa los GF/GA guardados en A1.'); return; }
             const definitions = {
+                homeWin:{market:'Resultado Final (1X2)',selection:'Local',prob:markets.homeWin,rawProb:markets.original.homeWin,calibration:markets.calibration.homeWin,marketType:'1x2',side:'home'},
+                draw:{market:'Resultado Final (1X2)',selection:'Empate (X)',prob:markets.draw,rawProb:markets.original.draw,calibration:markets.calibration.draw,marketType:'1x2',side:'draw'},
+                awayWin:{market:'Resultado Final (1X2)',selection:'Visitante',prob:markets.awayWin,rawProb:markets.original.awayWin,calibration:markets.calibration.awayWin,marketType:'1x2',side:'away'},
                 over25:{market:'Over / Under Goles',selection:'Over 2.5',prob:markets.over25,rawProb:markets.original.over25,calibration:markets.calibration.over25,marketType:'ou25',side:'over'},
                 under25:{market:'Over / Under Goles',selection:'Under 2.5',prob:markets.under25,rawProb:markets.original.under25,calibration:markets.calibration.under25,marketType:'ou25',side:'under'},
                 bttsYes:{market:'Ambos Anotan',selection:'Ambos Anotan Si',prob:markets.bttsYes,rawProb:markets.original.bttsYes,calibration:markets.calibration.bttsYes,marketType:'btts',side:'yes'},
@@ -8689,6 +8720,25 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             showToast('Selección cargada en la bitácora. Completa cuota real y stake antes de guardar.');
         }
 
+        const A1_PENDING_PROB_FILTER_KEY = 'betags_a1_pending_probability_filters_v1';
+        const A1_PENDING_PROB_FILTERS_DEFAULTS = Object.freeze({
+            oneXTwoMin:'', oneXTwoMax:'', overMin:'', overMax:'', underMin:'', underMax:'', bttsYesMin:'', bttsYesMax:'', bttsNoMin:'', bttsNoMax:''
+        });
+        let a1PendingProbabilityFilters = { ...A1_PENDING_PROB_FILTERS_DEFAULTS };
+        function loadA1PendingProbabilityFilters() {
+            try { const saved = JSON.parse(localStorage.getItem(A1_PENDING_PROB_FILTER_KEY) || 'null'); if (saved && typeof saved === 'object') a1PendingProbabilityFilters = { ...A1_PENDING_PROB_FILTERS_DEFAULTS, ...saved }; } catch (e) { console.warn('No se pudieron cargar filtros de probabilidad A1:', e); }
+            const ids = {oneXTwoMin:'a1Prob1x2Min',oneXTwoMax:'a1Prob1x2Max',overMin:'a1ProbOverMin',overMax:'a1ProbOverMax',underMin:'a1ProbUnderMin',underMax:'a1ProbUnderMax',bttsYesMin:'a1ProbBttsYesMin',bttsYesMax:'a1ProbBttsYesMax',bttsNoMin:'a1ProbBttsNoMin',bttsNoMax:'a1ProbBttsNoMax'};
+            Object.entries(ids).forEach(([key,id])=>{const el=document.getElementById(id);if(el)el.value=a1PendingProbabilityFilters[key] ?? '';});
+        }
+        function saveA1PendingProbabilityFilters() {
+            const ids = {oneXTwoMin:'a1Prob1x2Min',oneXTwoMax:'a1Prob1x2Max',overMin:'a1ProbOverMin',overMax:'a1ProbOverMax',underMin:'a1ProbUnderMin',underMax:'a1ProbUnderMax',bttsYesMin:'a1ProbBttsYesMin',bttsYesMax:'a1ProbBttsYesMax',bttsNoMin:'a1ProbBttsNoMin',bttsNoMax:'a1ProbBttsNoMax'};
+            const next = {}; for (const [key,id] of Object.entries(ids)) { const raw=document.getElementById(id)?.value ?? ''; if(raw!=='' && (!Number.isFinite(Number(raw)) || Number(raw)<0 || Number(raw)>100)){showToast('Las probabilidades deben estar entre 0 y 100%.');return;} next[key]=raw; }
+            for (const prefix of ['oneXTwo','over','under','bttsYes','bttsNo']) { const lo=next[prefix+'Min']===''?-Infinity:Number(next[prefix+'Min']); const hi=next[prefix+'Max']===''?Infinity:Number(next[prefix+'Max']); if(lo>hi){showToast('El mínimo de probabilidad no puede superar al máximo.');return;} }
+            a1PendingProbabilityFilters=next; try{localStorage.setItem(A1_PENDING_PROB_FILTER_KEY,JSON.stringify(next));}catch(e){console.warn(e);showToast('No se pudieron guardar los filtros.');return;} showToast('Filtros de probabilidad A1 aplicados.'); renderA1PendingMarkets();
+        }
+        function resetA1PendingProbabilityFilters(){a1PendingProbabilityFilters={...A1_PENDING_PROB_FILTERS_DEFAULTS};try{localStorage.removeItem(A1_PENDING_PROB_FILTER_KEY);}catch(e){console.warn(e);}loadA1PendingProbabilityFilters();showToast('Filtros de probabilidad A1 limpiados.');renderA1PendingMarkets();}
+        function a1PendingProbabilityInRange(prob, minKey, maxKey) { const f=a1PendingProbabilityFilters||A1_PENDING_PROB_FILTERS_DEFAULTS; const value=Number(prob)*100; if(!Number.isFinite(value))return false; const min=f[minKey]===''||f[minKey]===undefined?0:Number(f[minKey]); const max=f[maxKey]===''||f[maxKey]===undefined?100:Number(f[maxKey]); return value+1e-9>=min && value-1e-9<=max; }
+
         function renderA1PendingMarkets() {
             const root = document.getElementById('a1PendingMarketsLeagueList');
             const countEl = document.getElementById('a1PendingMarketsCount');
@@ -8717,12 +8767,18 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const eligibleRecords = pending.map(record => {
                 const markets = getA1PendingGeometricMarkets(record);
                 if (!markets) return null;
-                const eligibleKeys = ['over25','under25','bttsYes','bttsNo'].filter(key => {
+                const eligibleKeys = ['homeWin','draw','awayWin','over25','under25','bttsYes','bttsNo'].filter(key => {
                     const calibration = markets.calibration && markets.calibration[key];
                     if (!calibration) return false;
                     if (rules.requirePlatt && calibration.active !== true) return false;
                     const adjustment = Number(calibration.calibratedProbability) - Number(calibration.rawProbability);
-                    return Number.isFinite(adjustment) && adjustment >= minAdjustment - 1e-12 && adjustment <= maxAdjustment + 1e-12;
+                    if (!(Number.isFinite(adjustment) && adjustment >= minAdjustment - 1e-12 && adjustment <= maxAdjustment + 1e-12)) return false;
+                    if (key === 'homeWin' || key === 'draw' || key === 'awayWin') return a1PendingProbabilityInRange(markets[key], 'oneXTwoMin', 'oneXTwoMax');
+                    if (key === 'over25') return a1PendingProbabilityInRange(markets[key], 'overMin', 'overMax');
+                    if (key === 'under25') return a1PendingProbabilityInRange(markets[key], 'underMin', 'underMax');
+                    if (key === 'bttsYes') return a1PendingProbabilityInRange(markets[key], 'bttsYesMin', 'bttsYesMax');
+                    if (key === 'bttsNo') return a1PendingProbabilityInRange(markets[key], 'bttsNoMin', 'bttsNoMax');
+                    return false;
                 });
                 return eligibleKeys.length ? { record, markets, eligibleKeys } : null;
             }).filter(Boolean);
@@ -8793,6 +8849,9 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                         </div>`;
                         };
                         const marketCards = [
+                            ['homeWin',`LOCAL · ${esc(record.home || 'Local')}`,m.homeWin,'text-emerald-300'],
+                            ['draw','EMPATE',m.draw,'text-amber-200'],
+                            ['awayWin',`VISITANTE · ${esc(record.away || 'Visitante')}`,m.awayWin,'text-cyan-200'],
                             ['over25','OVER 2.5',m.over25,'text-emerald-300'],
                             ['under25','UNDER 2.5',m.under25,'text-slate-200'],
                             ['bttsYes','BTTS SÍ',m.bttsYes,'text-amber-200'],
@@ -10883,7 +10942,7 @@ document.addEventListener('keydown', function(event) {
             </div>
         </div>
     </div>
-<script>window.addEventListener('DOMContentLoaded', loadA1PendingRules);</script>
+<script>window.addEventListener('DOMContentLoaded', () => { loadA1PendingRules(); loadA1PendingProbabilityFilters(); renderA1PendingMarkets(); });</script>
 
 <script>
 // Backtesting A1 independiente: no escribe ni modifica modelPredictionRecords.
