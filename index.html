@@ -8829,37 +8829,37 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                     if (rules.requirePlatt && calibration.active !== true) return false;
                     const adjustment = Number(calibration.calibratedProbability) - Number(calibration.rawProbability);
                     if (!(Number.isFinite(adjustment) && adjustment >= minAdjustment - 1e-12 && adjustment <= maxAdjustment + 1e-12)) return false;
-                    // Los rangos de los filtros se comparan SIEMPRE contra la probabilidad Poisson original,
-                    // antes de aplicar Platt. La probabilidad calibrada sigue mostrándose en la tarjeta
-                    // y se conserva para el resto del flujo; este cambio solo afecta la selección por filtros.
-                    const originalProbability = Number(calibration.rawProbability);
-                    if (key === 'homeWin' || key === 'draw' || key === 'awayWin') return a1PendingProbabilityInRange(originalProbability, 'oneXTwoMin', 'oneXTwoMax');
-                    if (key === 'over25') return a1PendingProbabilityInRange(originalProbability, 'overMin', 'overMax');
-                    if (key === 'under25') return a1PendingProbabilityInRange(originalProbability, 'underMin', 'underMax');
-                    if (key === 'bttsYes') return a1PendingProbabilityInRange(originalProbability, 'bttsYesMin', 'bttsYesMax');
-                    if (key === 'bttsNo' && !a1PendingProbabilityInRange(originalProbability, 'bttsNoMin', 'bttsNoMax')) return false;
-                    if (key !== 'bttsNo' && key !== 'homeWin' && key !== 'draw' && key !== 'awayWin' &&
-                        key !== 'over25' && key !== 'under25' && key !== 'bttsYes') return false;
-
-                    // FILTRO DE VIABILIDAD POR CUOTA JUSTA:
-                    // Si Backtesting A1 ya definió un rango rentable para este mercado,
-                    // no mostramos selecciones cuya cuota justa exceda la cuota máxima
-                    // que el optimizador recomienda buscar en la casa. Se evalúa por
-                    // selección: el partido solo desaparece si ninguna selección pasa.
+                    // Solo mostrar mercados que tengan un rango CUOTA A BUSCAR
+                    // válido generado por Backtesting A1. No se inventan rangos ni
+                    // se modifican los datos: la ausencia de rango oculta únicamente
+                    // esa selección en esta vista.
                     const oddsTarget = a1PendingOddsTargets && a1PendingOddsTargets[key];
+                    const minOddsToSearch = Number(oddsTarget && oddsTarget.oMin);
                     const maxOddsToSearch = Number(oddsTarget && oddsTarget.oMax);
+                    if (!Number.isFinite(minOddsToSearch) || !Number.isFinite(maxOddsToSearch) ||
+                        minOddsToSearch <= 1 || maxOddsToSearch < minOddsToSearch) return false;
+
+                    // Mantener el filtro de viabilidad por cuota justa: si la cuota
+                    // justa supera el máximo que se recomienda buscar, ocultar el pick.
                     const selectionProbability = Number(markets[key]);
-                    if (Number.isFinite(maxOddsToSearch) && maxOddsToSearch > 1 &&
-                        Number.isFinite(selectionProbability) && selectionProbability > 0) {
+                    if (Number.isFinite(selectionProbability) && selectionProbability > 0) {
                         const fairOdds = 1 / selectionProbability;
                         if (fairOdds > maxOddsToSearch + 1e-9) return false;
                     }
 
-                    if (key === 'homeWin' || key === 'draw' || key === 'awayWin') return a1PendingProbabilityInRange(originalProbability, 'oneXTwoMin', 'oneXTwoMax');
-                    if (key === 'over25') return a1PendingProbabilityInRange(originalProbability, 'overMin', 'overMax');
-                    if (key === 'under25') return a1PendingProbabilityInRange(originalProbability, 'underMin', 'underMax');
-                    if (key === 'bttsYes') return a1PendingProbabilityInRange(originalProbability, 'bttsYesMin', 'bttsYesMax');
-                    if (key === 'bttsNo') return a1PendingProbabilityInRange(originalProbability, 'bttsNoMin', 'bttsNoMax');
+                    // Los filtros de probabilidad se comparan contra Poisson original,
+                    // antes de aplicar Platt, igual que en el comportamiento existente.
+                    const originalProbability = Number(calibration.rawProbability);
+                    if (key === 'homeWin' || key === 'draw' || key === 'awayWin')
+                        return a1PendingProbabilityInRange(originalProbability, 'oneXTwoMin', 'oneXTwoMax');
+                    if (key === 'over25')
+                        return a1PendingProbabilityInRange(originalProbability, 'overMin', 'overMax');
+                    if (key === 'under25')
+                        return a1PendingProbabilityInRange(originalProbability, 'underMin', 'underMax');
+                    if (key === 'bttsYes')
+                        return a1PendingProbabilityInRange(originalProbability, 'bttsYesMin', 'bttsYesMax');
+                    if (key === 'bttsNo')
+                        return a1PendingProbabilityInRange(originalProbability, 'bttsNoMin', 'bttsNoMax');
                     return false;
                 });
                 return eligibleKeys.length ? { record, markets, eligibleKeys } : null;
@@ -8921,9 +8921,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                             const adjustment = Number(calibration.calibratedProbability) - Number(calibration.rawProbability);
                             const calibrationLine = `<div class="mt-1 text-[8px] text-cyan-200">${calibration.active ? 'Platt Área 1' : 'Poisson original (Platt no activo)'}: ${pct(calibration.calibratedProbability)} · Original: ${pct(calibration.rawProbability)} · ${signedPp(adjustment)} ajuste</div><div class="text-[7px] text-cyan-300/70">Fuente: Área 1 · ${calibration.count}/${calibration.allCount} recientes · N efectivo ${Number(calibration.effectiveCount || 0).toFixed(1)} · ventana ${calibration.windowLimit} · vida media ${calibration.halfLifeDays} días</div>`;
                             const oddsTarget = a1PendingOddsTargets[key];
-                            const oddsTargetLine = oddsTarget && [oddsTarget.oMin,oddsTarget.oMax].every(Number.isFinite)
-                                ? `<div class="mt-1 rounded-md border border-fuchsia-500/30 bg-fuchsia-950/25 px-2 py-1"><div class="text-[8px] font-black text-fuchsia-200"><i class="fa-solid fa-bullseye mr-1"></i>CUOTA A BUSCAR: ${Number(oddsTarget.oMin).toFixed(2)}–${Number(oddsTarget.oMax).toFixed(2)}</div><div class="text-[7px] text-fuchsia-200/70">Rango probado: ${Number(oddsTarget.pMin).toFixed(2)}%–${Number(oddsTarget.pMax).toFixed(2)}% · ${Number(oddsTarget.count)||0} casos · Yield ${Number(oddsTarget.yieldPct)>=0?'+':''}${Number(oddsTarget.yieldPct).toFixed(2)}%</div></div>`
-                                : `<div class="mt-1 text-[7px] text-slate-500">Cuota a buscar: sin rango validado en Backtesting A1</div>`;
+                            const oddsTargetLine = `<div class="mt-1 rounded-md border border-fuchsia-500/30 bg-fuchsia-950/25 px-2 py-1"><div class="text-[8px] font-black text-fuchsia-200"><i class="fa-solid fa-bullseye mr-1"></i>CUOTA A BUSCAR: ${Number(oddsTarget.oMin).toFixed(2)}–${Number(oddsTarget.oMax).toFixed(2)}</div><div class="text-[7px] text-fuchsia-200/70">Rango probado: ${Number(oddsTarget.pMin).toFixed(2)}%–${Number(oddsTarget.pMax).toFixed(2)}% · ${Number(oddsTarget.count)||0} casos · Yield ${Number(oddsTarget.yieldPct)>=0?'+':''}${Number(oddsTarget.yieldPct).toFixed(2)}%</div></div>`;
                             return `<div class="rounded-lg border border-slate-800 bg-slate-900/80 p-2">
                             <div class="flex items-center justify-between gap-1"><b class="text-[9px] ${color}">${label}</b><strong class="text-sm ${color} tabular-nums">${pct(prob)}</strong></div>
                             ${calibrationLine}
