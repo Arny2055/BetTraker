@@ -1828,7 +1828,7 @@
                     </div>
                     <div class="rounded-xl border border-fuchsia-500/30 bg-fuchsia-950/10 p-2.5 space-y-2">
                         <div class="flex items-center justify-between gap-2"><b class="text-[10px] font-black uppercase text-fuchsia-200">Buscador automático de rangos rentables</b><span class="text-[8px] text-slate-500">Por mercado</span></div>
-                        <p class="text-[8px] leading-relaxed text-slate-400">Busca combinaciones de probabilidad original del modelo y cuota decimal únicamente entre cuotas de valor (EV positivo: probabilidad × cuota > 1, equivalente a EV > 0%). Optimiza el yield histórico de esas selecciones; no incluye cuotas sin valor ni modifica tus filtros hasta que elijas aplicar un rango.</p>
+                        <p class="text-[8px] leading-relaxed text-slate-400">Busca combinaciones de probabilidad original del modelo desde 50% y cuota decimal desde 1.70, únicamente entre cuotas de valor (EV positivo: probabilidad × cuota > 1, equivalente a EV > 0%). Optimiza el yield histórico de esas selecciones; no incluye valores por debajo de esos mínimos ni modifica tus filtros hasta que elijas aplicar un rango.</p>
                         <div class="grid grid-cols-2 gap-2">
                             <label class="text-[9px] font-bold text-slate-300">MUESTRA MÍNIMA POR RANGO<input id="oddsBacktestOptimizerMinSample" type="number" min="5" max="500" step="5" value="20" class="mt-1 w-full bg-slate-950 border border-fuchsia-500/30 rounded-lg p-2 text-xs text-white"></label>
                             <label class="text-[9px] font-bold text-slate-300">MÉTRICA DE ORDEN<input type="text" value="Yield neto (stake plano)" readonly class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-slate-400"></label>
@@ -11155,10 +11155,10 @@ document.addEventListener('keydown', function(event) {
         status.classList.remove('hidden');status.textContent='Buscando combinaciones por mercado…';
         try{
             const allData=lastOddsOptimizationData?.picks||[];
-            // Cuota de valor: EV estrictamente positivo según la probabilidad original del modelo.
-            const data=allData.filter(p=>Number.isFinite(p.ev)&&p.ev>1e-9);
+            // Límites fijos del optimizador: probabilidad original >= 50%, cuota decimal >= 1.70 y EV estrictamente positivo.
+            const data=allData.filter(p=>Number.isFinite(p.ev)&&p.ev>1e-9&&Number.isFinite(p.prob)&&p.prob>=0.50-1e-9&&Number.isFinite(p.odds)&&p.odds>=1.70-1e-9);
             if(!allData.length)throw new Error('Primero ejecuta el Backtesting A1 y asegúrate de tener partidos conciliados con cuotas válidas.');
-            if(!data.length)throw new Error('No hay cuotas de valor (EV positivo) en los partidos conciliados. Revisa las probabilidades y cuotas pegadas.');
+            if(!data.length)throw new Error('No hay selecciones que cumplan simultáneamente probabilidad original mínima de 50%, cuota mínima de 1.70 y EV positivo. Revisa las probabilidades y cuotas pegadas.');
             const minSample=Math.max(5,Math.min(500,Math.floor(Number($('oddsBacktestOptimizerMinSample')?.value)||20)));
             const labels=markets;
             const rows=[];
@@ -11193,7 +11193,7 @@ document.addEventListener('keydown', function(event) {
             ).join('');
             const valid=rows.filter(x=>!x.insufficient);
             const updatedFilters = applyA1PendingRangesFromOddsOptimizer(valid);
-            status.textContent=`Búsqueda terminada: ${valid.length} de ${labels.length} mercados encontraron un rango con al menos ${minSample} cuotas de valor. ${updatedFilters ? `Se actualizaron automáticamente los filtros de probabilidad de Partidos pendientes A1 (${updatedFilters} selecciones/mercados con rango válido) y se guardaron sus rangos de cuota para mostrarlos en cada partido.` : 'No hubo rangos suficientes para actualizar los filtros A1.'} Se analizaron ${data.length} selecciones con EV positivo (de ${allData.length} resultados conciliados). Cuota de valor = probabilidad original × cuota > 1. Yield calculado con stake plano por selección; los rangos se buscan por mercado de forma independiente.`;
+            status.textContent=`Búsqueda terminada: ${valid.length} de ${labels.length} mercados encontraron un rango con al menos ${minSample} casos. ${updatedFilters ? `Se actualizaron automáticamente los filtros de probabilidad de Partidos pendientes A1 (${updatedFilters} selecciones/mercados con rango válido) y se guardaron sus rangos de cuota para mostrarlos en cada partido.` : 'No hubo rangos suficientes para actualizar los filtros A1.'} Se analizaron ${data.length} selecciones que cumplen probabilidad original >= 50%, cuota >= 1.70 y EV positivo (de ${allData.length} resultados conciliados). Cuota de valor = probabilidad original × cuota > 1. Yield calculado con stake plano por selección; los rangos se buscan por mercado de forma independiente.`;
         }catch(e){status.textContent=String(e.message||e);body.innerHTML='<tr><td colspan="7" class="p-3 text-center text-rose-300">No se pudo completar la búsqueda.</td></tr>';}
     };
     window.clearOddsBacktestData=function(){if(!confirm('¿Borrar todas las cuotas pegadas y los resultados de este Backtesting A1? No se borrará ningún otro dato de BETAGS.'))return;try{localStorage.removeItem(STORAGE_KEY);}catch(e){}$('oddsBacktestPaste').value='';$('oddsBacktestStatus').classList.add('hidden');$('oddsBacktestSummary').classList.add('hidden');$('oddsBacktestKpis').innerHTML='';$('oddsBacktestEvRangesBody').innerHTML='';$('oddsBacktestLeaguesBody').innerHTML='';if($('oddsBacktestLeagueFilter'))$('oddsBacktestLeagueFilter').innerHTML='<option value="all">Todas las ligas</option>'; $('oddsBacktestPicksBody').innerHTML='';$('oddsBacktestMatchesBody').innerHTML='';$('oddsBacktestOptimizerBody').innerHTML='<tr><td colspan="7" class="p-3 text-center text-slate-500">Ejecuta primero el backtesting.</td></tr>';if($('oddsBacktestOptimizerStatus'))$('oddsBacktestOptimizerStatus').classList.add('hidden');lastOddsBacktest=null;lastOddsOptimizationData=null;updateBadge();if(typeof showToast==='function')showToast('Datos del Backtesting A1 eliminados.');};
