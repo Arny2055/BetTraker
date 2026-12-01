@@ -8740,7 +8740,20 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         // Rangos de cuota/probabilidad sugeridos por el optimizador de Backtesting A1.
         // Se guardan aparte: no alteran cuotas reales, historial ni probabilidades del modelo.
         const A1_PENDING_ODDS_TARGETS_KEY = 'betags_a1_pending_odds_targets_v1';
+        // Rentabilidad histórica por liga y mercado, calculada en Backtesting A1.
+        // Es una condición adicional de visualización; nunca altera pronósticos ni apuestas guardadas.
+        const A1_LEAGUE_MARKET_PROFIT_KEY = 'betags_a1_league_market_profitability_v1';
         let a1PendingOddsTargets = {};
+        function getA1LeagueMarketProfitability() {
+            try {
+                const saved = JSON.parse(localStorage.getItem(A1_LEAGUE_MARKET_PROFIT_KEY) || '{}');
+                return saved && typeof saved === 'object' ? saved : {};
+            } catch (e) { console.warn('No se pudo leer la rentabilidad histórica por liga A1:', e); return {}; }
+        }
+        function normalizeA1BacktestLeague(value) {
+            return String(value || '').trim().toLowerCase().normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
+        }
         function loadA1PendingOddsTargets() {
             try {
                 const saved = JSON.parse(localStorage.getItem(A1_PENDING_ODDS_TARGETS_KEY) || '{}');
@@ -8838,6 +8851,14 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                     const maxOddsToSearch = Number(oddsTarget && oddsTarget.oMax);
                     if (!Number.isFinite(minOddsToSearch) || !Number.isFinite(maxOddsToSearch) ||
                         minOddsToSearch <= 1 || maxOddsToSearch < minOddsToSearch) return false;
+
+                    // Nueva regla: la combinación liga + mercado debe tener yield
+                    // estrictamente positivo en el último Backtesting A1 ejecutado.
+                    const leagueProfitability = getA1LeagueMarketProfitability();
+                    const leagueKey = normalizeA1BacktestLeague(record.league || 'Liga no identificada');
+                    const historicalResult = leagueProfitability[leagueKey] && leagueProfitability[leagueKey][key];
+                    if (!historicalResult || !Number.isFinite(Number(historicalResult.yieldPct)) ||
+                        Number(historicalResult.count) < 1 || Number(historicalResult.yieldPct) <= 0) return false;
 
                     // Mantener el filtro de viabilidad por cuota justa: si la cuota
                     // justa supera el máximo que se recomienda buscar, ocultar el pick.
@@ -11106,6 +11127,27 @@ document.addEventListener('keydown', function(event) {
             const leagueSelect=$('oddsBacktestLeagueFilter');
             const previousLeague=leagueSelect?.value||'all';
             const marketPicks=(selectedMarket==='all'?allMarketPicks:allMarketPicks.filter(p=>p.key===selectedMarket)).filter(p=>p.prob*100>=minProb-1e-9&&p.prob*100<=maxProb+1e-9&&p.odds>=minOdds-1e-9&&p.odds<=maxOdds+1e-9).slice().sort((a,b)=>String(a.date).localeCompare(String(b.date))||String(a.match).localeCompare(String(b.match))||a.key.localeCompare(b.key));
+            // Guarda rentabilidad por liga + mercado usando selecciones EV+ del
+            // Backtesting, con los rangos de probabilidad/cuota activos. Se calcula
+            // cada mercado por separado para que un mercado rentable no habilite otro.
+            const leagueMarketProfitability={};
+            const profitabilityPicks=allMarketPicks.filter(p=>p.prob*100>=minProb-1e-9&&p.prob*100<=maxProb+1e-9&&p.odds>=minOdds-1e-9&&p.odds<=maxOdds+1e-9);
+            // Replica el cálculo de yield de la tabla comparativa: stake calculado
+            // por mercado y simulación por liga, para que el signo coincida con
+            // el que vería el usuario al seleccionar ese mercado en Backtesting.
+            [...new Set(profitabilityPicks.map(p=>p.key))].forEach(marketKey=>{
+                const marketItems=profitabilityPicks.filter(p=>p.key===marketKey);
+                const marketStakePct=stakeForDD(marketItems,bank,target);
+                const byLeague=new Map();
+                marketItems.forEach(p=>{const leagueKey=norm(p.league||'Liga no identificada');if(!byLeague.has(leagueKey))byLeague.set(leagueKey,[]);byLeague.get(leagueKey).push(p);});
+                byLeague.forEach((items,leagueKey)=>{
+                    const leagueSim=simulate(items,bank,marketStakePct);
+                    if(!leagueMarketProfitability[leagueKey])leagueMarketProfitability[leagueKey]={};
+                    leagueMarketProfitability[leagueKey][marketKey]={count:items.length,wins:leagueSim.wins,losses:leagueSim.losses,yieldPct:leagueSim.yield};
+                });
+            });
+            try{localStorage.setItem('betags_a1_league_market_profitability_v1',JSON.stringify(leagueMarketProfitability));}
+            catch(e){console.warn('No se pudo guardar la rentabilidad por liga y mercado de Backtesting A1:',e);}
             const leagueNames=[...new Set(marketPicks.map(p=>p.league||'Liga no identificada'))].sort((a,b)=>a.localeCompare(b,'es'));
             if(leagueSelect){leagueSelect.innerHTML='<option value="all">Todas las ligas</option>'+leagueNames.map(name=>`<option value="${esc(name)}">${esc(name)}</option>`).join('');leagueSelect.value=leagueNames.includes(previousLeague)?previousLeague:'all';}
             const selectedLeague=leagueSelect?.value||'all';
@@ -11194,7 +11236,7 @@ document.addEventListener('keydown', function(event) {
             status.textContent=`Búsqueda terminada: ${valid.length} de ${labels.length} mercados encontraron un rango con al menos ${minSample} casos. ${updatedFilters ? `Se actualizaron automáticamente los filtros de probabilidad de Partidos pendientes A1 (${updatedFilters} selecciones/mercados con rango válido) y se guardaron sus rangos de cuota para mostrarlos en cada partido.` : 'No hubo rangos suficientes para actualizar los filtros A1.'} Se analizaron ${data.length} selecciones que cumplen probabilidad original >= 50%, cuota >= 1.70 y EV positivo (de ${allData.length} resultados conciliados). Cuota de valor = probabilidad original × cuota > 1. Yield calculado con stake plano por selección; los rangos se buscan por mercado de forma independiente.`;
         }catch(e){status.textContent=String(e.message||e);body.innerHTML='<tr><td colspan="7" class="p-3 text-center text-rose-300">No se pudo completar la búsqueda.</td></tr>';}
     };
-    window.clearOddsBacktestData=function(){if(!confirm('¿Borrar todas las cuotas pegadas y los resultados de este Backtesting A1? No se borrará ningún otro dato de BETAGS.'))return;try{localStorage.removeItem(STORAGE_KEY);}catch(e){}$('oddsBacktestPaste').value='';$('oddsBacktestStatus').classList.add('hidden');$('oddsBacktestSummary').classList.add('hidden');$('oddsBacktestKpis').innerHTML='';$('oddsBacktestEvRangesBody').innerHTML='';$('oddsBacktestLeaguesBody').innerHTML='';if($('oddsBacktestLeagueFilter'))$('oddsBacktestLeagueFilter').innerHTML='<option value="all">Todas las ligas</option>'; $('oddsBacktestPicksBody').innerHTML='';$('oddsBacktestMatchesBody').innerHTML='';$('oddsBacktestOptimizerBody').innerHTML='<tr><td colspan="7" class="p-3 text-center text-slate-500">Ejecuta primero el backtesting.</td></tr>';if($('oddsBacktestOptimizerStatus'))$('oddsBacktestOptimizerStatus').classList.add('hidden');lastOddsBacktest=null;lastOddsOptimizationData=null;updateBadge();if(typeof showToast==='function')showToast('Datos del Backtesting A1 eliminados.');};
+    window.clearOddsBacktestData=function(){if(!confirm('¿Borrar todas las cuotas pegadas y los resultados de este Backtesting A1? No se borrará ningún otro dato de BETAGS.'))return;try{localStorage.removeItem(STORAGE_KEY);localStorage.removeItem('betags_a1_league_market_profitability_v1');}catch(e){}$('oddsBacktestPaste').value='';$('oddsBacktestStatus').classList.add('hidden');$('oddsBacktestSummary').classList.add('hidden');$('oddsBacktestKpis').innerHTML='';$('oddsBacktestEvRangesBody').innerHTML='';$('oddsBacktestLeaguesBody').innerHTML='';if($('oddsBacktestLeagueFilter'))$('oddsBacktestLeagueFilter').innerHTML='<option value="all">Todas las ligas</option>'; $('oddsBacktestPicksBody').innerHTML='';$('oddsBacktestMatchesBody').innerHTML='';$('oddsBacktestOptimizerBody').innerHTML='<tr><td colspan="7" class="p-3 text-center text-slate-500">Ejecuta primero el backtesting.</td></tr>';if($('oddsBacktestOptimizerStatus'))$('oddsBacktestOptimizerStatus').classList.add('hidden');lastOddsBacktest=null;lastOddsOptimizationData=null;updateBadge();if(typeof showToast==='function')showToast('Datos del Backtesting A1 eliminados.');};
 })();
 </script>
 
