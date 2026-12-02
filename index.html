@@ -510,7 +510,7 @@
                     </summary>
                     <div class="p-3 pt-1 space-y-3">
                         <label class="flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-900/70 p-2">
-                            <span class="text-[9px] text-slate-200 font-bold">Exigir calibración Platt validada</span>
+                            <span class="text-[9px] text-slate-200 font-bold">(Ya no se aplica) Exigir calibración Platt validada</span>
                             <input id="a1RuleRequirePlatt" type="checkbox" checked class="accent-amber-400 w-4 h-4">
                         </label>
                         <div class="grid grid-cols-2 gap-2">
@@ -524,7 +524,7 @@
                             <button type="button" onclick="saveA1PendingRules()" class="flex-1 rounded-lg bg-amber-500/15 border border-amber-400/40 text-amber-200 text-[9px] font-black py-2.5"><i class="fa-solid fa-floppy-disk mr-1"></i>GUARDAR REGLAS</button>
                             <button type="button" onclick="resetA1PendingRules()" class="rounded-lg bg-slate-800 border border-slate-700 text-slate-300 text-[9px] font-black px-3 py-2.5">RESTABLECER</button>
                         </div>
-                        <p class="text-[8px] leading-relaxed text-slate-500">Los cambios afectan únicamente qué partidos y mercados aparecen en esta sección. No modifican el historial, las probabilidades originales ni los resultados liquidados. Se guardan en este dispositivo.</p>
+                        <p class="text-[8px] leading-relaxed text-slate-500">Partidos pendientes de A1 ahora utiliza exclusivamente probabilidades originales de Poisson geométrico. Los controles Platt y de ajuste quedan conservados visualmente, pero ya no filtran ni modifican los mercados mostrados. Los demás mínimos de muestra permanecen guardados. No se modifica el historial ni los resultados liquidados.</p>
                     </div>
                 </details>
                 <details id="a1PendingProbabilityFilters" class="rounded-xl border border-cyan-500/25 bg-slate-950/55 overflow-hidden">
@@ -8640,7 +8640,10 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                     ? Math.max(0.000001, Math.min(0.999999,
                         poissonCalibrationSigmoid(history.model.a + history.model.b * poissonCalibrationLogit(rawProbability))))
                     : rawProbability;
-                result[key] = calibratedProbability;
+                // Partidos pendientes de A1 utiliza siempre la probabilidad original.
+                // El resultado calibrado se conserva únicamente como metadato histórico;
+                // no interviene en la visualización, cuota justa ni registro de la selección.
+                result[key] = rawProbability;
                 result.calibration[key] = {
                     active: valid, rawProbability, calibratedProbability,
                     count: history.count, allCount: history.allCount, wins: history.wins, losses: history.losses,
@@ -8710,8 +8713,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             pendingModelPreselectorOrigin = {
                 source:'area1_pending_geometric',
                 predictionId:record.id,
-                calibrationSource:pick.calibration.active ? 'Área 1 · Platt sobre histórico geométrico liquidado de la misma liga/selección' : 'Poisson geométrico original · muestra insuficiente para calibrar',
-                calibrationMethod:pick.calibration.active ? 'Platt Scaling ponderado por recencia' : 'Sin ajuste: reglas mínimas no alcanzadas',
+                calibrationSource:'Poisson geométrico original · Partidos pendientes de A1',
+                calibrationMethod:'Sin calibración · probabilidad original',
                 calibrationVersion:'area1_geometric_platt_recent_weighted_v1',
                 calibrationWindow:pick.calibration.windowLimit,
                 calibrationHalfLifeDays:pick.calibration.halfLifeDays,
@@ -8854,9 +8857,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 const eligibleKeys = ['homeWin','draw','awayWin','over25','under25','bttsYes','bttsNo'].filter(key => {
                     const calibration = markets.calibration && markets.calibration[key];
                     if (!calibration) return false;
-                    if (rules.requirePlatt && calibration.active !== true) return false;
-                    const adjustment = Number(calibration.calibratedProbability) - Number(calibration.rawProbability);
-                    if (!(Number.isFinite(adjustment) && adjustment >= minAdjustment - 1e-12 && adjustment <= maxAdjustment + 1e-12)) return false;
+                    // La selección se evalúa exclusivamente con Poisson original.
+                    // No se exige Platt ni se filtra por el ajuste calibrado.
                     // Solo mostrar mercados que tengan un rango CUOTA A BUSCAR
                     // válido generado por Backtesting A1. No se inventan rangos ni
                     // se modifican los datos: la ausencia de rango oculta únicamente
@@ -8919,7 +8921,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 });
             if (countEl) countEl.textContent = String(eligibleRecords.length);
             if (leaguesEl) leaguesEl.textContent = String(groups.size);
-            const ruleSummary = `${rules.requirePlatt ? 'Platt validado' : 'Platt opcional'} · ajuste ${Number(rules.minAdjustmentPp).toFixed(1)} a ${Number(rules.maxAdjustmentPp).toFixed(1)} pp · muestra ${rules.minCount}/${rules.minWins} aciertos/${rules.minLosses} fallos`;
+            const ruleSummary = `probabilidad original · muestra ${rules.minCount}/${rules.minWins} aciertos/${rules.minLosses} fallos`;
             if (notice) notice.textContent = eligibleRecords.length
                 ? `${eligibleRecords.length} partidos en ${groups.size} ligas cumplen las reglas actuales (${ruleSummary}). Solo se muestran los mercados que pasan el filtro.`
                 : `No hay partidos pendientes que cumplan las reglas actuales (${ruleSummary}). Los registros permanecen guardados.`;
@@ -8936,7 +8938,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 return `
                 <details class="rounded-xl border border-slate-700/80 bg-slate-950/45 overflow-hidden" ${index===0?'open':''}>
                     <summary class="cursor-pointer list-none flex items-center justify-between gap-2 px-3 py-3 bg-slate-900/80">
-                        <span class="min-w-0"><b class="block text-[11px] text-white truncate">${esc(league)}</b><small class="text-[8px] text-slate-400">${items.length} partido(s) que cumplen ±2.0 pp · ${leaguePlayedCount} disputados ${poorSample ? '· MUESTRA POBRE' : ''}</small></span>
+                        <span class="min-w-0"><b class="block text-[11px] text-white truncate">${esc(league)}</b><small class="text-[8px] text-slate-400">${items.length} partido(s) con mercados elegibles · ${leaguePlayedCount} disputados ${poorSample ? '· MUESTRA POBRE' : ''}</small></span>
                         <span class="text-[9px] font-black text-amber-200 border border-amber-500/30 bg-amber-500/10 rounded-lg px-2 py-1">VER PARTIDOS <i class="fa-solid fa-chevron-down ml-1"></i></span>
                     </summary>
                     <div class="p-2 space-y-2">${items.map(({record, markets:m, eligibleKeys}) => {
@@ -8954,8 +8956,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                         const card = (key,label,prob,color) => {
                             const fairOdds = Number(prob) > 0 ? (1 / Number(prob)) : null;
                             const calibration = m.calibration[key] || {};
-                            const adjustment = Number(calibration.calibratedProbability) - Number(calibration.rawProbability);
-                            const calibrationLine = `<div class="mt-1 text-[8px] text-cyan-200">${calibration.active ? 'Platt Área 1' : 'Poisson original (Platt no activo)'}: ${pct(calibration.calibratedProbability)} · Original: ${pct(calibration.rawProbability)} · ${signedPp(adjustment)} ajuste</div><div class="text-[7px] text-cyan-300/70">Fuente: Área 1 · ${calibration.count}/${calibration.allCount} recientes · N efectivo ${Number(calibration.effectiveCount || 0).toFixed(1)} · ventana ${calibration.windowLimit} · vida media ${calibration.halfLifeDays} días</div>`;
+                            const calibrationLine = `<div class="mt-1 text-[8px] text-cyan-200">Probabilidad original · Poisson geométrico</div>`;
                             const oddsTarget = a1PendingOddsTargets[key];
                             const proofLeagueKey = normalizeA1BacktestLeague(record.league || 'Liga no identificada');
                             const leagueProof = getA1LeagueMarketProfitability()[proofLeagueKey] && getA1LeagueMarketProfitability()[proofLeagueKey][key];
