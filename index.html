@@ -1818,12 +1818,27 @@
                         <div class="flex items-center justify-between gap-2"><b class="text-[10px] font-black uppercase text-fuchsia-200">Buscador automático de rangos rentables</b><span class="text-[8px] text-slate-500">Por mercado</span></div>
                         <div><label for="oddsBacktestMode" class="block text-[9px] font-black uppercase text-fuchsia-200">MODO DE BACKTESTING</label><select id="oddsBacktestMode" onchange="setOddsBacktestMode(this.value)" class="mt-1 w-full bg-slate-950 border border-fuchsia-500/40 rounded-lg p-2 text-xs text-white"><option value="classic">Actual · todos los datos</option><option value="split">Nuevo · entrenamiento 70% / validación 30%</option></select></div>
                         <p id="oddsBacktestModeDescription" class="text-[8px] leading-relaxed text-slate-400">Modo actual: busca rangos con todos los datos, como hasta ahora.</p>
-                        <p class="text-[8px] leading-relaxed text-slate-400">Analiza probabilidades originales desde el mínimo configurable hasta 100%. Encuentra por mercado los rangos donde la frecuencia real de acierto fue igual o superior a la probabilidad media pronosticada. No utiliza cuotas, EV, ROI ni Yield.</p>
+                        <p class="text-[8px] leading-relaxed text-slate-400">Analiza probabilidades originales dentro de los mínimos y máximos configurados para cada mercado. Encuentra por mercado los rangos donde la frecuencia real de acierto fue igual o superior a la probabilidad media pronosticada. No utiliza cuotas, EV, ROI ni Yield.</p>
                         <div class="grid grid-cols-2 gap-2">
-                            <label class="text-[9px] font-bold text-slate-300">PROBABILIDAD MÍNIMA A ANALIZAR (%)<input id="oddsBacktestMinProbability" type="number" min="0" max="100" step="1" value="50" onchange="setOddsBacktestMinProbability(this.value)" class="mt-1 w-full bg-slate-950 border border-fuchsia-500/40 rounded-lg p-2 text-xs text-white"><span class="block mt-1 text-[8px] text-slate-500">Configurable de 0% a 100%. Se guarda automáticamente.</span></label>
+                            <label class="text-[9px] font-bold text-slate-300">MÍNIMO GENERAL (%) · APLICAR A TODOS<input id="oddsBacktestMinProbability" type="number" min="0" max="100" step="1" value="50" onchange="setOddsBacktestMinProbability(this.value)" class="mt-1 w-full bg-slate-950 border border-fuchsia-500/40 rounded-lg p-2 text-xs text-white"><span class="block mt-1 text-[8px] text-slate-500">Al cambiarlo, actualiza el mínimo de los 7 mercados. Después puedes personalizarlos individualmente.</span></label>
                             <label class="text-[9px] font-bold text-slate-300">MUESTRA MÍNIMA POR RANGO<input id="oddsBacktestOptimizerMinSample" type="number" min="5" max="500" step="5" value="20" class="mt-1 w-full bg-slate-950 border border-fuchsia-500/30 rounded-lg p-2 text-xs text-white"></label>
                         </div>
-                        <div class="text-[8px] text-slate-500">Criterio: brecha positiva (acierto real − probabilidad media original).</div>
+                        <div class="rounded-lg border border-fuchsia-500/20 bg-slate-950/70 p-2.5 space-y-2">
+                            <div class="flex flex-wrap items-center justify-between gap-2"><b class="text-[9px] font-black uppercase text-fuchsia-200">Rangos de probabilidad por mercado</b><button type="button" onclick="resetOddsBacktestMarketRanges()" class="text-[8px] font-bold px-2 py-1 rounded-lg border border-slate-600 text-slate-300">Restablecer a 0%–100%</button></div>
+                            <p class="text-[8px] text-slate-400">Ajusta el mínimo y máximo de cada selección. Los resultados, aciertos y brecha se recalculan al cambiar los valores. El buscador automático también limitará su búsqueda a estos rangos.</p>
+                            <div id="oddsBacktestMarketRanges" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                                <div class="grid grid-cols-2 gap-2" data-market-range="homeWin"><label class="text-[8px] text-slate-300">LOCAL · MÍN<input id="oddsRange_homeWin_min" type="number" min="0" max="100" step="0.5" value="50" onchange="setOddsBacktestMarketRange('homeWin')" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-white"></label><label class="text-[8px] text-slate-300">MÁX<input id="oddsRange_homeWin_max" type="number" min="0" max="100" step="0.5" value="100" onchange="setOddsBacktestMarketRange('homeWin')" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-white"></label></div>
+                                <div class="grid grid-cols-2 gap-2" data-market-range="draw"><label class="text-[8px] text-slate-300">EMPATE · MÍN<input id="oddsRange_draw_min" type="number" min="0" max="100" step="0.5" value="50" onchange="setOddsBacktestMarketRange('draw')" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-white"></label><label class="text-[8px] text-slate-300">MÁX<input id="oddsRange_draw_max" type="number" min="0" max="100" step="0.5" value="100" onchange="setOddsBacktestMarketRange('draw')" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-white"></label></div>
+                                <div class="grid grid-cols-2 gap-2" data-market-range="awayWin"><label class="text-[8px] text-slate-300">VISITANTE · MÍN<input id="oddsRange_awayWin_min" type="number" min="0" max="100" step="0.5" value="50" onchange="setOddsBacktestMarketRange('awayWin')" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-white"></label><label class="text-[8px] text-slate-300">MÁX<input id="oddsRange_awayWin_max" type="number" min="0" max="100" step="0.5" value="100" onchange="setOddsBacktestMarketRange('awayWin')" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-white"></label></div>
+                                <div class="grid grid-cols-2 gap-2" data-market-range="over25"><label class="text-[8px] text-slate-300">OVER 2.5 · MÍN<input id="oddsRange_over25_min" type="number" min="0" max="100" step="0.5" value="50" onchange="setOddsBacktestMarketRange('over25')" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-white"></label><label class="text-[8px] text-slate-300">MÁX<input id="oddsRange_over25_max" type="number" min="0" max="100" step="0.5" value="100" onchange="setOddsBacktestMarketRange('over25')" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-white"></label></div>
+                                <div class="grid grid-cols-2 gap-2" data-market-range="under25"><label class="text-[8px] text-slate-300">UNDER 2.5 · MÍN<input id="oddsRange_under25_min" type="number" min="0" max="100" step="0.5" value="50" onchange="setOddsBacktestMarketRange('under25')" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-white"></label><label class="text-[8px] text-slate-300">MÁX<input id="oddsRange_under25_max" type="number" min="0" max="100" step="0.5" value="100" onchange="setOddsBacktestMarketRange('under25')" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-white"></label></div>
+                                <div class="grid grid-cols-2 gap-2" data-market-range="bttsYes"><label class="text-[8px] text-slate-300">BTTS SÍ · MÍN<input id="oddsRange_bttsYes_min" type="number" min="0" max="100" step="0.5" value="50" onchange="setOddsBacktestMarketRange('bttsYes')" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-white"></label><label class="text-[8px] text-slate-300">MÁX<input id="oddsRange_bttsYes_max" type="number" min="0" max="100" step="0.5" value="100" onchange="setOddsBacktestMarketRange('bttsYes')" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-white"></label></div>
+                                <div class="grid grid-cols-2 gap-2" data-market-range="bttsNo"><label class="text-[8px] text-slate-300">BTTS NO · MÍN<input id="oddsRange_bttsNo_min" type="number" min="0" max="100" step="0.5" value="50" onchange="setOddsBacktestMarketRange('bttsNo')" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-white"></label><label class="text-[8px] text-slate-300">MÁX<input id="oddsRange_bttsNo_max" type="number" min="0" max="100" step="0.5" value="100" onchange="setOddsBacktestMarketRange('bttsNo')" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-white"></label></div>
+                            </div>
+                            <div id="oddsBacktestMarketRangeStatus" class="text-[8px] text-slate-500">Rangos individuales guardados en este navegador.</div>
+                            <div class="overflow-x-auto"><table class="w-full min-w-[680px] text-[8px]"><thead class="text-slate-400 bg-slate-900"><tr><th class="p-1.5 text-left">Mercado</th><th class="p-1.5">Rango aplicado</th><th class="p-1.5">N</th><th class="p-1.5">Aciertos / fallos</th><th class="p-1.5">Acierto real</th><th class="p-1.5">Prob. media</th><th class="p-1.5">Brecha</th><th class="p-1.5">Cambio vs 0–100%</th></tr></thead><tbody id="oddsBacktestMarketCompareBody"><tr><td colspan="8" class="p-2 text-center text-slate-500">Carga el historial para comparar cada rango contra todas las probabilidades.</td></tr></tbody></table></div>
+                        </div>
+                        <div class="text-[8px] text-slate-500">Criterio: brecha positiva (acierto real − probabilidad media original). Los límites se aplican a la probabilidad original de cada mercado.</div>
                         <button type="button" onclick="optimizeOddsBacktestRanges()" class="w-full py-2.5 rounded-xl bg-fuchsia-500/20 border border-fuchsia-400/40 text-fuchsia-100 font-black text-[10px]"><i class="fa-solid fa-wand-magic-sparkles mr-1"></i> BUSCAR MEJORES RANGOS POR MERCADO</button>
                         <div id="oddsBacktestOptimizerStatus" class="hidden text-[9px] text-slate-300"></div>
                         <div class="overflow-x-auto"><table class="w-full text-[8px] min-w-[850px]"><thead class="bg-slate-950 text-slate-400"><tr><th class="p-2 text-left">Mercado</th><th class="p-2">Rango prob.</th><th class="p-2">Prob. media</th><th class="p-2">N entrenamiento</th><th class="p-2">Acierto entrenamiento</th><th class="p-2">N validación</th><th class="p-2">Acierto validación</th><th class="p-2">Estado</th><th class="p-2">Acción</th></tr></thead><tbody id="oddsBacktestOptimizerBody"><tr><td colspan="9" class="p-3 text-center text-slate-500">Carga el historial liquidado y después busca rangos de probabilidad con acierto igual o superior a la probabilidad media.</td></tr></tbody></table></div>
@@ -11055,7 +11070,21 @@ document.addEventListener('keydown', function(event) {
     const STORAGE_KEY='betags_odds_backtesting_a1_v1';
     const MODE_KEY='betags_a1_backtesting_mode_v1';
     const MIN_PROBABILITY_KEY='betags_a1_backtesting_min_probability_v1';
+    const MARKET_RANGES_KEY='betags_a1_backtesting_market_probability_ranges_v1';
+    const MARKET_RANGE_KEYS=['homeWin','draw','awayWin','over25','under25','bttsYes','bttsNo'];
     const SPLIT_PROFIT_KEY='betags_a1_league_market_profitability_70_30_v1';
+    function defaultMarketRanges(min=50){const out={};MARKET_RANGE_KEYS.forEach(k=>out[k]={min:Math.max(0,Math.min(100,Number(min)||0)),max:100});return out;}
+    function getOddsBacktestMarketRanges(){
+        let saved={};try{saved=JSON.parse(localStorage.getItem(MARKET_RANGES_KEY)||'{}')||{};}catch(e){}
+        const out={};MARKET_RANGE_KEYS.forEach(k=>{const v=saved[k]||{};let min=Number(v.min),max=Number(v.max);if(!Number.isFinite(min))min=getOddsBacktestMinProbability();if(!Number.isFinite(max))max=100;min=Math.max(0,Math.min(100,min));max=Math.max(0,Math.min(100,max));if(max<min)max=min;out[k]={min,max};});return out;
+    }
+    function saveOddsBacktestMarketRanges(ranges){try{localStorage.setItem(MARKET_RANGES_KEY,JSON.stringify(ranges));}catch(e){console.warn('No se pudieron guardar los rangos por mercado:',e);}}
+    function syncOddsBacktestMarketRangeInputs(ranges){MARKET_RANGE_KEYS.forEach(k=>{const r=ranges[k];const a=document.getElementById(`oddsRange_${k}_min`),b=document.getElementById(`oddsRange_${k}_max`);if(a)a.value=String(r.min);if(b)b.value=String(r.max);});}
+    function marketRangeFor(key){return getOddsBacktestMarketRanges()[key]||{min:0,max:100};}
+    function marketProbabilityAllowed(key,prob){const r=marketRangeFor(key),v=Number(prob)*100;return Number.isFinite(v)&&v>=r.min-1e-9&&v<=r.max+1e-9;}
+    function initializeOddsBacktestMarketRanges(){let saved=null;try{saved=localStorage.getItem(MARKET_RANGES_KEY);}catch(e){}if(!saved){saveOddsBacktestMarketRanges(defaultMarketRanges(getOddsBacktestMinProbability()));}syncOddsBacktestMarketRangeInputs(getOddsBacktestMarketRanges());}
+    window.setOddsBacktestMarketRange=function(key){if(!MARKET_RANGE_KEYS.includes(key))return;const ranges=getOddsBacktestMarketRanges();const minInput=document.getElementById(`oddsRange_${key}_min`),maxInput=document.getElementById(`oddsRange_${key}_max`);let min=Number(minInput?.value),max=Number(maxInput?.value);if(!Number.isFinite(min))min=0;if(!Number.isFinite(max))max=100;min=Math.max(0,Math.min(100,min));max=Math.max(0,Math.min(100,max));if(max<min){max=min;if(maxInput)maxInput.value=String(max);}if(minInput)minInput.value=String(min);if(maxInput)maxInput.value=String(max);ranges[key]={min,max};saveOddsBacktestMarketRanges(ranges);const note=document.getElementById('oddsBacktestMarketRangeStatus');if(note)note.textContent=`${key}: ${min}%–${max}%. Resultados recalculados; pulsa “Buscar mejores rangos” para actualizar el optimizador.`;if(lastOddsOptimizationData&&typeof window.runOddsBacktest==='function')window.runOddsBacktest();};
+    window.resetOddsBacktestMarketRanges=function(){const ranges={};MARKET_RANGE_KEYS.forEach(k=>ranges[k]={min:0,max:100});saveOddsBacktestMarketRanges(ranges);syncOddsBacktestMarketRangeInputs(ranges);const note=document.getElementById('oddsBacktestMarketRangeStatus');if(note)note.textContent='Los 7 mercados se restablecieron a 0%–100%.';if(lastOddsOptimizationData&&typeof window.runOddsBacktest==='function')window.runOddsBacktest();};
     function getOddsBacktestMinProbability(){
         const input=document.getElementById('oddsBacktestMinProbability');
         let value=50;
@@ -11067,8 +11096,9 @@ document.addEventListener('keydown', function(event) {
         const parsed=Number(value),safeValue=Math.max(0,Math.min(100,Number.isFinite(parsed)?parsed:50));
         const input=document.getElementById('oddsBacktestMinProbability');if(input)input.value=String(safeValue);
         try{localStorage.setItem(MIN_PROBABILITY_KEY,String(safeValue));}catch(e){console.warn('No se pudo guardar la probabilidad mínima del Backtesting A1:',e);}
+        const ranges={};MARKET_RANGE_KEYS.forEach(k=>ranges[k]={min:safeValue,max:100});saveOddsBacktestMarketRanges(ranges);syncOddsBacktestMarketRangeInputs(ranges);
         if(lastOddsOptimizationData&&typeof window.runOddsBacktest==='function')window.runOddsBacktest();
-        const status=document.getElementById('oddsBacktestOptimizerStatus');if(status){status.classList.remove('hidden');status.textContent=`Probabilidad mínima configurada en ${safeValue}%. Vuelve a buscar los rangos para aplicar el nuevo límite.`;}
+        const status=document.getElementById('oddsBacktestOptimizerStatus');if(status){status.classList.remove('hidden');status.textContent=`Mínimo general configurado en ${safeValue}% para los 7 mercados. Puedes personalizar después cada mínimo y máximo.`;}
     };
     let lastOddsBacktest=null;
     let lastOddsOptimizationData=null;
@@ -11120,6 +11150,7 @@ document.addEventListener('keydown', function(event) {
     const markets=[['Local','homeWin',0],['Empate','draw',1],['Visitante','awayWin',2],['Over 2.5','over25',3],['Under 2.5','under25',4],['BTTs Yes','bttsYes',5],['BTTs No','bttsNo',6]];
     const modeSelector=$('oddsBacktestMode');if(modeSelector)modeSelector.value=getOddsBacktestMode();
     const minProbabilityInput=$('oddsBacktestMinProbability');if(minProbabilityInput){let savedMin=50;try{const saved=localStorage.getItem(MIN_PROBABILITY_KEY);if(saved!==null&&saved!=='')savedMin=Number(saved);}catch(e){}minProbabilityInput.value=String(Math.max(0,Math.min(100,Number.isFinite(savedMin)?savedMin:50)));}
+    initializeOddsBacktestMarketRanges();
     updateOddsBacktestModeDescription();
     function simulate(picks,bank,pctStake){let balance=bank,peak=bank,maxDD=0,staked=0,wins=0,losses=0;const results=[];for(const p of picks){const stake=Math.max(0,balance*pctStake);const pnl=p.won?stake*(p.odds-1):-stake;balance+=pnl;staked+=stake;if(p.won)wins++;else losses++;peak=Math.max(peak,balance);const dd=peak>0?(peak-balance)/peak*100:0;maxDD=Math.max(maxDD,dd);results.push({...p,stake,pnl,balance,maxDD:dd});}return {balance,profit:balance-bank,roi:bank>0?(balance-bank)/bank*100:0,yield:staked>0?(balance-bank)/staked*100:0,staked,wins,losses,maxDD,results};}
     function stakeForDD(picks,bank,target){if(!picks.length)return 0;let lo=0,hi=.20;for(let i=0;i<55;i++){const mid=(lo+hi)/2;const sim=simulate(picks,bank,mid);if(sim.maxDD<=target+1e-8)lo=mid;else hi=mid;}return lo;}
@@ -11131,18 +11162,29 @@ document.addEventListener('keydown', function(event) {
             const settled=getSettled();
             const minProbability=getOddsBacktestMinProbability()/100;
             if(!settled.length)throw new Error('No hay pronósticos SETTLED con marcador real y probabilidades originales guardadas en Área 1.');
-            const allMarketPicks=[];
+            const allMarketPicks=[],allRawMarketPicks=[];
             settled.forEach(r=>{
                 const h=Number(r.actualHomeGoals),a=Number(r.actualAwayGoals),date=recordDate(r);
                 const league=String(r.league||'Liga no identificada').trim()||'Liga no identificada';
                 const match=`${r.home||'Local'} - ${r.away||'Visitante'}`;
                 markets.forEach(([label,key])=>{
                     const prob=Number(r.probabilities[key]);
-                    if(!Number.isFinite(prob)||prob<minProbability-1e-9||prob>1+1e-9)return;
-                    allMarketPicks.push({match,market:label,key,prob,won:outcomeFor(key,h,a),date,score:`${h}-${a}`,league,recordId:r.id});
+                    if(!Number.isFinite(prob)||prob<0||prob>1+1e-9)return;
+                    const pick={match,market:label,key,prob,won:outcomeFor(key,h,a),date,score:`${h}-${a}`,league,recordId:r.id};
+                    allRawMarketPicks.push(pick);
+                    if(marketProbabilityAllowed(key,prob))allMarketPicks.push(pick);
                 });
             });
-            if(!allMarketPicks.length)throw new Error(`No hay selecciones liquidadas con probabilidades originales entre ${getOddsBacktestMinProbability()}% y 100%.`);
+            if(!allMarketPicks.length)throw new Error('No hay selecciones liquidadas dentro de los rangos configurados. Amplía los límites de uno o varios mercados.');
+            const compareBody=$('oddsBacktestMarketCompareBody');
+            if(compareBody){compareBody.innerHTML=markets.map(([label,key])=>{
+                const base=allRawMarketPicks.filter(p=>p.key===key),current=allMarketPicks.filter(p=>p.key===key);
+                const stats=arr=>{if(!arr.length)return null;const wins=arr.filter(p=>p.won).length,hit=wins/arr.length*100,avg=arr.reduce((sum,p)=>sum+p.prob,0)/arr.length*100;return {n:arr.length,wins,losses:arr.length-wins,hit,avg,gap:hit-avg};};
+                const b=stats(base),c=stats(current),range=marketRangeFor(key),delta=b&&c?c.gap-b.gap:null;
+                const deltaText=delta===null?'—':`${delta>=0?'+':''}${delta.toFixed(2)} pp ${delta>0.05?'· MEJORA':delta<-.05?'· EMPEORA':'· SIN CAMBIO'}`;
+                const deltaClass=delta===null?'text-slate-500':delta>.05?'text-emerald-300':delta<-.05?'text-rose-300':'text-slate-300';
+                return `<tr class="border-t border-slate-800"><td class="p-1.5 text-white font-bold">${esc(label)}</td><td class="p-1.5 text-center">${range.min}–${range.max}%</td><td class="p-1.5 text-center">${c?.n||0}</td><td class="p-1.5 text-center">${c?`${c.wins} / ${c.losses}`:'—'}</td><td class="p-1.5 text-center">${c?c.hit.toFixed(2)+'%':'—'}</td><td class="p-1.5 text-center">${c?c.avg.toFixed(2)+'%':'—'}</td><td class="p-1.5 text-center ${c&&c.gap>=0?'text-emerald-300':'text-rose-300'}">${c?(c.gap>=0?'+':'')+c.gap.toFixed(2)+' pp':'—'}</td><td class="p-1.5 text-center ${deltaClass}">${deltaText}</td></tr>`;
+            }).join('');}
             lastOddsOptimizationData={picks:allMarketPicks,matched:settled.length,parsedRows:settled.length,from:'',to:'',dateTolerance:0};
             const leagueNames=[...new Set(allMarketPicks.map(p=>p.league))].sort((a,b)=>a.localeCompare(b,'es'));
             const leagueSelect=$('oddsBacktestLeagueFilter');
@@ -11155,7 +11197,7 @@ document.addEventListener('keydown', function(event) {
             const hitRate=visible.length?wins/visible.length*100:0;
             $('oddsBacktestKpis').innerHTML=[
                 ['Partidos liquidados',settled.length],
-                [`Selecciones ≥${getOddsBacktestMinProbability()}%`,allMarketPicks.length],
+                ['Selecciones en rangos por mercado',allMarketPicks.length],
                 ['Selecciones del filtro',visible.length],
                 ['Acierto real',hitRate.toFixed(2)+'%'],
                 ['Probabilidad media',avgProb.toFixed(2)+'%'],
@@ -11165,7 +11207,8 @@ document.addEventListener('keydown', function(event) {
             $('oddsBacktestPicksBody').innerHTML=visible.map(p=>`<tr><td class="p-2 text-white">${esc(p.match)}<span class="block text-cyan-300/70">${esc(p.league)}</span><span class="block text-slate-500">${esc(p.date)} · ${esc(p.score)}</span></td><td class="p-2 text-center">${esc(p.market)}</td><td class="p-2 text-center">${(p.prob*100).toFixed(2)}%</td><td class="p-2 text-center ${p.won?'text-emerald-300':'text-rose-300'}">${p.won?'ACIERTO':'FALLO'}</td></tr>`).join('');
             $('oddsBacktestMatchesBody').innerHTML=`<tr><td colspan="5" class="p-2 text-center text-emerald-200">Se leyeron directamente ${settled.length} partidos liquidados de Área 1. No se importaron ni utilizaron cuotas.</td></tr>`;
             if(summary)summary.classList.remove('hidden');
-            status.innerHTML=`<b class="text-emerald-300">Historial cargado.</b> ${settled.length} partidos liquidados · ${allMarketPicks.length} selecciones con probabilidad original de ${getOddsBacktestMinProbability()}% a 100%. Ya puedes buscar los rangos de acierto por mercado.`;
+            const activeRanges=MARKET_RANGE_KEYS.map(k=>{const r=marketRangeFor(k);return `${markets.find(m=>m[1]===k)?.[0]||k}: ${r.min}–${r.max}%`;}).join(' · ');
+            status.innerHTML=`<b class="text-emerald-300">Historial cargado.</b> ${settled.length} partidos liquidados · ${allMarketPicks.length} selecciones dentro de los rangos individuales configurados. ${esc(activeRanges)}. Ya puedes buscar los rangos de acierto por mercado.`;
         }catch(e){if(status)status.innerHTML=`<span class="text-rose-300">${esc(e.message||e)}</span>`;}
     };
     function quantileCuts(values,limit=13){
@@ -11192,7 +11235,8 @@ document.addEventListener('keydown', function(event) {
             const minSample=Math.max(5,Math.min(500,Math.floor(Number($('oddsBacktestOptimizerMinSample')?.value)||20)));
             const minProbability=getOddsBacktestMinProbability();
             const labels=markets;
-            const baseEligible=p=>Number.isFinite(p.prob)&&p.prob>=minProbability/100-1e-9&&p.prob<=1+1e-9;
+            const configuredRanges=getOddsBacktestMarketRanges();
+            const baseEligible=p=>{const r=configuredRanges[p.key]||{min:minProbability,max:100};const value=Number(p.prob)*100;return Number.isFinite(value)&&value>=r.min-1e-9&&value<=r.max+1e-9;};
             let trainData=allData.filter(baseEligible),validationData=[],fixtureSplit=null;
             if(mode==='split'){
                 const fixtureMap=new Map();
@@ -11219,7 +11263,7 @@ document.addEventListener('keydown', function(event) {
                 validationData=allData.filter(p=>validKeys.has(keyFor(p))&&baseEligible(p));
                 fixtureSplit={total:fixtures.length,train:trainFixtures.length,validation:validFixtures.length,cutoff:validFixtures[0]?.date||'',undated:undatedFixtures.size};
                 if(!trainData.length||!validationData.length)throw new Error('No hay suficientes selecciones fechadas en ambos bloques para validar 70/30.');
-            }else if(!trainData.length)throw new Error(`No hay selecciones con probabilidad original entre ${minProbability}% y 100%.`);
+            }else if(!trainData.length)throw new Error('No hay selecciones dentro de los rangos mínimos y máximos configurados por mercado.');
             const rows=[],splitLeagueRows=[],leagueProfitability={},splitProfitability={};
             const rangeStats=(items,pMin,pMax)=>{
                 const group=items.filter(x=>x.prob*100>=pMin-1e-9&&x.prob*100<=pMax+1e-9);
@@ -11232,7 +11276,8 @@ document.addEventListener('keydown', function(event) {
             labels.forEach(([label,key])=>{
                 const items=trainData.filter(p=>p.key===key);
                 if(items.length<minSample){rows.push({label,key,insufficient:true,count:items.length,minSample,reason:'Muestra insuficiente en entrenamiento'});return;}
-                const cuts=[minProbability,...quantileCuts(items.map(p=>p.prob*100).filter(v=>v>=minProbability-1e-9),15),100].filter((v,i,a)=>a.indexOf(v)===i).sort((a,b)=>a-b);
+                const marketBounds=configuredRanges[key]||{min:minProbability,max:100};
+                const cuts=[marketBounds.min,...quantileCuts(items.map(p=>p.prob*100).filter(v=>v>=marketBounds.min-1e-9&&v<=marketBounds.max+1e-9),15),marketBounds.max].filter((v,i,a)=>a.indexOf(v)===i).sort((a,b)=>a-b);
                 let best=null;
                 for(let i=0;i<cuts.length;i++)for(let j=i;j<cuts.length;j++){
                     const pMin=cuts[i],pMax=cuts[j];
@@ -11295,7 +11340,7 @@ document.addEventListener('keydown', function(event) {
             const updated=applyA1PendingRangesFromOddsOptimizer(validRows);
             if(typeof renderA1PendingMarkets==='function')renderA1PendingMarkets();
             const totalQualified=mode==='split'?splitLeagueRows.filter(x=>x.validated).length:Object.values(leagueProfitability).reduce((s,v)=>s+Object.values(v).filter(x=>x.qualified).length,0);
-            status.innerHTML=`<b class="text-emerald-300">Análisis por probabilidades terminado.</b> ${rows.filter(x=>!x.insufficient).length}/${labels.length} mercados encontraron rangos con acierto real igual o superior a la probabilidad media. ${totalQualified} combinaciones liga/mercado cumplieron la muestra mínima. Se actualizaron ${updated} rangos para Partidos pendientes A1. Criterios: probabilidad original ${minProbability}%–100%; no se utilizan cuotas.`;
+            status.innerHTML=`<b class="text-emerald-300">Análisis por probabilidades terminado.</b> ${rows.filter(x=>!x.insufficient).length}/${labels.length} mercados encontraron rangos con acierto real igual o superior a la probabilidad media. ${totalQualified} combinaciones liga/mercado cumplieron la muestra mínima. Se actualizaron ${updated} rangos para Partidos pendientes A1. Criterios: rangos mínimo/máximo individuales por mercado; no se utilizan cuotas.`;
         }catch(e){status.textContent=String(e.message||e);body.innerHTML='<tr><td colspan="9" class="p-3 text-center text-rose-300">No se pudo completar la búsqueda.</td></tr>';if(splitInfo)splitInfo.classList.add('hidden');if(validationPanel)validationPanel.classList.add('hidden');}
     };
     window.clearOddsBacktestData=function(){if(!confirm('¿Borrar todas las cuotas pegadas y los resultados de este Backtesting A1? No se borrará ningún otro dato de BETAGS.'))return;try{localStorage.removeItem(STORAGE_KEY);localStorage.removeItem('betags_a1_league_market_profitability_v1');localStorage.removeItem('betags_a1_league_market_profitability_70_30_v1');}catch(e){}if($('oddsBacktestPaste'))$('oddsBacktestPaste').value='';$('oddsBacktestStatus').classList.add('hidden');$('oddsBacktestSummary').classList.add('hidden');$('oddsBacktestKpis').innerHTML='';$('oddsBacktestEvRangesBody').innerHTML='';$('oddsBacktestLeaguesBody').innerHTML='';if($('oddsBacktestLeagueFilter'))$('oddsBacktestLeagueFilter').innerHTML='<option value="all">Todas las ligas</option>'; $('oddsBacktestPicksBody').innerHTML='';$('oddsBacktestMatchesBody').innerHTML='';$('oddsBacktestOptimizerBody').innerHTML='<tr><td colspan="9" class="p-3 text-center text-slate-500">Ejecuta primero el backtesting.</td></tr>';if($('oddsBacktestOptimizerStatus'))$('oddsBacktestOptimizerStatus').classList.add('hidden');lastOddsBacktest=null;lastOddsOptimizationData=null;updateBadge();if(typeof showToast==='function')showToast('Datos del Backtesting A1 eliminados.');};
