@@ -8833,11 +8833,22 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const italy = contains('italy') || contains('italian');
             const germany = contains('germany') || contains('german');
             const france = contains('france') || contains('french');
-            return (contains('premier league') && (england || league === 'premier league' || league.startsWith('premier league '))) ||
-                (contains('la liga') || contains('laliga') || (spain && contains('primera division'))) ||
-                (contains('serie a') && (italy || league === 'serie a' || league.startsWith('serie a '))) ||
-                (contains('bundesliga') && (germany || league === 'bundesliga' || league.startsWith('bundesliga '))) ||
-                (contains('ligue 1') && (france || league === 'ligue 1' || league.startsWith('ligue 1 ')));
+
+            // Formato real del importador: "gb-eng Premier League", "IT Serie A",
+            // "ES LaLiga", "FR LIGUE 1" y "DE BUNDESLIGA".
+            // normalizeA1BacktestLeague convierte esos códigos a:
+            // "gb eng premier league", "it serie a", "es laliga", etc.
+            const codedEngland = league.startsWith('gb eng premier league');
+            const codedItaly = league.startsWith('it serie a');
+            const codedSpain = league.startsWith('es laliga') || league.startsWith('es la liga');
+            const codedFrance = league.startsWith('fr ligue 1');
+            const codedGermany = league.startsWith('de bundesliga');
+
+            return (contains('premier league') && (england || codedEngland || league === 'premier league' || league.startsWith('premier league '))) ||
+                (contains('la liga') || contains('laliga') || (spain && contains('primera division')) || codedSpain) ||
+                (contains('serie a') && (italy || codedItaly || league === 'serie a' || league.startsWith('serie a '))) ||
+                (contains('bundesliga') && (germany || codedGermany || league === 'bundesliga' || league.startsWith('bundesliga '))) ||
+                (contains('ligue 1') && (france || codedFrance || league === 'ligue 1' || league.startsWith('ligue 1 ')));
         }
 
         function renderA1PendingMarkets() {
