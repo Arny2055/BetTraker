@@ -8819,6 +8819,27 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         function resetA1PendingProbabilityFilters(){a1PendingProbabilityFilters={...A1_PENDING_PROB_FILTERS_DEFAULTS};try{localStorage.removeItem(getA1PendingProbabilityFilterKey());}catch(e){console.warn(e);}loadA1PendingProbabilityFilters();showToast('Filtros de probabilidad A1 limpiados.');renderA1PendingMarkets();}
         function a1PendingProbabilityInRange(prob, minKey, maxKey) { const f=a1PendingProbabilityFilters||A1_PENDING_PROB_FILTERS_DEFAULTS; const value=Number(prob)*100; if(!Number.isFinite(value))return false; const min=f[minKey]===''||f[minKey]===undefined?0:Number(f[minKey]); const max=f[maxKey]===''||f[maxKey]===undefined?100:Number(f[maxKey]); return value+1e-9>=min && value-1e-9<=max; }
 
+        // Ligas europeas prioritarias: se muestran aunque su historial por mercado
+        // todavía no alcance la validación estadística exigida al resto de ligas.
+        // La prioridad no modifica pronósticos, registros ni resultados.
+        function isA1PriorityEuropeanLeague(value) {
+            const league = normalizeA1BacktestLeague(value || '');
+            const has = phrase => league === phrase || league.includes(` ${phrase} `) || league.startsWith(`${phrase} `) || league.endsWith(` ${phrase}`);
+            const contains = phrase => league.includes(phrase);
+            // Se admiten nombres abreviados habituales y nombres con país.
+            // Se evita confundir, por ejemplo, la Serie A italiana con la brasileña.
+            const england = contains('england') || contains('english');
+            const spain = contains('spain') || contains('spanish');
+            const italy = contains('italy') || contains('italian');
+            const germany = contains('germany') || contains('german');
+            const france = contains('france') || contains('french');
+            return (contains('premier league') && (england || league === 'premier league' || league.startsWith('premier league '))) ||
+                (contains('la liga') || contains('laliga') || (spain && contains('primera division'))) ||
+                (contains('serie a') && (italy || league === 'serie a' || league.startsWith('serie a '))) ||
+                (contains('bundesliga') && (germany || league === 'bundesliga' || league.startsWith('bundesliga '))) ||
+                (contains('ligue 1') && (france || league === 'ligue 1' || league.startsWith('ligue 1 ')));
+        }
+
         function renderA1PendingMarkets() {
             loadA1PendingOddsTargets();
             const root = document.getElementById('a1PendingMarketsLeagueList');
@@ -8848,6 +8869,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const eligibleRecords = pending.map(record => {
                 const markets = getA1PendingGeometricMarkets(record);
                 if (!markets) return null;
+                const priorityEuropeanLeague = isA1PriorityEuropeanLeague(record.league);
                 const eligibleKeys = ['homeWin','draw','awayWin','over25','under25','bttsYes','bttsNo'].filter(key => {
                     const calibration = markets.calibration && markets.calibration[key];
                     if (!calibration) return false;
@@ -8856,20 +8878,26 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                     // El Backtesting ya no usa cuotas: exige un rango de probabilidad
                     // validado para el modo activo. Se respeta el intervalo completo 0–100%.
                     // El 50% solo es el valor predeterminado de los controles, no un candado.
-                    const probabilityTarget = a1PendingOddsTargets && a1PendingOddsTargets[key];
+                    // En las cinco grandes ligas europeas, si el optimizador aún no
+                    // tiene un rango guardado, se usa 0–100 como respaldo. Los filtros
+                    // normales de probabilidad A1 siguen aplicándose más abajo.
+                    const savedProbabilityTarget = a1PendingOddsTargets && a1PendingOddsTargets[key];
+                    const probabilityTarget = savedProbabilityTarget || (priorityEuropeanLeague ? { pMin: 0, pMax: 100 } : null);
                     if (!probabilityTarget || !Number.isFinite(Number(probabilityTarget.pMin)) ||
                         !Number.isFinite(Number(probabilityTarget.pMax)) ||
                         Number(probabilityTarget.pMin) < 0 || Number(probabilityTarget.pMax) > 100 ||
                         Number(probabilityTarget.pMax) < Number(probabilityTarget.pMin)) return false;
 
-                    // La liga y el mercado deben demostrar que su frecuencia real
-                    // de acierto iguala o supera su probabilidad media pronosticada.
+                    // El resto de ligas conserva la validación histórica liga/mercado.
+                    // Las cinco grandes ligas europeas tienen prioridad de visibilidad:
+                    // no se ocultan por muestra insuficiente o historial aún no validado.
                     const leagueProfitability = getA1LeagueMarketProfitability();
                     const leagueKey = normalizeA1BacktestLeague(record.league || 'Liga no identificada');
                     const historicalResult = leagueProfitability[leagueKey] && leagueProfitability[leagueKey][key];
-                    if (!historicalResult || historicalResult.qualified !== true ||
-                        Number(historicalResult.count) < 1 ||
-                        Number(historicalResult.hitRatePct) + 1e-9 < Number(historicalResult.averageProbabilityPct)) return false;
+                    const historicallyQualified = !!(historicalResult && historicalResult.qualified === true &&
+                        Number(historicalResult.count) >= 1 &&
+                        Number(historicalResult.hitRatePct) + 1e-9 >= Number(historicalResult.averageProbabilityPct));
+                    if (!historicallyQualified && !priorityEuropeanLeague) return false;
 
                     // Los filtros de probabilidad se comparan contra Poisson original,
                     // antes de aplicar Platt, igual que en el comportamiento existente.
@@ -8945,12 +8973,16 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                             const fairOdds = Number(prob) > 0 ? (1 / Number(prob)) : null;
                             const calibration = m.calibration[key] || {};
                             const calibrationLine = `<div class="mt-1 text-[8px] text-cyan-200">Probabilidad original · Poisson geométrico</div>`;
-                            const probabilityTarget = a1PendingOddsTargets[key];
+                            const priorityEuropeanLeague = isA1PriorityEuropeanLeague(record.league);
+                            const probabilityTarget = (a1PendingOddsTargets && a1PendingOddsTargets[key]) || (priorityEuropeanLeague ? { pMin: 0, pMax: 100 } : null);
                             const proofLeagueKey = normalizeA1BacktestLeague(record.league || 'Liga no identificada');
                             const leagueProof = getA1LeagueMarketProfitability()[proofLeagueKey] && getA1LeagueMarketProfitability()[proofLeagueKey][key];
-                            const probabilityProofLine = leagueProof
+                            const proofPasses = !!(leagueProof && leagueProof.qualified === true && Number(leagueProof.count) >= 1 && Number(leagueProof.hitRatePct) + 1e-9 >= Number(leagueProof.averageProbabilityPct));
+                            const probabilityProofLine = proofPasses
                                 ? `Acierto real: ${Number(leagueProof.hitRatePct).toFixed(1)}% · Prob. media: ${Number(leagueProof.averageProbabilityPct).toFixed(1)}% · Diferencia: ${Number(leagueProof.gapPp)>=0?'+':''}${Number(leagueProof.gapPp).toFixed(1)} pp · N=${Number(leagueProof.count)||0}`
-                                : `Rango validado: ${Number(probabilityTarget.pMin).toFixed(2)}%–${Number(probabilityTarget.pMax).toFixed(2)}%`;
+                                : priorityEuropeanLeague
+                                    ? 'LIGA EUROPEA PRIORITARIA · visible aunque falte validación histórica'
+                                    : `Rango validado: ${Number(probabilityTarget.pMin).toFixed(2)}%–${Number(probabilityTarget.pMax).toFixed(2)}%`;
                             const oddsTargetLine = `<div class="mt-1 rounded-md border border-fuchsia-500/30 bg-fuchsia-950/25 px-2 py-1"><div class="text-[8px] font-black text-fuchsia-200"><i class="fa-solid fa-bullseye mr-1"></i>RANGO DE PROBABILIDAD: ${Number(probabilityTarget.pMin).toFixed(2)}%–${Number(probabilityTarget.pMax).toFixed(2)}%</div><div class="text-[7px] text-fuchsia-200/70">${probabilityProofLine}</div></div>`;
                             return `<div class="rounded-lg border border-slate-800 bg-slate-900/80 p-2">
                             <div class="flex items-center justify-between gap-1"><b class="text-[9px] ${color}">${label}</b><strong class="text-sm ${color} tabular-nums">${pct(prob)}</strong></div>
