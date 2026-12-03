@@ -8165,8 +8165,20 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 processed.add(uniqueKey);
 
                 const selection = norm(bet.selection || '');
+                const market = norm(bet.market || origin?.calibrationMarket || '');
                 let won = null;
-                if (['over 2.5', 'mas de 2.5', 'mas de 2.5 goles', 'over 2.5 goles'].includes(selection)) {
+
+                // 1X2: liquida Local / Empate / Visitante contra el marcador real.
+                // Se limita al mercado 1X2 para no confundir selecciones homónimas
+                // de otros mercados ni alterar la liquidación de Over/Under y BTTS.
+                const is1x2Market = market.includes('1x2') || market.includes('resultado final');
+                if (is1x2Market && ['local', 'local gana', 'home', 'home win', 'homewin', '1'].includes(selection)) {
+                    won = homeGoals > awayGoals;
+                } else if (is1x2Market && ['empate', 'empate x', 'empate (x)', 'x', 'draw'].includes(selection)) {
+                    won = homeGoals === awayGoals;
+                } else if (is1x2Market && ['visitante', 'visitante gana', 'visita', 'away', 'away win', 'awaywin', '2'].includes(selection)) {
+                    won = awayGoals > homeGoals;
+                } else if (['over 2.5', 'mas de 2.5', 'mas de 2.5 goles', 'over 2.5 goles'].includes(selection)) {
                     won = totalGoals >= 3;
                 } else if (['under 2.5', 'menos de 2.5', 'menos de 2.5 goles', 'under 2.5 goles'].includes(selection)) {
                     won = totalGoals <= 2;
