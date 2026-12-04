@@ -784,7 +784,6 @@
                         </button>
                         <p id="modelPredictionCalibrationDetail" class="text-[8px] text-slate-400 text-center">Usa todos los pronósticos guardados y liquidados, apostados o no. Requiere 15 observaciones por selección, con al menos 5 aciertos y 5 fallos.</p>
                         <p id="modelPredictionCalibrationStatus" class="text-[8px] text-cyan-200/80 text-center">Aún no se ha analizado la memoria de pronósticos.</p>
-
                     </div>
                     <div id="poissonReliabilityPanel" class="mt-2 p-2.5 rounded-xl border border-cyan-500/30 bg-cyan-950/15 space-y-2">
                         <div class="flex items-center justify-between gap-2">
@@ -1198,14 +1197,6 @@
                 <button onclick="toggleCalibrationModal(false)" class="text-slate-400 hover:text-white p-1"><i class="fa-solid fa-xmark text-lg"></i></button>
             </div>
             <div class="p-3.5 space-y-4 overflow-y-auto flex-1">
-                <div class="rounded-xl border border-cyan-500/35 bg-cyan-950/20 p-3 space-y-2">
-                    <div class="text-[10px] font-black text-cyan-300 flex items-center gap-1.5"><i class="fa-solid fa-brain"></i> CALIBRACIÓN GLOBAL DE LOS 7 MERCADOS</div>
-                        <div class="border-t border-cyan-500/20 pt-2 space-y-1.5">
-                            <button type="button" id="globalQualityCalibrationButton" onclick="toggleGlobalQualityCalibration()" class="w-full text-[10px] font-black bg-slate-700/40 hover:bg-slate-700/60 border border-slate-600 text-slate-200 px-3 py-2 rounded-lg flex items-center justify-center gap-2 transition-all active:scale-[0.98]"><i class="fa-solid fa-toggle-off text-sm"></i><span id="globalQualityCalibrationLabel">CALIBRAR CON TODO EL HISTORIAL + CALIDAD</span></button>
-                            <p id="globalQualityCalibrationDetail" class="text-[8px] text-slate-400 text-center">Usa todo el historial liquidado de los 7 mercados. Modera cada ajuste según Brier, ECE y tamaño de muestra por selección; limita el cambio para evitar sobrecalibración.</p>
-                            <p id="globalQualityCalibrationStatus" class="text-[8px] text-cyan-200/80 text-center">Modo global aún no analizado.</p>
-                        </div>
-                </div>
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <div class="bg-slate-900/90 p-3 rounded-xl border border-slate-800 text-center space-y-1"><span class="text-[10px] uppercase font-bold text-slate-400 block">Brier Score Binario</span><span class="text-xl font-black text-indigo-400 block" id="valBrierScore">0.0000</span><span class="text-[9px] text-slate-500 block">Menor es mejor</span></div>
                     <div class="bg-slate-900/90 p-3 rounded-xl border border-slate-800 text-center space-y-1"><span class="text-[10px] uppercase font-bold text-slate-400 block">Log Loss</span><span class="text-xl font-black text-emerald-400 block" id="valLogLoss">0.0000</span><span class="text-[9px] text-slate-500 block">Penaliza errores graves</span></div>
@@ -2881,7 +2872,6 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             renderA1PendingMarkets();
             updateModelPredictionCalibrationModeUI();
             updateModelPredictionCalibrationStatus();
-            updateGlobalQualityCalibrationUI();
             populateLeagueDropdowns();
             populateBankrollDropdowns();
             updateTeamSelectors();
@@ -6854,10 +6844,6 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             ready: false, selections: {}, totalCount: 0, trainedAt: null
         };
         let modelPredictionCalibrationEnabled = false;
-        // Calibración conservadora: todo el historial de pronósticos liquidados,
-        // con contracción del ajuste según la calidad probabilística de cada selección.
-        const poissonGlobalQualityCalibration = { ready: false, selections: {}, totalCount: 0, trainedAt: null };
-        let globalQualityCalibrationEnabled = false;
 
         // Modo de calibración controlado por el usuario.
         // Por defecto permanece en Poisson normal hasta que el usuario lo active.
@@ -6896,9 +6882,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             }
 
             modelPredictionCalibrationEnabled = false;
-            globalQualityCalibrationEnabled = false;
             updateModelPredictionCalibrationModeUI();
-            updateGlobalQualityCalibrationUI();
             poissonCalibrationEnabled = true;
             updatePoissonCalibrationModeUI();
             updatePoissonCalibrationStatus('Autocalibración activada. Consultando historial de Supabase…');
@@ -7158,108 +7142,6 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             return poissonModelPredictionCalibration.ready;
         }
 
-        function calculateSelectionProbabilityQuality(rows) {
-            const samples = (rows || []).map(row => ({ p: Number(row.prob) / 100, y: row.status === 'WON' ? 1 : 0 }))
-                .filter(x => Number.isFinite(x.p) && x.p > 0 && x.p < 1);
-            const n = samples.length;
-            if (!n) return { count: 0, brier: null, ece: null, shrink: 0 };
-            const brier = samples.reduce((sum, x) => sum + (x.p - x.y) ** 2, 0) / n;
-            const bins = Array.from({ length: 5 }, () => ({ n: 0, p: 0, y: 0 }));
-            samples.forEach(x => { const b = bins[Math.min(4, Math.floor(x.p * 5))]; b.n++; b.p += x.p; b.y += x.y; });
-            const ece = bins.reduce((sum, b) => sum + (b.n ? b.n / n * Math.abs(b.p / b.n - b.y / b.n) : 0), 0);
-            // Contracción por muestra y calidad: una selección poco fiable apenas se mueve.
-            const sampleFactor = n / (n + 35);
-            const qualityFactor = Math.max(0.15, Math.min(1, 1 - Math.max(0, brier - 0.18) * 2.2 - ece * 2.0));
-            return { count: n, brier, ece, shrink: sampleFactor * qualityFactor };
-        }
-
-        function fitGlobalQualityCalibrationFromAllPredictions() {
-            const groups = {};
-            const settled = (Array.isArray(modelPredictionRecords) ? modelPredictionRecords : [])
-                .filter(r => r && r.status === 'SETTLED' && Number.isInteger(Number(r.actualHomeGoals)) && Number.isInteger(Number(r.actualAwayGoals)));
-            const add = (league, market, selection, probability, won, date) => {
-                const p = Number(probability);
-                if (!String(league || '').trim() || !Number.isFinite(p) || p <= 0 || p >= 1) return;
-                const key = poissonSelectionModelKey(league, market, selection);
-                if (!key) return;
-                if (!groups[key]) groups[key] = { league: String(league).trim(), market, selection, rows: [] };
-                groups[key].rows.push({ prob: p * 100, status: won ? 'WON' : 'LOST', calibrationDate: date || '' });
-            };
-            settled.forEach(r => {
-                const probs = r.probabilities?.original && typeof r.probabilities.original === 'object' ? r.probabilities.original : (r.probabilities || {});
-                const hg = Number(r.actualHomeGoals), ag = Number(r.actualAwayGoals), date = r.matchDate || '';
-                add(r.league, 'Resultado Final (1X2)', 'Local', probs.homeWin, hg > ag, date);
-                add(r.league, 'Resultado Final (1X2)', 'Empate (X)', probs.draw, hg === ag, date);
-                add(r.league, 'Resultado Final (1X2)', 'Visitante', probs.awayWin, hg < ag, date);
-                add(r.league, 'Over / Under Goles', 'Over 2.5', probs.over25, hg + ag >= 3, date);
-                add(r.league, 'Over / Under Goles', 'Under 2.5', probs.under25, hg + ag < 3, date);
-                add(r.league, 'Ambos Anotan', 'Ambos Anotan Si', probs.bttsYes, hg > 0 && ag > 0, date);
-                add(r.league, 'Ambos Anotan', 'Ambos Anotan No', probs.bttsNo, !(hg > 0 && ag > 0), date);
-            });
-            const models = {};
-            Object.entries(groups).forEach(([key, group]) => {
-                const fitted = fitPoissonMarketModel(group.rows, { minCount: 15, minWins: 5, minLosses: 5 });
-                const quality = calculateSelectionProbabilityQuality(group.rows);
-                models[key] = { ...fitted, ...quality, league: group.league, market: group.market, selection: group.selection, source: 'all_history_quality' };
-            });
-            poissonGlobalQualityCalibration.selections = models;
-            poissonGlobalQualityCalibration.totalCount = settled.length;
-            poissonGlobalQualityCalibration.ready = Object.values(models).some(m => m.ready);
-            poissonGlobalQualityCalibration.trainedAt = new Date().toISOString();
-            updateGlobalQualityCalibrationUI();
-            return poissonGlobalQualityCalibration.ready;
-        }
-
-        function updateGlobalQualityCalibrationUI() {
-            const button = document.getElementById('globalQualityCalibrationButton');
-            const label = document.getElementById('globalQualityCalibrationLabel');
-            const detail = document.getElementById('globalQualityCalibrationDetail');
-            const status = document.getElementById('globalQualityCalibrationStatus');
-            if (button && label) {
-                label.textContent = globalQualityCalibrationEnabled ? 'CALIBRACIÓN GLOBAL + CALIDAD ACTIVA' : 'CALIBRAR CON TODO EL HISTORIAL + CALIDAD';
-                button.className = globalQualityCalibrationEnabled
-                    ? 'w-full text-[10px] font-black bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/50 text-emerald-200 px-3 py-2 rounded-lg flex items-center justify-center gap-2 transition-all active:scale-[0.98]'
-                    : 'w-full text-[10px] font-black bg-slate-700/40 hover:bg-slate-700/60 border border-slate-600 text-slate-200 px-3 py-2 rounded-lg flex items-center justify-center gap-2 transition-all active:scale-[0.98]';
-                button.innerHTML = `<i class="fa-solid ${globalQualityCalibrationEnabled ? 'fa-toggle-on' : 'fa-toggle-off'} text-sm"></i><span id="globalQualityCalibrationLabel">${globalQualityCalibrationEnabled ? 'CALIBRACIÓN GLOBAL + CALIDAD ACTIVA' : 'CALIBRAR CON TODO EL HISTORIAL + CALIDAD'}</span>`;
-            }
-            if (detail) detail.textContent = globalQualityCalibrationEnabled
-                ? 'Todo el historial por liga y selección; ajuste contraído por Brier, ECE y muestra, con límite máximo de ±6 puntos porcentuales.'
-                : 'Usa todo el historial liquidado de los 7 mercados. Modera cada ajuste según Brier, ECE y tamaño de muestra por selección; limita el cambio para evitar sobrecalibración.';
-            if (status) {
-                const ready = Object.values(poissonGlobalQualityCalibration.selections || {}).filter(m => m.ready);
-                status.textContent = `Historial: ${poissonGlobalQualityCalibration.totalCount} partidos liquidados · ${ready.length} selecciones listas · calidad calculada individualmente.`;
-            }
-        }
-
-        function toggleGlobalQualityCalibration() {
-            if (globalQualityCalibrationEnabled) {
-                globalQualityCalibrationEnabled = false;
-                updateGlobalQualityCalibrationUI();
-                if (Number(document.getElementById('homeGf')?.value || 0) + Number(document.getElementById('awayGf')?.value || 0) > 0) calculatePoisson();
-                showToast('Calibración global moderada desactivada.');
-                return;
-            }
-            poissonCalibrationEnabled = false;
-            modelPredictionCalibrationEnabled = false;
-            updatePoissonCalibrationModeUI();
-            updateModelPredictionCalibrationModeUI();
-            fitGlobalQualityCalibrationFromAllPredictions();
-            globalQualityCalibrationEnabled = true;
-            updateGlobalQualityCalibrationUI();
-            if (Number(document.getElementById('homeGf')?.value || 0) + Number(document.getElementById('awayGf')?.value || 0) > 0) calculatePoisson();
-            const ready = Object.values(poissonGlobalQualityCalibration.selections || {}).filter(m => m.ready).length;
-            showToast(ready ? `Calibración conservadora activa: ${ready} selecciones con historial suficiente.` : 'Activada, pero no hay selecciones con muestra suficiente; se mantienen probabilidades originales.');
-        }
-
-        function applyGlobalQualityCalibration(probability, league, market, selection) {
-            const p = Math.max(0.000001, Math.min(0.999999, Number(probability) || 0));
-            const model = poissonGlobalQualityCalibration.selections?.[poissonSelectionModelKey(league, market, selection)];
-            if (!model || !model.ready || !(model.shrink > 0)) return p;
-            const fitted = poissonCalibrationSigmoid(model.a + model.b * poissonCalibrationLogit(p));
-            const moderated = p + (fitted - p) * model.shrink;
-            return Math.max(Math.max(0.000001, p - 0.06), Math.min(Math.min(0.999999, p + 0.06), moderated));
-        }
-
         function updateModelPredictionCalibrationStatus() {
             const el = document.getElementById('modelPredictionCalibrationStatus');
             if (!el) return;
@@ -7298,9 +7180,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 return;
             }
             poissonCalibrationEnabled = false;
-            globalQualityCalibrationEnabled = false;
             updatePoissonCalibrationModeUI();
-            updateGlobalQualityCalibrationUI();
             fitPoissonCalibrationFromModelPredictions();
             modelPredictionCalibrationEnabled = true;
             updateModelPredictionCalibrationModeUI();
@@ -7887,7 +7767,6 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             if(sum>0){h/=sum;d/=sum;a/=sum;o/=sum;u/=sum;by/=sum;bn/=sum;}
             const league = row.league;
             const apply = (p, market, betSelection, predictionSelection) => {
-                if (globalQualityCalibrationEnabled) return applyGlobalQualityCalibration(p, league, market, predictionSelection);
                 if (modelPredictionCalibrationEnabled) return applyModelPredictionHistoricalCalibration(p, league, market, predictionSelection);
                 if (poissonCalibrationEnabled) return applyPoissonHistoricalCalibration(p, league, market, betSelection);
                 return p;
@@ -8095,7 +7974,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 area1CentralLoaded = true;
                 persistModelPredictionRecords();
                 fitPoissonCalibrationFromModelPredictions();
-                if ((modelPredictionCalibrationEnabled || globalQualityCalibrationEnabled) && Number(document.getElementById('homeGf')?.value || 0) + Number(document.getElementById('awayGf')?.value || 0) > 0) { if (globalQualityCalibrationEnabled) fitGlobalQualityCalibrationFromAllPredictions(); calculatePoisson(); }
+                if (modelPredictionCalibrationEnabled && Number(document.getElementById('homeGf')?.value || 0) + Number(document.getElementById('awayGf')?.value || 0) > 0) calculatePoisson();
                 renderModelPreselector();
                 showToast('Memoria central de Área 1 sincronizada y calibración histórica actualizada.');
             } catch(e) { console.error('[ModelPredictions] Cloud read failed:',e); showToast('No se pudo sincronizar. Comprueba el SQL de roles de Área 1.'); }
@@ -10018,25 +9897,24 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const bttsNoSelection = 'Ambos Anotan No';
             const activeCalibrationLeague = getActivePoissonLeague();
             const selectionModels = poissonHistoricalCalibration.selections || {};
-            const predictionSelectionModels = globalQualityCalibrationEnabled ? (poissonGlobalQualityCalibration.selections || {}) : (poissonModelPredictionCalibration.selections || {});
-            const activeCalibrationEnabled = poissonCalibrationEnabled || modelPredictionCalibrationEnabled || globalQualityCalibrationEnabled;
+            const predictionSelectionModels = poissonModelPredictionCalibration.selections || {};
+            const activeCalibrationEnabled = poissonCalibrationEnabled || modelPredictionCalibrationEnabled;
             const applyActiveCalibration = (probability, market, betSelection, predictionSelection) => {
-                if (globalQualityCalibrationEnabled) return applyGlobalQualityCalibration(probability, activeCalibrationLeague, market, predictionSelection);
                 if (modelPredictionCalibrationEnabled) return applyModelPredictionHistoricalCalibration(probability, activeCalibrationLeague, market, predictionSelection);
                 return applyPoissonHistoricalCalibration(probability, activeCalibrationLeague, market, betSelection);
             };
 
-            const has1x2Calibration = activeCalibrationEnabled && ((modelPredictionCalibrationEnabled || globalQualityCalibrationEnabled) ? [
+            const has1x2Calibration = activeCalibrationEnabled && (modelPredictionCalibrationEnabled ? [
                 'Local', 'Empate (X)', 'Visitante'
             ].some(selection => !!predictionSelectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Resultado Final (1X2)', selection)]?.ready) : [
                 homeSelection, drawSelection, awaySelection
             ].some(selection => !!selectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Resultado Final (1X2)', selection)]?.ready));
-            const hasOuCalibration = activeCalibrationEnabled && ((modelPredictionCalibrationEnabled || globalQualityCalibrationEnabled) ? [
+            const hasOuCalibration = activeCalibrationEnabled && (modelPredictionCalibrationEnabled ? [
                 'Over 2.5', 'Under 2.5'
             ].some(selection => !!predictionSelectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Over / Under Goles', selection)]?.ready) : [
                 overSelection, underSelection
             ].some(selection => !!selectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Over / Under Goles', selection)]?.ready));
-            const hasBttsCalibration = activeCalibrationEnabled && ((modelPredictionCalibrationEnabled || globalQualityCalibrationEnabled) ? [
+            const hasBttsCalibration = activeCalibrationEnabled && (modelPredictionCalibrationEnabled ? [
                 'Ambos Anotan Si', 'Ambos Anotan No'
             ].some(selection => !!predictionSelectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Ambos Anotan', selection)]?.ready) : [
                 bttsYesSelection, bttsNoSelection
@@ -10089,23 +9967,23 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             }
 
             document.getElementById('pctOver25').innerText = (probOver25 * 100).toFixed(1) + '%';
-            updatePoissonCalibrationDelta('calDeltaOver25', originalProbabilities.probOver25, probOver25, activeCalibrationEnabled && ((modelPredictionCalibrationEnabled || globalQualityCalibrationEnabled) ? !!predictionSelectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Over / Under Goles', 'Over 2.5')]?.ready : !!selectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Over / Under Goles', overSelection)]?.ready));
+            updatePoissonCalibrationDelta('calDeltaOver25', originalProbabilities.probOver25, probOver25, activeCalibrationEnabled && (modelPredictionCalibrationEnabled ? !!predictionSelectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Over / Under Goles', 'Over 2.5')]?.ready : !!selectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Over / Under Goles', overSelection)]?.ready));
             document.getElementById('oddsOver25').innerText = '@' + (1 / Math.max(0.001, probOver25)).toFixed(2);
             document.getElementById('barOver25').style.width = (probOver25 * 100).toFixed(1) + '%';
             document.getElementById('ciOver25').innerText = formatCI(ciData ? ciData.over25 : null, noMatchData);
             document.getElementById('pctUnder25').innerText = (probUnder25 * 100).toFixed(1) + '%';
-            updatePoissonCalibrationDelta('calDeltaUnder25', originalProbabilities.probUnder25, probUnder25, activeCalibrationEnabled && ((modelPredictionCalibrationEnabled || globalQualityCalibrationEnabled) ? !!predictionSelectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Over / Under Goles', 'Under 2.5')]?.ready : !!selectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Over / Under Goles', underSelection)]?.ready));
+            updatePoissonCalibrationDelta('calDeltaUnder25', originalProbabilities.probUnder25, probUnder25, activeCalibrationEnabled && (modelPredictionCalibrationEnabled ? !!predictionSelectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Over / Under Goles', 'Under 2.5')]?.ready : !!selectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Over / Under Goles', underSelection)]?.ready));
             document.getElementById('oddsUnder25').innerText = '@' + (1 / Math.max(0.001, probUnder25)).toFixed(2);
             document.getElementById('barUnder25').style.width = (probUnder25 * 100).toFixed(1) + '%';
             document.getElementById('ciUnder25').innerText = formatCI(ciData ? ciData.under25 : null, noMatchData);
             renderDynamicOverUnder(matrix);
             document.getElementById('pctBttsYes').innerText = (probBttsYes * 100).toFixed(1) + '%';
-            updatePoissonCalibrationDelta('calDeltaBttsYes', originalProbabilities.probBttsYes, probBttsYes, activeCalibrationEnabled && ((modelPredictionCalibrationEnabled || globalQualityCalibrationEnabled) ? !!predictionSelectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Ambos Anotan', 'Ambos Anotan Si')]?.ready : !!selectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Ambos Anotan', bttsYesSelection)]?.ready));
+            updatePoissonCalibrationDelta('calDeltaBttsYes', originalProbabilities.probBttsYes, probBttsYes, activeCalibrationEnabled && (modelPredictionCalibrationEnabled ? !!predictionSelectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Ambos Anotan', 'Ambos Anotan Si')]?.ready : !!selectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Ambos Anotan', bttsYesSelection)]?.ready));
             document.getElementById('oddsBttsYes').innerText = '@' + (1 / Math.max(0.001, probBttsYes)).toFixed(2);
             document.getElementById('barBttsYes').style.width = (probBttsYes * 100).toFixed(1) + '%';
             document.getElementById('ciBttsYes').innerText = formatCI(ciData ? ciData.bttsYes : null, noMatchData);
             document.getElementById('pctBttsNo').innerText = (probBttsNo * 100).toFixed(1) + '%';
-            updatePoissonCalibrationDelta('calDeltaBttsNo', originalProbabilities.probBttsNo, probBttsNo, activeCalibrationEnabled && ((modelPredictionCalibrationEnabled || globalQualityCalibrationEnabled) ? !!predictionSelectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Ambos Anotan', 'Ambos Anotan No')]?.ready : !!selectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Ambos Anotan', bttsNoSelection)]?.ready));
+            updatePoissonCalibrationDelta('calDeltaBttsNo', originalProbabilities.probBttsNo, probBttsNo, activeCalibrationEnabled && (modelPredictionCalibrationEnabled ? !!predictionSelectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Ambos Anotan', 'Ambos Anotan No')]?.ready : !!selectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Ambos Anotan', bttsNoSelection)]?.ready));
             document.getElementById('oddsBttsNo').innerText = '@' + (1 / Math.max(0.001, probBttsNo)).toFixed(2);
             document.getElementById('barBttsNo').style.width = (probBttsNo * 100).toFixed(1) + '%';
             document.getElementById('ciBttsNo').innerText = formatCI(ciData ? ciData.bttsNo : null, noMatchData);
@@ -10115,15 +9993,15 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             document.getElementById('name1x2Home').innerText = homeName;
             document.getElementById('name1x2Away').innerText = awayName;
             document.getElementById('pct1x2Home').innerText = (probHomeWin * 100).toFixed(1) + '%';
-            updatePoissonCalibrationDelta('calDelta1x2Home', originalProbabilities.probHomeWin, probHomeWin, activeCalibrationEnabled && ((modelPredictionCalibrationEnabled || globalQualityCalibrationEnabled) ? !!predictionSelectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Resultado Final (1X2)', 'Local')]?.ready : !!selectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Resultado Final (1X2)', homeSelection)]?.ready));
+            updatePoissonCalibrationDelta('calDelta1x2Home', originalProbabilities.probHomeWin, probHomeWin, activeCalibrationEnabled && (modelPredictionCalibrationEnabled ? !!predictionSelectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Resultado Final (1X2)', 'Local')]?.ready : !!selectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Resultado Final (1X2)', homeSelection)]?.ready));
             document.getElementById('odds1x2Home').innerText = '@' + (1 / Math.max(0.001, probHomeWin)).toFixed(2);
             document.getElementById('ciHomeWin').innerText = formatCI(ciData ? ciData.homeWin : null, noMatchData);
             document.getElementById('pct1x2Draw').innerText = (probDraw * 100).toFixed(1) + '%';
-            updatePoissonCalibrationDelta('calDelta1x2Draw', originalProbabilities.probDraw, probDraw, activeCalibrationEnabled && ((modelPredictionCalibrationEnabled || globalQualityCalibrationEnabled) ? !!predictionSelectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Resultado Final (1X2)', 'Empate (X)')]?.ready : !!selectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Resultado Final (1X2)', drawSelection)]?.ready));
+            updatePoissonCalibrationDelta('calDelta1x2Draw', originalProbabilities.probDraw, probDraw, activeCalibrationEnabled && (modelPredictionCalibrationEnabled ? !!predictionSelectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Resultado Final (1X2)', 'Empate (X)')]?.ready : !!selectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Resultado Final (1X2)', drawSelection)]?.ready));
             document.getElementById('odds1x2Draw').innerText = '@' + (1 / Math.max(0.001, probDraw)).toFixed(2);
             document.getElementById('ciDraw').innerText = formatCI(ciData ? ciData.draw : null, noMatchData);
             document.getElementById('pct1x2Away').innerText = (probAwayWin * 100).toFixed(1) + '%';
-            updatePoissonCalibrationDelta('calDelta1x2Away', originalProbabilities.probAwayWin, probAwayWin, activeCalibrationEnabled && ((modelPredictionCalibrationEnabled || globalQualityCalibrationEnabled) ? !!predictionSelectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Resultado Final (1X2)', 'Visitante')]?.ready : !!selectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Resultado Final (1X2)', awaySelection)]?.ready));
+            updatePoissonCalibrationDelta('calDelta1x2Away', originalProbabilities.probAwayWin, probAwayWin, activeCalibrationEnabled && (modelPredictionCalibrationEnabled ? !!predictionSelectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Resultado Final (1X2)', 'Visitante')]?.ready : !!selectionModels[poissonSelectionModelKey(activeCalibrationLeague, 'Resultado Final (1X2)', awaySelection)]?.ready));
             document.getElementById('odds1x2Away').innerText = '@' + (1 / Math.max(0.001, probAwayWin)).toFixed(2);
             document.getElementById('ciAwayWin').innerText = formatCI(ciData ? ciData.awayWin : null, noMatchData);
 
