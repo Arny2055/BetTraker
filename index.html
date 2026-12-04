@@ -498,11 +498,6 @@
                     </div>
                     <button type="button" onclick="renderA1PendingMarkets()" class="shrink-0 text-[9px] font-black bg-amber-500/10 border border-amber-400/30 text-amber-200 rounded-lg px-2.5 py-2"><i class="fa-solid fa-rotate mr-1"></i>ACTUALIZAR</button>
                 </div>
-                <div class="rounded-xl border border-cyan-500/30 bg-cyan-950/15 p-2.5 space-y-2">
-                    <button id="a1TrackingCalibrationButton" type="button" onclick="toggleA1TrackingCalibration()" class="w-full text-[10px] font-black bg-slate-700/40 hover:bg-slate-700/60 border border-slate-600 text-slate-200 px-3 py-2.5 rounded-lg flex items-center justify-center gap-2 transition-all active:scale-[0.98]"><i class="fa-solid fa-toggle-off"></i><span id="a1TrackingCalibrationLabel">CALIBRAR CON SEGUIMIENTO POISSON</span></button>
-                    <p class="text-[8px] leading-relaxed text-slate-400">Usa todos los pronósticos liquidados de Seguimiento independiente de Poisson, agrupados por selección (sin separar ligas). Compara probabilidad original contra frecuencia real y ajusta cada selección por separado. No mezcla apuestas reales ni modifica el historial.</p>
-                    <p id="a1TrackingCalibrationStatus" class="text-[8px] text-cyan-200">Calibración desactivada · Poisson geométrico original.</p>
-                </div>
                 <details id="a1PendingLeagueSelectorPanel" class="rounded-xl border border-amber-500/25 bg-slate-950/55 overflow-hidden">
                     <summary class="cursor-pointer list-none flex items-center justify-between gap-2 px-3 py-2.5 text-[10px] font-black text-amber-200">
                         <span><i class="fa-solid fa-earth-europe mr-1.5"></i>LIGAS QUE QUIERO MOSTRAR</span>
@@ -7979,10 +7974,6 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 area1CentralLoaded = true;
                 persistModelPredictionRecords();
                 fitPoissonCalibrationFromModelPredictions();
-                if (a1TrackingCalibrationEnabled) {
-                    fitA1TrackingSelectionCalibration();
-                    if (typeof renderA1PendingMarkets === 'function') renderA1PendingMarkets();
-                }
                 if (modelPredictionCalibrationEnabled && Number(document.getElementById('homeGf')?.value || 0) + Number(document.getElementById('awayGf')?.value || 0) > 0) calculatePoisson();
                 renderModelPreselector();
                 showToast('Memoria central de Área 1 sincronizada y calibración histórica actualizada.');
@@ -8677,113 +8668,6 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 components:{ brierScore, calibrationScore, sampleScore, nearbyScore, probabilityScore } };
         }
 
-        // Calibrador opcional exclusivo de Partidos pendientes A1.
-        // Fuente: TODOS los registros SETTLED de Seguimiento independiente de Poisson,
-        // usando probabilities.original y el marcador real. Agrupa globalmente por mercado
-        // + selección (no por liga), sin ventana ni decaimiento temporal.
-        const A1_TRACKING_CALIBRATION_STORAGE_KEY = 'betags_a1_tracking_selection_calibration_v1';
-        let a1TrackingCalibrationEnabled = false;
-        const a1TrackingSelectionCalibration = { selections:{}, totalMatches:0, trainedAt:null, ready:false };
-
-        function a1TrackingSelectionKey(market, selection) {
-            return `${normalizePoissonMarket(market)}::${normalizePoissonSelection(selection)}`;
-        }
-
-        function fitA1TrackingSelectionCalibration() {
-            const groups = {};
-            const settled = (Array.isArray(modelPredictionRecords) ? modelPredictionRecords : []).filter(r =>
-                r && r.status === 'SETTLED' &&
-                r.actualHomeGoals !== null && r.actualHomeGoals !== undefined && String(r.actualHomeGoals).trim() !== '' &&
-                r.actualAwayGoals !== null && r.actualAwayGoals !== undefined && String(r.actualAwayGoals).trim() !== '' &&
-                Number.isInteger(Number(r.actualHomeGoals)) && Number(r.actualHomeGoals) >= 0 &&
-                Number.isInteger(Number(r.actualAwayGoals)) && Number(r.actualAwayGoals) >= 0
-            );
-            const add = (market, selection, probability, won) => {
-                const p = Number(probability);
-                if (!Number.isFinite(p) || p <= 0 || p >= 1) return;
-                const key = a1TrackingSelectionKey(market, selection);
-                if (!groups[key]) groups[key] = { market:normalizePoissonMarket(market), selection, rows:[] };
-                groups[key].rows.push({ prob:p*100, status:won?'WON':'LOST' });
-            };
-            settled.forEach(r => {
-                const probabilities = r.probabilities?.original && typeof r.probabilities.original === 'object'
-                    ? r.probabilities.original : (r.probabilities || {});
-                const hg = Number(r.actualHomeGoals), ag = Number(r.actualAwayGoals);
-                add('Resultado Final (1X2)','Local',probabilities.homeWin,hg>ag);
-                add('Resultado Final (1X2)','Empate (X)',probabilities.draw,hg===ag);
-                add('Resultado Final (1X2)','Visitante',probabilities.awayWin,hg<ag);
-                add('Over / Under Goles','Over 2.5',probabilities.over25,hg+ag>=3);
-                add('Over / Under Goles','Under 2.5',probabilities.under25,hg+ag<3);
-                add('Ambos Anotan','Ambos Anotan Si',probabilities.bttsYes,hg>0&&ag>0);
-                add('Ambos Anotan','Ambos Anotan No',probabilities.bttsNo,!(hg>0&&ag>0));
-            });
-            const models = {};
-            Object.entries(groups).forEach(([key, group]) => {
-                const rows = group.rows;
-                const wins = rows.filter(x=>x.status==='WON').length;
-                const losses = rows.length-wins;
-                const meanProbability = rows.reduce((sum,x)=>sum+Number(x.prob)/100,0)/rows.length;
-                const realRate = wins/rows.length;
-                const gap = realRate-meanProbability;
-                const brier = rows.reduce((sum,x)=>{const e=Number(x.prob)/100-(x.status==='WON'?1:0);return sum+e*e;},0)/rows.length;
-                const model = fitPoissonMarketModel(rows, { minCount:1, minWins:0, minLosses:0 });
-                models[key] = { ...model, market:group.market, selection:group.selection,
-                    meanProbability, realRate, gap, brier, source:'seguimiento_independiente_poisson' };
-            });
-            a1TrackingSelectionCalibration.selections = models;
-            a1TrackingSelectionCalibration.totalMatches = settled.length;
-            a1TrackingSelectionCalibration.trainedAt = new Date().toISOString();
-            a1TrackingSelectionCalibration.ready = Object.values(models).some(m=>m.ready);
-            return a1TrackingSelectionCalibration;
-        }
-
-        function getA1TrackingSelectionCalibration(market, selection) {
-            return a1TrackingSelectionCalibration.selections?.[a1TrackingSelectionKey(market,selection)] || null;
-        }
-
-        function updateA1TrackingCalibrationUI() {
-            const button=document.getElementById('a1TrackingCalibrationButton');
-            const label=document.getElementById('a1TrackingCalibrationLabel');
-            const status=document.getElementById('a1TrackingCalibrationStatus');
-            if(button){
-                button.className=a1TrackingCalibrationEnabled
-                    ? 'w-full text-[10px] font-black bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/50 text-cyan-200 px-3 py-2.5 rounded-lg flex items-center justify-center gap-2 transition-all active:scale-[0.98]'
-                    : 'w-full text-[10px] font-black bg-slate-700/40 hover:bg-slate-700/60 border border-slate-600 text-slate-200 px-3 py-2.5 rounded-lg flex items-center justify-center gap-2 transition-all active:scale-[0.98]';
-                button.innerHTML=`<i class="fa-solid ${a1TrackingCalibrationEnabled?'fa-toggle-on':'fa-toggle-off'}"></i><span id="a1TrackingCalibrationLabel">${a1TrackingCalibrationEnabled?'CALIBRACIÓN DE SEGUIMIENTO ACTIVA':'CALIBRAR CON SEGUIMIENTO POISSON'}</span>`;
-            }
-            if(label)label.textContent=a1TrackingCalibrationEnabled?'CALIBRACIÓN DE SEGUIMIENTO ACTIVA':'CALIBRAR CON SEGUIMIENTO POISSON';
-            const models=Object.values(a1TrackingSelectionCalibration.selections||{});
-            const active=models.filter(m=>m.ready);
-            const totalObs=models.reduce((sum,m)=>sum+Number(m.count||0),0);
-            if(status)status.textContent=a1TrackingCalibrationEnabled
-                ? `${active.length}/7 selecciones calibrables · ${totalObs} observaciones válidas · ${a1TrackingCalibration.totalMatches} partidos liquidados. Sin mínimo de muestra ni requisito de aciertos/fallos; se calibra cada selección con al menos 1 observación.`
-                : 'Calibración desactivada · se muestran probabilidades geométricas originales.';
-        }
-
-        function toggleA1TrackingCalibration() {
-            if(a1TrackingCalibrationEnabled){
-                a1TrackingCalibrationEnabled=false;
-                try{localStorage.setItem(A1_TRACKING_CALIBRATION_STORAGE_KEY,'false');}catch(e){console.warn(e);}
-                updateA1TrackingCalibrationUI();
-                renderA1PendingMarkets();
-                showToast('Calibración de Seguimiento Poisson desactivada. Se restauran las probabilidades originales.');
-                return;
-            }
-            fitA1TrackingSelectionCalibration();
-            a1TrackingCalibrationEnabled=true;
-            try{localStorage.setItem(A1_TRACKING_CALIBRATION_STORAGE_KEY,'true');}catch(e){console.warn(e);}
-            updateA1TrackingCalibrationUI();
-            renderA1PendingMarkets();
-            const ready=Object.values(a1TrackingSelectionCalibration.selections||{}).filter(m=>m.ready).length;
-            showToast(ready?`${ready} selecciones A1 calibradas con el historial independiente de Poisson.`:'No hay historial disponible para calibrar; las selecciones sin observaciones conservan su probabilidad original.');
-        }
-
-        function loadA1TrackingCalibrationPreference() {
-            try{a1TrackingCalibrationEnabled=localStorage.getItem(A1_TRACKING_CALIBRATION_STORAGE_KEY)==='true';}catch(e){a1TrackingCalibrationEnabled=false;}
-            if(a1TrackingCalibrationEnabled)fitA1TrackingSelectionCalibration();
-            updateA1TrackingCalibrationUI();
-        }
-
         function getA1PendingGeometricMarkets(record, historyCache = null) {
             const original = calculateA1PendingGeometricMarkets(record);
             if (!original) return null;
@@ -8811,12 +8695,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 // Partidos pendientes de A1 utiliza siempre la probabilidad original.
                 // El resultado calibrado se conserva únicamente como metadato histórico;
                 // no interviene en la visualización, cuota justa ni registro de la selección.
-                const trackingModel = getA1TrackingSelectionCalibration(definition.market, definition.selection);
-                const trackingReady = !!(a1TrackingCalibrationEnabled && trackingModel && trackingModel.ready);
-                const trackingCalibrated = trackingReady
-                    ? Math.max(0.000001, Math.min(0.999999, poissonCalibrationSigmoid(trackingModel.a + trackingModel.b * poissonCalibrationLogit(rawProbability))))
-                    : rawProbability;
-                result[key] = trackingCalibrated;
+                result[key] = rawProbability;
                 result.calibration[key] = {
                     active: valid, rawProbability, calibratedProbability,
                     count: history.count, allCount: history.allCount, wins: history.wins, losses: history.losses,
@@ -8824,22 +8703,9 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                     a: valid ? history.model.a : null, b: valid ? history.model.b : null,
                     windowLimit: history.windowLimit, halfLifeDays: history.halfLifeDays,
                     market: definition.market, selection: definition.selection,
-                    reliability: calculateA1MarketReliability(history, rawProbability, calibratedProbability),
-                    trackingCalibration: trackingModel ? { active:trackingReady, ready:!!trackingModel.ready,
-                        calibratedProbability:trackingCalibrated, count:Number(trackingModel.count||0),
-                        wins:Number(trackingModel.wins||0), losses:Number(trackingModel.losses||0),
-                        meanProbability:trackingModel.meanProbability, realRate:trackingModel.realRate,
-                        gap:trackingModel.gap, brier:trackingModel.brier, a:trackingReady?trackingModel.a:null, b:trackingReady?trackingModel.b:null }
-                        : { active:false, ready:false, calibratedProbability:rawProbability, count:0, wins:0, losses:0, meanProbability:null, realRate:null, gap:null, brier:null, a:null, b:null }
+                    reliability: calculateA1MarketReliability(history, rawProbability, calibratedProbability)
                 };
             });
-            // Mantiene coherencia matemática: 1X2 suma 100%; Over/Under y BTTS Sí/No son complementarios.
-            const normalizePair=(a,b)=>{const sum=Number(result[a])+Number(result[b]);if(sum>0){result[a]/=sum;result[b]/=sum;}};
-            normalizePair('homeWin','draw');
-            const sum1x2=result.homeWin+result.draw+result.awayWin;
-            if(sum1x2>0){result.homeWin/=sum1x2;result.draw/=sum1x2;result.awayWin/=sum1x2;}
-            normalizePair('over25','under25');
-            normalizePair('bttsYes','bttsNo');
             return result;
         }
 
@@ -8900,9 +8766,9 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             pendingModelPreselectorOrigin = {
                 source:'area1_pending_geometric',
                 predictionId:record.id,
-                calibrationSource:a1TrackingCalibrationEnabled ? 'Seguimiento independiente de Poisson · calidad por selección' : 'Poisson geométrico original · Partidos pendientes de A1',
-                calibrationMethod:a1TrackingCalibrationEnabled && pick.calibration.trackingCalibration?.active ? 'Platt global por mercado + selección · historial completo de Seguimiento Poisson' : 'Sin ajuste de Seguimiento · probabilidad geométrica original',
-                calibrationVersion:a1TrackingCalibrationEnabled ? 'area1_tracking_global_selection_platt_all_history_v1' : 'area1_geometric_platt_recent_weighted_v1',
+                calibrationSource:'Poisson geométrico original · Partidos pendientes de A1',
+                calibrationMethod:'Sin calibración · probabilidad original',
+                calibrationVersion:'area1_geometric_platt_recent_weighted_v1',
                 calibrationWindow:pick.calibration.windowLimit,
                 calibrationHalfLifeDays:pick.calibration.halfLifeDays,
                 calibrationEffectiveCount:pick.calibration.effectiveCount,
@@ -9099,10 +8965,6 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         }
 
         function renderA1PendingMarkets() {
-            // Reconstruye el calibrador desde el historial completo cada vez que se refresca A1,
-            // para incorporar liquidaciones nuevas o resultados sincronizados desde Supabase.
-            if (a1TrackingCalibrationEnabled) fitA1TrackingSelectionCalibration();
-            updateA1TrackingCalibrationUI();
             loadA1PendingOddsTargets();
             const root = document.getElementById('a1PendingMarketsLeagueList');
             const countEl = document.getElementById('a1PendingMarketsCount');
@@ -9206,9 +9068,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                                 : `<div class="mt-1 text-[7px] text-slate-500">Desempeño histórico: sin muestra guardada para este mercado y liga.</div>`;
                             return `<div class="rounded-lg ${isBestReliability ? 'border-2 border-emerald-400/70 bg-emerald-950/20' : 'border border-slate-800 bg-slate-900/80'} p-2">
                             <div class="flex items-center justify-between gap-1"><b class="text-[9px] ${color}">${label}${isBestReliability ? ' <span class=\"text-emerald-300\">★ MEJOR RESPALDO</span>' : ''}</b><strong class="text-sm ${color} tabular-nums">${pct(prob)}</strong></div>
-                            <div class="mt-1 text-[8px] ${a1TrackingCalibrationEnabled && m.calibration?.[key]?.trackingCalibration?.active ? 'text-cyan-200' : 'text-cyan-200'}">${a1TrackingCalibrationEnabled && m.calibration?.[key]?.trackingCalibration?.active ? 'Probabilidad calibrada · Seguimiento Poisson' : 'Probabilidad original · Poisson geométrico'}</div>
+                            <div class="mt-1 text-[8px] text-cyan-200">Probabilidad original · Poisson geométrico</div>
                             ${reliabilityLine}
-                            ${(() => { const t=m.calibration?.[key]?.trackingCalibration||{}; return `<div class="mt-1 rounded-md border border-cyan-500/20 bg-cyan-950/10 px-2 py-1 text-[7px] leading-relaxed text-slate-300"><b class="text-cyan-200">Calidad en Seguimiento · ${t.count||0} casos</b><br>Prob. media ${(Number.isFinite(t.meanProbability)?t.meanProbability*100:NaN).toFixed?.(1) ?? '—'}% · Real ${(Number.isFinite(t.realRate)?t.realRate*100:NaN).toFixed?.(1) ?? '—'}% · Brecha ${Number.isFinite(t.gap)?(t.gap>=0?'+':'')+(t.gap*100).toFixed(1)+' pp':'—'} · Brier ${Number.isFinite(t.brier)?t.brier.toFixed(3):'—'}${a1TrackingCalibrationEnabled && !t.ready ? '<br><span class="text-amber-300">Sin observaciones históricas: se conserva probabilidad original</span>' : ''}</div>`; })()}
                             <div class="mt-1 rounded-md border border-slate-800 bg-slate-950/60 px-2 py-1">${performanceLine}</div>
                             <div class="flex items-center justify-between gap-1 mt-1 rounded-md bg-slate-950/70 border border-slate-800/80 px-2 py-1"><span class="text-[8px] uppercase tracking-wide text-slate-500 font-bold">Cuota justa</span><strong class="text-[11px] text-cyan-300 font-black tabular-nums">${fairOdds !== null && Number.isFinite(fairOdds) ? fairOdds.toFixed(2) : '—'}</strong></div>
                             <div class="grid grid-cols-2 gap-1 mt-2">
@@ -10853,11 +10714,6 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             window.addEventListener('resize', applyLayout, { passive: true });
             window.addEventListener('orientationchange', applyLayout, { passive: true });
         })();
-        // Recupera únicamente la preferencia del botón A1; los modelos se reconstruyen
-        // desde el historial local/Supabase ya cargado, sin guardar parámetros obsoletos.
-        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', loadA1TrackingCalibrationPreference, { once:true });
-        else loadA1TrackingCalibrationPreference();
-
     </script>
 
 
