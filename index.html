@@ -8517,8 +8517,6 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         // ============================================================
         function calculateA1PendingGeometricMarkets(record) {
             const input = record && record.inputs ? record.inputs : {};
-            const required = ['homeGF','homeGA','awayGF','awayGA'].map(key => Number(input[key]));
-            if (!required.every(value => Number.isFinite(value) && value >= 0)) return null;
             const lambdaHome = Math.sqrt(Math.max(0, Number(input.homeGF) * Number(input.awayGA))) || 0;
             const lambdaAway = Math.sqrt(Math.max(0, Number(input.awayGF) * Number(input.homeGA))) || 0;
             const maxGoals = Math.max(12, Number(POISSON_MAX_GOALS) || 10);
@@ -8608,15 +8606,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         }
 
         function getA1PendingGeometricMarkets(record) {
-            // Preferimos recalcular con GF/GA; si un registro antiguo no conserva esas
-            // variables, usamos sus probabilidades originales guardadas sin inventarlas.
-            const calculated = calculateA1PendingGeometricMarkets(record);
-            const stored = record && record.probabilities && typeof record.probabilities === 'object'
-                ? (record.probabilities.original && typeof record.probabilities.original === 'object' ? record.probabilities.original : record.probabilities)
-                : null;
-            const original = calculated || (stored && ['homeWin','draw','awayWin','over25','under25','bttsYes','bttsNo'].every(key => Number.isFinite(Number(stored[key])))
-                ? { ...stored, lambdaHome:Number(record.lambdas?.home), lambdaAway:Number(record.lambdas?.away) }
-                : null);
+            const original = calculateA1PendingGeometricMarkets(record);
             if (!original) return null;
             const definitions = {
                 homeWin: { market:'Resultado Final (1X2)', selection:'Local' },
@@ -8627,7 +8617,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 bttsYes: { market:'Ambos Anotan', selection:'Ambos Anotan Si' },
                 bttsNo: { market:'Ambos Anotan', selection:'Ambos Anotan No' }
             };
-            const result = { ...original, lambdaHome:Number.isFinite(Number(original.lambdaHome))?Number(original.lambdaHome):Number(record.lambdas?.home)||0, lambdaAway:Number.isFinite(Number(original.lambdaAway))?Number(original.lambdaAway):Number(record.lambdas?.away)||0, original: { ...original }, calibration: {} };
+            const result = { ...original, original: { ...original }, calibration: {} };
             Object.entries(definitions).forEach(([key, definition]) => {
                 const history = buildA1GeometricPendingSelectionHistory(record.league, definition.market, definition.selection);
                 const rules = a1PendingRules || A1_PENDING_RULES_DEFAULTS;
@@ -8926,8 +8916,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             }
 
             const allPending = (Array.isArray(modelPredictionRecords) ? modelPredictionRecords : [])
-                .filter(record => record && String(record.status || '').toUpperCase() !== 'SETTLED' &&
-                    (record.inputs || record.probabilities))
+                .filter(record => record && record.status !== 'SETTLED' && record.inputs &&
+                    ['homeGF','homeGA','awayGF','awayGA'].every(key => Number.isFinite(Number(record.inputs[key]))))
                 .sort((a,b) => String(a.matchDate || '').localeCompare(String(b.matchDate || '')) ||
                     String(a.kickoff || '').localeCompare(String(b.kickoff || '')));
             const availableLeagues = Array.from(new Set(allPending.map(record => String(record.league || 'Sin competición'))));
@@ -8940,10 +8930,9 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 if (!markets) return null;
                 // No se aplican filtros por probabilidad, cuota ni desempeño histórico.
                 // Se muestran todas las selecciones con probabilidad calculable.
-                // Los siete mercados se muestran siempre que tengan una probabilidad
-                // original válida. La falta de historial/calibración nunca oculta el partido.
                 const eligibleKeys = ['homeWin','draw','awayWin','over25','under25','bttsYes','bttsNo'].filter(key =>
-                    Number.isFinite(Number(markets[key])) && Number(markets[key]) >= 0 && Number(markets[key]) <= 1);
+                    markets.calibration && markets.calibration[key] &&
+                    Number.isFinite(Number(markets.calibration[key].rawProbability)));
                 return eligibleKeys.length ? { record, markets, eligibleKeys } : null;
             }).filter(Boolean);
 
@@ -8965,10 +8954,10 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             if (notice) notice.textContent = eligibleRecords.length
                 ? `${eligibleRecords.length} partidos pendientes en ${groups.size} ligas seleccionadas. Se muestran todos los mercados calculables; el historial es únicamente informativo.`
                 : selectedLeagues.size
-                    ? 'No hay partidos pendientes calculables en las ligas seleccionadas. Se muestran aunque no tengan historial de calibración; revisa que tengan probabilidades originales o GF/GA guardados.'
+                    ? 'No hay partidos pendientes con datos suficientes en las ligas seleccionadas. Los registros permanecen guardados.'
                     : 'No has seleccionado ninguna liga. Marca al menos una para mostrar sus partidos pendientes.';
             if (!eligibleRecords.length) {
-                root.innerHTML = '<p class="text-[9px] text-slate-500 text-center py-4">No hay partidos pendientes en las ligas seleccionadas. Usa SELECCIONAR TODAS o marca las ligas que quieras consultar.</p>';
+                root.innerHTML = '<p class="text-[9px] text-slate-500 text-center py-4">No hay partidos para las ligas seleccionadas. Cambia la selección de ligas para consultar otros partidos.</p>';
                 return;
             }
             const esc = value => escapeModelPredictionHtml(String(value ?? ''));
@@ -9015,7 +9004,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                             </div>
                         </div>`;
                         };
-                        const marketDefinitions = [
+                        const marketCards = [
                             ['homeWin',`LOCAL · ${esc(record.home || 'Local')}`,m.homeWin,'text-emerald-300'],
                             ['draw','EMPATE',m.draw,'text-amber-200'],
                             ['awayWin',`VISITANTE · ${esc(record.away || 'Visitante')}`,m.awayWin,'text-cyan-200'],
@@ -9023,20 +9012,10 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                             ['under25','UNDER 2.5',m.under25,'text-slate-200'],
                             ['bttsYes','BTTS SÍ',m.bttsYes,'text-amber-200'],
                             ['bttsNo','BTTS NO',m.bttsNo,'text-slate-200']
-                        ].filter(([key]) => eligibleKeys.includes(key));
-                        if (typeof window.prepareA1PendingCardRecommendation === 'function') window.prepareA1PendingCardRecommendation(record, m);
-                        const marketCards = marketDefinitions.map(([key,label,prob,color]) => card(key,label,prob,color)).join('');
-                        const recommendationPanel = typeof window.renderA1PendingCardRecommendationHtml === 'function'
-                            ? window.renderA1PendingCardRecommendationHtml(record.id)
-                            : '<div class="rounded-lg border border-violet-500/30 p-2 text-[8px] text-slate-400">Recomendaciones estadísticas no disponibles.</div>';
-                        const oddsInputs = typeof window.renderA1PendingCardOddsInputs === 'function'
-                            ? window.renderA1PendingCardOddsInputs(record.id, marketDefinitions)
-                            : '';
+                        ].filter(([key]) => eligibleKeys.includes(key)).map(([key,label,prob,color]) => card(key,label,prob,color)).join('');
                         return `<article class="rounded-xl border border-slate-700/70 bg-slate-950/55 p-2.5">
                             <div class="flex items-start justify-between gap-2 mb-2"><div class="min-w-0"><b class="block text-[10px] text-white break-words">${matchName}</b><span class="text-[8px] text-slate-500">${dateLine}</span></div><span class="shrink-0 text-[8px] font-black text-cyan-200">λ ${m.lambdaHome.toFixed(2)} / ${m.lambdaAway.toFixed(2)}</span></div>
                             <div class="mb-2 rounded-lg border border-slate-800 bg-slate-900/50 p-2"><div class="text-[8px] uppercase tracking-wide text-cyan-200 font-black mb-1.5"><i class="fa-solid fa-fire mr-1"></i>RACHAS RECIENTES · BITÁCORA A1</div><div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">${streakLine(record.home,homeStreak)}${streakLine(record.away,awayStreak)}</div></div>
-                            ${recommendationPanel}
-                            ${oddsInputs}
                             <div class="grid grid-cols-2 gap-2">${marketCards}</div>
                         </article>`;
                     }).join('')}</div>
@@ -11449,68 +11428,6 @@ document.addEventListener('keydown', function(event) {
    const strongest=agreement[0];const caution=model.length<30||stats.length<30?'La muestra es pequeña: usa estos resultados solo como referencia.':model.length<60||stats.length<60?'La muestra es moderada: conviene comprobar también otros tamaños de muestra.':'Hay una muestra amplia dentro de los vecinos seleccionados, pero sigue siendo historial, no garantía.';
    return `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">${cards}</div><div class="rounded-lg bg-slate-900 border border-slate-700 p-2"><p class="text-[9px] text-white font-bold">Lectura general</p><p class="text-[9px] text-slate-300">${strongest?`La mayor coincidencia entre investigaciones está en ${strongest.label.toLowerCase()} (diferencia de ${Math.abs(strongest.a-strongest.b).toFixed(1)} puntos).`: 'Todavía no hay suficientes datos para identificar coincidencias.'} ${caution}</p><p class="text-[8px] text-amber-200 mt-1">Importante: una frecuencia histórica no demuestra que la próxima apuesta vaya a ganar. Para hablar de valor necesitamos compararla con la cuota real y validar el método en partidos que no se usaron para buscar similitudes.</p></div>`;
  }
- const CARD_ODDS_KEY='betags_a1_mc_card_bookmaker_odds_v1';
- const CARD_MARKET_META={homeWin:{label:'Local',fn:r=>r.actualHomeGoals>r.actualAwayGoals},draw:{label:'Empate',fn:r=>r.actualHomeGoals===r.actualAwayGoals},awayWin:{label:'Visitante',fn:r=>r.actualHomeGoals<r.actualAwayGoals},over25:{label:'Over 2.5',fn:r=>r.actualHomeGoals+r.actualAwayGoals>=3},under25:{label:'Under 2.5',fn:r=>r.actualHomeGoals+r.actualAwayGoals<=2},bttsYes:{label:'BTTS Sí',fn:r=>r.actualHomeGoals>0&&r.actualAwayGoals>0},bttsNo:{label:'BTTS No',fn:r=>r.actualHomeGoals===0||r.actualAwayGoals===0}};
- const cardCache=window.__a1McCardRecommendationCache||(window.__a1McCardRecommendationCache={});
- function loadCardOdds(){try{const x=JSON.parse(localStorage.getItem(CARD_ODDS_KEY)||'{}');return x&&typeof x==='object'?x:{};}catch(e){return {};}}
- function saveCardOdds(all){try{localStorage.setItem(CARD_ODDS_KEY,JSON.stringify(all));}catch(e){console.warn('No se pudieron guardar las cuotas para recomendaciones A1:',e);}}
- function prepareCardRecommendation(record,markets){
-   if(!record||!record.id)return null;
-   const history=eligibleHistory(record),model=rankSimilar(record,history,'model',100),stats=rankSimilar(record,history,'stats',100);
-   const raw=markets?.original||original(record),cal=markets?.calibration||{};
-   const candidates=Object.entries(CARD_MARKET_META).map(([key,meta])=>{
-     const poisson=Number(raw[key]??markets?.[key]);
-     const calibration=cal[key]||{};
-     const platt=calibration.active&&Number.isFinite(Number(calibration.calibratedProbability))?Number(calibration.calibratedProbability):null;
-     const modelPct=marketRate(model,meta.fn),statsPct=marketRate(stats,meta.fn);
-     const pPct=Number.isFinite(poisson)?poisson*100:NaN;
-     const signals=[pPct,Number.isFinite(platt)?platt*100:pPct,modelPct,statsPct].filter(Number.isFinite);
-     const consensus=signals.length?signals.reduce((a,b)=>a+b,0)/signals.length:NaN;
-     const spread=signals.length>1?Math.max(...signals)-Math.min(...signals):100;
-     const agreement=Number.isFinite(modelPct)&&Number.isFinite(statsPct)?Math.abs(modelPct-statsPct):100;
-     const nModel=model.length,nStats=stats.length,minN=Math.min(nModel,nStats);
-     const sampleFactor=Math.min(1,minN/50);
-     const stability=Math.max(0,1-spread/35);
-     const score=Number.isFinite(consensus)?(consensus*.55+stability*25+sampleFactor*20-agreement*.15):0;
-     return {key,label:meta.label,poisson:pPct,platt:Number.isFinite(platt)?platt*100:null,model:modelPct,stats:statsPct,consensus,spread,agreement,nModel,nStats,minN,score,fn:meta.fn};
-   }).filter(x=>Number.isFinite(x.poisson)&&x.poisson>=0&&x.poisson<=100&&Number.isFinite(x.consensus));
-   const ranked=[...candidates].sort((a,b)=>b.score-a.score);
-   // Siempre elegimos el mejor disponible entre los siete mercados; la muestra
-   // solo cambia la etiqueta de confianza, nunca bloquea la tarjeta.
-   const best=ranked[0]||null;
-   const statisticalPick=best;
-   const odds=loadCardOdds()[String(record.id)]||{};
-   const valueCandidates=candidates.map(x=>({...x,odds:Number(odds[x.key])})).filter(x=>Number.isFinite(x.odds)&&x.odds>1&&Number.isFinite(x.consensus));
-   valueCandidates.forEach(x=>{x.ev=(x.consensus/100*x.odds-1)*100;x.targetOdds=1.05/(x.consensus/100);});
-   valueCandidates.sort((a,b)=>b.ev-a.ev);
-   cardCache[String(record.id)]={recordId:String(record.id),candidates,best,statisticalPick,valueCandidates,modelN:model.length,statsN:stats.length};
-   return cardCache[String(record.id)];
- }
- function renderCardRecommendationHtml(recordId){
-   const data=cardCache[String(recordId)];if(!data)return '<div class="rounded-lg border border-violet-500/30 p-2 text-[8px] text-slate-400">No se pudo calcular el respaldo histórico.</div>';
-   const best=data.best,statisticalPick=data.statisticalPick;
-   const confidence=statisticalPick?(statisticalPick.minN>=50&&statisticalPick.spread<=15&&statisticalPick.agreement<=10?'ALTA':statisticalPick.minN>=20&&statisticalPick.spread<=25&&statisticalPick.agreement<=18?'MEDIA':'BAJA'):'BAJA';
-   const confidenceTone=confidence==='ALTA'?'text-emerald-300':confidence==='MEDIA'?'text-amber-200':'text-rose-300';
-   const statHtml=statisticalPick
-     ? `<div class="mt-1 flex flex-wrap items-center gap-2"><b class="text-[13px] text-emerald-200">${esc(statisticalPick.label)}</b><span class="text-[8px] ${confidenceTone} font-black">MAYOR RESPALDO DISPONIBLE · CONFIANZA ${confidence}</span></div><p class="text-[8px] text-slate-300 mt-1">Poisson ${Number.isFinite(statisticalPick.poisson)?statisticalPick.poisson.toFixed(1)+'%':'—'} · ${statisticalPick.platt===null?'Platt no activo':'Platt '+statisticalPick.platt.toFixed(1)+'%'} · partidos parecidos ${Number.isFinite(statisticalPick.model)?statisticalPick.model.toFixed(1)+'%':'sin muestra'} · equipos parecidos ${Number.isFinite(statisticalPick.stats)?statisticalPick.stats.toFixed(1)+'%':'sin muestra'}.</p><p class="text-[8px] text-slate-400">Se compararon ${statisticalPick.nModel} partidos por modelo y ${statisticalPick.nStats} por estadísticas. ${confidence==='BAJA'?'La recomendación se muestra de todos modos, pero se apoya principalmente en Poisson porque falta historial comparable.':'La confianza depende de la cantidad y coincidencia de los datos históricos.'}</p>`
-     : `<p class="text-[9px] text-amber-200 font-bold mt-1">No hay probabilidades calculables para los siete mercados de este partido.</p><p class="text-[8px] text-slate-400">Revisa que el registro conserve sus probabilidades originales o las variables GF/GA.</p>`;
-   const bestValue=data.valueCandidates[0]||null;
-   let valueHtml='';
-   if(bestValue&&bestValue.ev>=5){valueHtml=`<b class="text-[12px] text-emerald-200">${esc(bestValue.label)} · cuota ${bestValue.odds.toFixed(2)}</b><p class="text-[8px] text-slate-300">Ventaja estimada: <b class="text-emerald-300">+${bestValue.ev.toFixed(1)}% de valor esperado</b>, usando una probabilidad de referencia que combina Poisson, Platt cuando está activo y las dos frecuencias históricas.</p>`;}
-   else if(valueCandidates.length){const top=valueCandidates[0];valueHtml=`<b class="text-[9px] text-amber-200">Ninguna cuota capturada alcanza el margen de valor del 5%.</b><p class="text-[8px] text-slate-400">La mejor evaluada es ${esc(top.label)} a ${top.odds.toFixed(2)} (valor estimado ${top.ev>=0?'+':''}${top.ev.toFixed(1)}%).</p>`;}
-   else if((statisticalPick||best)&&Number.isFinite((statisticalPick||best).consensus)&&(statisticalPick||best).consensus>0){const target=statisticalPick||best;valueHtml=`<b class="text-[9px] text-slate-200">${esc(target.label)}: mercado a vigilar</b><p class="text-[8px] text-slate-400">Busca una cuota de al menos <b class="text-cyan-200">${(1.05/(target.consensus/100)).toFixed(2)}</b> para aspirar a un 5% de valor esperado según esta probabilidad de referencia. Sin cuota real no se puede confirmar que exista valor.</p>`;}
-   else valueHtml='<p class="text-[8px] text-slate-400">No hay una probabilidad de referencia suficiente para calcular una cuota objetivo.</p>';
-   const safeId=String(recordId).replace(/[^a-zA-Z0-9_-]/g,'_');
-   return `<div id="a1McRecommendation_${safeId}" class="rounded-xl border border-violet-500/35 bg-violet-950/15 p-2.5 space-y-2"><div class="flex items-center justify-between gap-2"><b class="text-[9px] uppercase tracking-wide text-violet-200"><i class="fa-solid fa-lightbulb mr-1"></i>RECOMENDACIÓN BETAGS</b><span class="text-[7px] text-slate-500">7 mercados comparados</span></div><div class="rounded-lg border border-emerald-500/25 bg-slate-950/60 p-2"><div class="text-[8px] font-black text-emerald-300">1 · MERCADO MÁS FIABLE DISPONIBLE</div>${statHtml}</div><div class="rounded-lg border border-cyan-500/25 bg-slate-950/60 p-2"><div class="text-[8px] font-black text-cyan-200">2 · MEJOR APUESTA DE VALOR</div>${valueHtml}</div><p class="text-[7px] text-slate-500">Son orientaciones estadísticas, no garantías. La segunda recomendación solo confirma valor cuando se introduce una cuota real de la casa.</p></div>`;
- }
- function renderCardOddsInputs(recordId,marketDefinitions){
-   const odds=loadCardOdds()[String(recordId)]||{};
-   return `<details class="rounded-lg border border-slate-800 bg-slate-950/50"><summary class="cursor-pointer px-2 py-2 text-[8px] text-cyan-200 font-bold"> <i class="fa-solid fa-coins mr-1"></i>Introducir cuotas de la casa para detectar valor</summary><div class="grid grid-cols-2 sm:grid-cols-4 gap-2 p-2">${marketDefinitions.map(([key,label])=>`<label class="text-[7px] text-slate-400">${label}<input type="number" min="1.01" step="0.01" inputmode="decimal" placeholder="Cuota" value="${Number.isFinite(Number(odds[key]))?Number(odds[key]):''}" onchange="saveA1MonteCarloCardOdds('${esc(recordId)}','${key}',this.value)" class="mt-1 w-full rounded-md bg-slate-900 border border-slate-700 p-1.5 text-[10px] text-white"></label>`).join('')}</div><p class="px-2 pb-2 text-[7px] text-slate-500">Las cuotas se guardan únicamente en este navegador y se usan para calcular valor esperado. No modifican apuestas ni Supabase.</p></details>`;
- }
- window.prepareA1PendingCardRecommendation=prepareCardRecommendation;
- window.renderA1PendingCardRecommendationHtml=renderCardRecommendationHtml;
- window.renderA1PendingCardOddsInputs=renderCardOddsInputs;
- window.saveA1MonteCarloCardOdds=function(recordId,key,value){const all=loadCardOdds();if(!all[String(recordId)])all[String(recordId)]={};const n=Number(value);if(value===''||!Number.isFinite(n)||n<=1)delete all[String(recordId)][key];else all[String(recordId)][key]=n;saveCardOdds(all);const el=document.getElementById('a1McRecommendation_'+String(recordId).replace(/[^a-zA-Z0-9_-]/g,'_'));if(el)el.outerHTML=renderCardRecommendationHtml(recordId);};
  window.toggleMonteCarloHistoryModal=function(show){const m=$('monteCarloHistoryModal');if(!m)return;m.classList.toggle('hidden',!show);if(show)refreshTargets();};
  function refreshTargets(){const el=$('mcHistoryTarget');if(!el)return;const rows=pending();const old=el.value;el.innerHTML=rows.length?rows.map(r=>`<option value="${esc(r.id)}">${esc(r.league)} · ${esc(r.home)} vs ${esc(r.away)} · ${esc(r.matchDate||'Sin fecha')}</option>`).join(''):'<option value="">No hay partidos pendientes con datos</option>';if(rows.some(r=>String(r.id)===old))el.value=old;$('mcHistoryStatus').textContent=`${settled().length} partidos liquidados disponibles · ${rows.length} pendientes con variables guardadas. Los dos análisis se ejecutan por separado.`;}
  window.runMonteCarloHistoricalAnalysis=function(){const target=pending().find(r=>String(r.id)===$('mcHistoryTarget')?.value);if(!target){$('mcHistoryStatus').textContent='Selecciona un partido pendiente válido.';return;}const history=eligibleHistory(target),k=Number($('mcHistoryTopK')?.value||30),iterations=Number($('mcHistoryIterations')?.value||1000);const model=rankSimilar(target,history,'model',k),stats=rankSimilar(target,history,'stats',k);$('mcHistoryTotal').textContent=String(history.length);$('mcHistoryModelN').textContent=String(model.length);$('mcHistoryStatsN').textContent=String(stats.length);$('mcHistoryRuns').textContent=iterations.toLocaleString('es-MX');$('mcHistoryModelMetrics').innerHTML=renderGroup(model,iterations);$('mcHistoryStatsMetrics').innerHTML=renderGroup(stats,iterations);$('mcHistoryPlainSummary').innerHTML=renderPlainSummary(target,model,stats);$('mcHistoryModelMatches').innerHTML='<p class="text-[8px] font-bold text-cyan-300">Los 10 partidos más parecidos</p>'+renderMatches(model);$('mcHistoryStatsMatches').innerHTML='<p class="text-[8px] font-bold text-emerald-300">Partidos más parecidos</p>'+renderMatches(stats);const both=[['Local',r=>r.actualHomeGoals>r.actualAwayGoals],['Empate',r=>r.actualHomeGoals===r.actualAwayGoals],['Visitante',r=>r.actualHomeGoals<r.actualAwayGoals],['Over 2.5',r=>r.actualHomeGoals+r.actualAwayGoals>=3],['BTTS Sí',r=>r.actualHomeGoals>0&&r.actualAwayGoals>0]];$('mcHistoryComparison').innerHTML=both.map(([name,fn])=>{const a=bootstrapRate(model,fn,iterations),b=bootstrapRate(stats,fn,iterations);return `<div class="flex justify-between gap-2 border-b border-slate-800 py-1"><span>${name}</span><span class="text-cyan-200">Modelo ${a?(a.observed*100).toFixed(1)+'%':'—'}</span><span class="text-emerald-200">Estadísticas ${b?(b.observed*100).toFixed(1)+'%':'—'}</span></div>`;}).join('');const ppgCount=history.filter(r=>Number.isFinite(Number(r.inputs?.homePPG))&&Number.isFinite(Number(r.inputs?.awayPPG))).length;$('mcHistoryCaveat').textContent=`Las frecuencias son resultados observados en los vecinos históricos, no nuevas probabilidades garantizadas. El intervalo Bootstrap mide la variación por muestreo, no todos los errores posibles del modelo. Similitud estadística: GF/GA en ${history.filter(r=>statsVector(r).slice(0,4).every(Number.isFinite)).length} registros; PPG disponible en ${ppgCount}. Los pronósticos antiguos sin PPG siguen participando mediante GF/GA. Se excluyen partidos posteriores a la fecha del objetivo cuando tienen fecha válida. Ningún resultado modifica Poisson, Platt, apuestas ni historial.`;$('mcHistoryResults').classList.remove('hidden');$('mcHistoryStatus').textContent=`Análisis terminado: ${model.length} vecinos del modelo y ${stats.length} vecinos estadísticos. Las muestras permanecen separadas.`;};
