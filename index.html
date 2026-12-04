@@ -8549,12 +8549,32 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             };
         }
 
+        // Caché en memoria para que la fiabilidad ya esté calculada al abrir Pendientes A1.
+        // Se invalida automáticamente cuando cambian resultados, entradas o reglas.
+        let a1PendingReliabilityHistoryCache = new Map();
+        let a1PendingReliabilityHistoryCacheSignature = '';
+        function getA1PendingReliabilityHistoryCache() {
+            const settled = (Array.isArray(modelPredictionRecords) ? modelPredictionRecords : [])
+                .filter(r => r && r.status === 'SETTLED');
+            const signature = [String(currentUser?.id || ''), String(a1PendingRules?.minCount || 15),
+                String(a1PendingRules?.minWins || 5), String(a1PendingRules?.minLosses || 5),
+                ...settled.map(r => [r.id, r.matchDate, r.actualHomeGoals, r.actualAwayGoals,
+                    r.inputs?.homeGF, r.inputs?.homeGA, r.inputs?.awayGF, r.inputs?.awayGA].join(':'))].join('|');
+            if (signature !== a1PendingReliabilityHistoryCacheSignature) {
+                a1PendingReliabilityHistoryCache.clear();
+                a1PendingReliabilityHistoryCacheSignature = signature;
+            }
+            return a1PendingReliabilityHistoryCache;
+        }
+
         // Calibración de los mercados geométricos pendientes de A1.
         // Entrena con el MISMO origen probabilístico (GF/GA geométrico) de partidos A1 ya liquidados,
         // separado por liga + mercado + selección. Aplica las reglas de Área 1:
         // mínimo 15 observaciones, 5 aciertos y 5 fallos, ventana 200 y vida media 120 días.
         // Si una selección no cumple todos los requisitos, conserva la probabilidad original.
-        function buildA1GeometricPendingSelectionHistory(league, market, selection) {
+        function buildA1GeometricPendingSelectionHistory(league, market, selection, historyCache = null) {
+            const cacheKey = `${normalizePoissonLeague(league)}|${market}|${selection}`;
+            if (historyCache instanceof Map && historyCache.has(cacheKey)) return historyCache.get(cacheKey);
             const settled = (Array.isArray(modelPredictionRecords) ? modelPredictionRecords : [])
                 .filter(r => r && r.status === 'SETTLED' &&
                     normalizePoissonLeague(r.league) === normalizePoissonLeague(league) &&
@@ -8600,12 +8620,55 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const model = fitPoissonMarketModel(recentRows, {
                 minCount: a1PendingRules.minCount, minWins: a1PendingRules.minWins, minLosses: a1PendingRules.minLosses
             });
-            return { rows: recentRows, count, allCount, wins, losses, effectiveCount: model.effectiveCount || 0,
+            const history = { rows: recentRows, count, allCount, wins, losses, effectiveCount: model.effectiveCount || 0,
                 windowLimit: MODEL_PREDICTION_CALIBRATION_WINDOW, halfLifeDays: MODEL_PREDICTION_CALIBRATION_HALF_LIFE_DAYS,
                 meanPredicted, observed, gap, brier, model };
+            if (historyCache instanceof Map) historyCache.set(cacheKey, history);
+            return history;
         }
 
-        function getA1PendingGeometricMarkets(record) {
+        // Fiabilidad estadística individual para cada mercado de cada partido.
+        // Reutiliza el historial geométrico ya calculado; no modifica probabilidades,
+        // cuotas justas, calibración, filtros ni registros de apuestas.
+        function calculateA1MarketReliability(history, rawProbability, calibratedProbability) {
+            const h = history || {};
+            const n = Number(h.count || 0);
+            const wins = Number(h.wins || 0);
+            const losses = Number(h.losses || 0);
+            const effectiveCount = Number(h.effectiveCount || 0);
+            const brier = Number(h.brier);
+            const gap = Number(h.gap);
+            const minCount = Math.max(15, Number(a1PendingRules?.minCount || 15));
+            const minWins = Math.max(5, Number(a1PendingRules?.minWins || 5));
+            const minLosses = Math.max(5, Number(a1PendingRules?.minLosses || 5));
+            const nearbyCount = (Array.isArray(h.rows) ? h.rows : []).filter(row =>
+                Number.isFinite(Number(row.prob)) && Math.abs(Number(row.prob) - Number(rawProbability) * 100) <= 5
+            ).length;
+            const enough = n >= minCount && wins >= minWins && losses >= minLosses &&
+                Number.isFinite(brier) && Number.isFinite(gap);
+            if (!n || !Number.isFinite(brier) || !Number.isFinite(gap)) {
+                return { score:null, level:'SIN HISTORIAL', tone:'slate', count:n, wins, losses, effectiveCount, brier:null, gap:null, nearbyCount, enough:false };
+            }
+            if (!enough) {
+                return { score:null, level:'MUESTRA INSUFICIENTE', tone:'amber', count:n, wins, losses, effectiveCount, brier, gap, nearbyCount, enough:false };
+            }
+            const clamp01 = value => Math.max(0, Math.min(1, Number(value) || 0));
+            const brierScore = clamp01(1 - brier / 0.25);
+            const calibrationScore = clamp01(1 - Math.abs(gap) / 0.20);
+            const sampleScore = clamp01(effectiveCount / 40);
+            const nearbyScore = nearbyCount >= 5 ? clamp01(nearbyCount / 10) : 0.35;
+            const p = Number.isFinite(Number(calibratedProbability)) ? Number(calibratedProbability) : Number(rawProbability);
+            const probabilityScore = clamp01((p - 0.50) / 0.30);
+            const score = Math.round(35*brierScore + 25*calibrationScore + 15*sampleScore + 10*nearbyScore + 15*probabilityScore);
+            let level = 'FIABILIDAD BAJA', tone = 'rose';
+            if (score >= 80) { level = 'FIABILIDAD ALTA'; tone = 'emerald'; }
+            else if (score >= 70) { level = 'FIABILIDAD BUENA'; tone = 'cyan'; }
+            else if (score >= 60) { level = 'FIABILIDAD MEDIA'; tone = 'amber'; }
+            return { score, level, tone, count:n, wins, losses, effectiveCount, brier, gap, nearbyCount, enough:true,
+                components:{ brierScore, calibrationScore, sampleScore, nearbyScore, probabilityScore } };
+        }
+
+        function getA1PendingGeometricMarkets(record, historyCache = null) {
             const original = calculateA1PendingGeometricMarkets(record);
             if (!original) return null;
             const definitions = {
@@ -8619,7 +8682,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             };
             const result = { ...original, original: { ...original }, calibration: {} };
             Object.entries(definitions).forEach(([key, definition]) => {
-                const history = buildA1GeometricPendingSelectionHistory(record.league, definition.market, definition.selection);
+                const history = buildA1GeometricPendingSelectionHistory(record.league, definition.market, definition.selection, historyCache);
                 const rules = a1PendingRules || A1_PENDING_RULES_DEFAULTS;
                 const valid = history.count >= Number(rules.minCount) && history.wins >= Number(rules.minWins) &&
                     history.losses >= Number(rules.minLosses) && !!history.model?.ready &&
@@ -8639,7 +8702,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                     effectiveCount: history.effectiveCount, brier: history.brier, gap: history.gap,
                     a: valid ? history.model.a : null, b: valid ? history.model.b : null,
                     windowLimit: history.windowLimit, halfLifeDays: history.halfLifeDays,
-                    market: definition.market, selection: definition.selection
+                    market: definition.market, selection: definition.selection,
+                    reliability: calculateA1MarketReliability(history, rawProbability, calibratedProbability)
                 };
             });
             return result;
@@ -8925,8 +8989,9 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const selectedLeagues = new Set(loadA1PendingSelectedLeagues() || []);
             const selectedPending = allPending.filter(record => selectedLeagues.has(normalizeA1BacktestLeague(record.league || 'Sin competición')));
 
+            const a1PendingHistoryCache = getA1PendingReliabilityHistoryCache();
             const eligibleRecords = selectedPending.map(record => {
-                const markets = getA1PendingGeometricMarkets(record);
+                const markets = getA1PendingGeometricMarkets(record, a1PendingHistoryCache);
                 if (!markets) return null;
                 // No se aplican filtros por probabilidad, cuota ni desempeño histórico.
                 // Se muestran todas las selecciones con probabilidad calculable.
@@ -8952,7 +9017,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             if (countEl) countEl.textContent = String(eligibleRecords.length);
             if (leaguesEl) leaguesEl.textContent = String(groups.size);
             if (notice) notice.textContent = eligibleRecords.length
-                ? `${eligibleRecords.length} partidos pendientes en ${groups.size} ligas seleccionadas. Se muestran todos los mercados calculables; el historial es únicamente informativo.`
+                ? `${eligibleRecords.length} partidos pendientes en ${groups.size} ligas seleccionadas. Fiabilidad calculada automáticamente por mercado con el historial A1; muestra insuficiente se etiqueta sin asignar puntuación. Se muestran todos los mercados calculables.`
                 : selectedLeagues.size
                     ? 'No hay partidos pendientes con datos suficientes en las ligas seleccionadas. Los registros permanecen guardados.'
                     : 'No has seleccionado ninguna liga. Marca al menos una para mostrar sus partidos pendientes.';
@@ -8985,17 +9050,26 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                             const bttsTone = data.btts.label === 'BTTS SÍ' ? 'text-amber-200' : 'text-slate-300';
                             return `<div class="rounded-md bg-slate-950/70 border border-slate-800 px-2 py-1.5"><b class="block text-[8px] text-white mb-1">${esc(team)}</b><div class="flex flex-wrap gap-x-3 gap-y-1 text-[7px]"><span class="${ouTone}">${data.ou.label}: <b>${data.ou.count} seg.</b></span><span class="${bttsTone}">${data.btts.label}: <b>${data.btts.count} seg.</b></span><span class="text-slate-500">${data.matches} PJ en bitácora</span></div></div>`;
                         };
+                        const reliabilityEntries = eligibleKeys.map(key => ({ key, ...(m.calibration?.[key]?.reliability || {}) }))
+                            .filter(item => item.enough && Number.isFinite(item.score))
+                            .sort((a,b) => b.score - a.score);
+                        const bestReliabilityKey = reliabilityEntries.length ? reliabilityEntries[0].key : null;
                         const card = (key,label,prob,color) => {
                             const fairOdds = Number(prob) > 0 ? (1 / Number(prob)) : null;
+                            const reliability = m.calibration?.[key]?.reliability || { score:null, level:'SIN HISTORIAL', tone:'slate', count:0 };
+                            const reliabilityTone = { emerald:'text-emerald-200 border-emerald-500/35 bg-emerald-500/10', cyan:'text-cyan-200 border-cyan-500/35 bg-cyan-500/10', amber:'text-amber-200 border-amber-500/35 bg-amber-500/10', rose:'text-rose-200 border-rose-500/35 bg-rose-500/10', slate:'text-slate-300 border-slate-700 bg-slate-800/50' }[reliability.tone] || 'text-slate-300 border-slate-700 bg-slate-800/50';
+                            const isBestReliability = key === bestReliabilityKey;
+                            const reliabilityLine = `<div class="mt-1 rounded-md border px-2 py-1.5 ${reliabilityTone}"><div class="flex items-center justify-between gap-1"><span class="text-[8px] font-black uppercase tracking-wide">FIABILIDAD</span><b class="text-[11px] font-black tabular-nums">${Number.isFinite(reliability.score) ? `${reliability.score}/100` : reliability.level}</b></div><div class="text-[7px] leading-relaxed mt-0.5 opacity-90">${reliability.level} · N=${reliability.count || 0} · Aciertos ${reliability.wins || 0} / Fallos ${reliability.losses || 0}${Number.isFinite(reliability.brier) ? ` · Brier ${reliability.brier.toFixed(3)}` : ''}${Number.isFinite(reliability.gap) ? ` · Brecha ${reliability.gap >= 0 ? '+' : ''}${(reliability.gap*100).toFixed(1)} pp` : ''}</div>${reliability.enough ? `<div class="text-[7px] opacity-75 mt-0.5">Casos similares ±5 pp: ${reliability.nearbyCount}</div>` : '<div class="text-[7px] opacity-75 mt-0.5">Se necesitan al menos 15 casos, 5 aciertos y 5 fallos para puntuar.</div>'}</div>`;
                             const proof = leagueProfitability[leagueProofKey] && leagueProfitability[leagueProofKey][key];
                             const hasProof = !!(proof && Number.isFinite(Number(proof.count)) && Number(proof.count) > 0 &&
                                 Number.isFinite(Number(proof.probabilityMin)) && Number.isFinite(Number(proof.probabilityMax)));
                             const performanceLine = hasProof
                                 ? `<div class="mt-1 text-[7px] leading-relaxed text-slate-300">Rango histórico de esta liga/mercado: <b class="text-fuchsia-200">${Number(proof.probabilityMin).toFixed(1)}%–${Number(proof.probabilityMax).toFixed(1)}%</b><br>Prob. media: ${Number(proof.averageProbabilityPct).toFixed(1)}% · Acierto real: <b class="text-emerald-300">${Number(proof.hitRatePct).toFixed(1)}%</b> · Brecha: <b class="${Number(proof.gapPp)>=0?'text-emerald-300':'text-rose-300'}">${Number(proof.gapPp)>=0?'+':''}${Number(proof.gapPp).toFixed(1)} pp</b> · N=${Number(proof.count)}</div>`
                                 : `<div class="mt-1 text-[7px] text-slate-500">Desempeño histórico: sin muestra guardada para este mercado y liga.</div>`;
-                            return `<div class="rounded-lg border border-slate-800 bg-slate-900/80 p-2">
-                            <div class="flex items-center justify-between gap-1"><b class="text-[9px] ${color}">${label}</b><strong class="text-sm ${color} tabular-nums">${pct(prob)}</strong></div>
+                            return `<div class="rounded-lg ${isBestReliability ? 'border-2 border-emerald-400/70 bg-emerald-950/20' : 'border border-slate-800 bg-slate-900/80'} p-2">
+                            <div class="flex items-center justify-between gap-1"><b class="text-[9px] ${color}">${label}${isBestReliability ? ' <span class=\"text-emerald-300\">★ MEJOR RESPALDO</span>' : ''}</b><strong class="text-sm ${color} tabular-nums">${pct(prob)}</strong></div>
                             <div class="mt-1 text-[8px] text-cyan-200">Probabilidad original · Poisson geométrico</div>
+                            ${reliabilityLine}
                             <div class="mt-1 rounded-md border border-slate-800 bg-slate-950/60 px-2 py-1">${performanceLine}</div>
                             <div class="flex items-center justify-between gap-1 mt-1 rounded-md bg-slate-950/70 border border-slate-800/80 px-2 py-1"><span class="text-[8px] uppercase tracking-wide text-slate-500 font-bold">Cuota justa</span><strong class="text-[11px] text-cyan-300 font-black tabular-nums">${fairOdds !== null && Number.isFinite(fairOdds) ? fairOdds.toFixed(2) : '—'}</strong></div>
                             <div class="grid grid-cols-2 gap-1 mt-2">
