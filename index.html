@@ -8726,7 +8726,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 const realRate = wins/rows.length;
                 const gap = realRate-meanProbability;
                 const brier = rows.reduce((sum,x)=>{const e=Number(x.prob)/100-(x.status==='WON'?1:0);return sum+e*e;},0)/rows.length;
-                const model = fitPoissonMarketModel(rows);
+                const model = fitPoissonMarketModel(rows, { minCount:1, minWins:0, minLosses:0 });
                 models[key] = { ...model, market:group.market, selection:group.selection,
                     meanProbability, realRate, gap, brier, source:'seguimiento_independiente_poisson' };
             });
@@ -8756,7 +8756,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const active=models.filter(m=>m.ready);
             const totalObs=models.reduce((sum,m)=>sum+Number(m.count||0),0);
             if(status)status.textContent=a1TrackingCalibrationEnabled
-                ? `${active.length}/7 selecciones calibrables · ${totalObs} observaciones válidas · ${a1TrackingCalibration.totalMatches} partidos liquidados. Mínimo 15 por selección, 5 aciertos y 5 fallos.`
+                ? `${active.length}/7 selecciones calibrables · ${totalObs} observaciones válidas · ${a1TrackingCalibration.totalMatches} partidos liquidados. Sin mínimo de muestra ni requisito de aciertos/fallos; se calibra cada selección con al menos 1 observación.`
                 : 'Calibración desactivada · se muestran probabilidades geométricas originales.';
         }
 
@@ -8775,7 +8775,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             updateA1TrackingCalibrationUI();
             renderA1PendingMarkets();
             const ready=Object.values(a1TrackingSelectionCalibration.selections||{}).filter(m=>m.ready).length;
-            showToast(ready?`${ready} selecciones A1 calibradas con el historial independiente de Poisson.`:'No hay muestra suficiente: se mantienen originales en las selecciones sin mínimo estadístico.');
+            showToast(ready?`${ready} selecciones A1 calibradas con el historial independiente de Poisson.`:'No hay historial disponible para calibrar; las selecciones sin observaciones conservan su probabilidad original.');
         }
 
         function loadA1TrackingCalibrationPreference() {
@@ -9208,7 +9208,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                             <div class="flex items-center justify-between gap-1"><b class="text-[9px] ${color}">${label}${isBestReliability ? ' <span class=\"text-emerald-300\">★ MEJOR RESPALDO</span>' : ''}</b><strong class="text-sm ${color} tabular-nums">${pct(prob)}</strong></div>
                             <div class="mt-1 text-[8px] ${a1TrackingCalibrationEnabled && m.calibration?.[key]?.trackingCalibration?.active ? 'text-cyan-200' : 'text-cyan-200'}">${a1TrackingCalibrationEnabled && m.calibration?.[key]?.trackingCalibration?.active ? 'Probabilidad calibrada · Seguimiento Poisson' : 'Probabilidad original · Poisson geométrico'}</div>
                             ${reliabilityLine}
-                            ${(() => { const t=m.calibration?.[key]?.trackingCalibration||{}; return `<div class="mt-1 rounded-md border border-cyan-500/20 bg-cyan-950/10 px-2 py-1 text-[7px] leading-relaxed text-slate-300"><b class="text-cyan-200">Calidad en Seguimiento · ${t.count||0} casos</b><br>Prob. media ${(Number.isFinite(t.meanProbability)?t.meanProbability*100:NaN).toFixed?.(1) ?? '—'}% · Real ${(Number.isFinite(t.realRate)?t.realRate*100:NaN).toFixed?.(1) ?? '—'}% · Brecha ${Number.isFinite(t.gap)?(t.gap>=0?'+':'')+(t.gap*100).toFixed(1)+' pp':'—'} · Brier ${Number.isFinite(t.brier)?t.brier.toFixed(3):'—'}${a1TrackingCalibrationEnabled && !t.ready ? '<br><span class="text-amber-300">Muestra insuficiente: se conserva probabilidad original</span>' : ''}</div>`; })()}
+                            ${(() => { const t=m.calibration?.[key]?.trackingCalibration||{}; return `<div class="mt-1 rounded-md border border-cyan-500/20 bg-cyan-950/10 px-2 py-1 text-[7px] leading-relaxed text-slate-300"><b class="text-cyan-200">Calidad en Seguimiento · ${t.count||0} casos</b><br>Prob. media ${(Number.isFinite(t.meanProbability)?t.meanProbability*100:NaN).toFixed?.(1) ?? '—'}% · Real ${(Number.isFinite(t.realRate)?t.realRate*100:NaN).toFixed?.(1) ?? '—'}% · Brecha ${Number.isFinite(t.gap)?(t.gap>=0?'+':'')+(t.gap*100).toFixed(1)+' pp':'—'} · Brier ${Number.isFinite(t.brier)?t.brier.toFixed(3):'—'}${a1TrackingCalibrationEnabled && !t.ready ? '<br><span class="text-amber-300">Sin observaciones históricas: se conserva probabilidad original</span>' : ''}</div>`; })()}
                             <div class="mt-1 rounded-md border border-slate-800 bg-slate-950/60 px-2 py-1">${performanceLine}</div>
                             <div class="flex items-center justify-between gap-1 mt-1 rounded-md bg-slate-950/70 border border-slate-800/80 px-2 py-1"><span class="text-[8px] uppercase tracking-wide text-slate-500 font-bold">Cuota justa</span><strong class="text-[11px] text-cyan-300 font-black tabular-nums">${fairOdds !== null && Number.isFinite(fairOdds) ? fairOdds.toFixed(2) : '—'}</strong></div>
                             <div class="grid grid-cols-2 gap-1 mt-2">
