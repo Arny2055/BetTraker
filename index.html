@@ -9090,11 +9090,103 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                         return `<article class="rounded-xl border border-slate-700/70 bg-slate-950/55 p-2.5">
                             <div class="flex items-start justify-between gap-2 mb-2"><div class="min-w-0"><b class="block text-[10px] text-white break-words">${matchName}</b><span class="text-[8px] text-slate-500">${dateLine}</span></div><span class="shrink-0 text-[8px] font-black text-cyan-200">λ ${m.lambdaHome.toFixed(2)} / ${m.lambdaAway.toFixed(2)}</span></div>
                             <div class="mb-2 rounded-lg border border-slate-800 bg-slate-900/50 p-2"><div class="text-[8px] uppercase tracking-wide text-cyan-200 font-black mb-1.5"><i class="fa-solid fa-fire mr-1"></i>RACHAS RECIENTES · BITÁCORA A1</div><div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">${streakLine(record.home,homeStreak)}${streakLine(record.away,awayStreak)}</div></div>
+                            <details class="mb-2 rounded-lg border border-indigo-500/30 bg-indigo-950/15 overflow-hidden">
+                                <summary class="cursor-pointer list-none px-2.5 py-2 text-[8px] font-black text-indigo-200 flex items-center justify-between gap-2"><span><i class="fa-solid fa-file-lines mr-1.5"></i>CONTEXTO ESTADÍSTICO · ${esc(record.home || 'Local')} / ${esc(record.away || 'Visitante')}</span><i class="fa-solid fa-chevron-down"></i></summary>
+                                <div class="p-2 space-y-2 border-t border-indigo-500/20">
+                                    <p class="text-[7px] leading-relaxed text-slate-400">Pega aquí el bloque de tendencias de ambos equipos (Up trends, Down trends y Points of Interest). Se guarda en este dispositivo para este partido.</p>
+                                    <textarea id="a1-context-${matchId}" oninput="saveA1MatchContext('${matchId}')" rows="7" placeholder="Heerenveen&#10;▲ Up trends&#10;WINNING STREAK - ...&#10;▼ Down trends&#10;...&#10;★ Points of Interest&#10;...&#10;Cambuur&#10;▲ Up trends&#10;..." class="w-full min-h-[150px] resize-y rounded-lg border border-slate-700 bg-slate-950/90 text-[9px] text-slate-100 p-2 leading-relaxed">${esc(getA1MatchContexts()[record.id] || '')}</textarea>
+                                    <button type="button" onclick="analyzeA1MatchContext('${matchId}')" class="w-full rounded-lg border border-indigo-400/40 bg-indigo-500/15 text-indigo-100 text-[9px] font-black py-2"><i class="fa-solid fa-magnifying-glass-chart mr-1"></i>ANALIZAR CONTEXTO Y CALCULAR CONFIANZA</button>
+                                    <div id="a1-context-confidence-${matchId}" class="rounded-lg border border-slate-800 bg-slate-950/60 p-2"><p class="text-[8px] text-slate-500">Pega el contexto y pulsa analizar para ver el nivel de confianza de los 7 mercados.</p></div>
+                                </div>
+                            </details>
                             <div class="grid grid-cols-2 gap-2">${marketCards}</div>
                         </article>`;
                     }).join('')}</div>
                 </details>`;
             }).join('');
+        }
+
+        // Contexto externo por partido: se guarda localmente y solo añade una capa
+        // cualitativa de confianza. Nunca escribe sobre probabilidades ni snapshots Poisson.
+        const A1_MATCH_CONTEXT_STORAGE_KEY = 'betags_a1_match_context_v1';
+        function getA1MatchContexts() {
+            try { const value=JSON.parse(localStorage.getItem(A1_MATCH_CONTEXT_STORAGE_KEY)||'{}'); return value&&typeof value==='object'?value:{}; }
+            catch(e){ console.warn('No se pudo leer el contexto A1:',e); return {}; }
+        }
+        function saveA1MatchContext(matchId) {
+            const id=String(matchId||''); const field=document.getElementById('a1-context-'+id);
+            if(!id||!field)return;
+            const all=getA1MatchContexts(); all[id]=field.value;
+            try { localStorage.setItem(A1_MATCH_CONTEXT_STORAGE_KEY,JSON.stringify(all)); }
+            catch(e){ showToast('No se pudo guardar el contexto en este dispositivo.'); }
+        }
+        function analyzeA1MatchContext(matchId) {
+            saveA1MatchContext(matchId);
+            const field=document.getElementById('a1-context-'+String(matchId||''));
+            const output=document.getElementById('a1-context-confidence-'+String(matchId||''));
+            if(!field||!output)return;
+            const raw=String(field.value||'').trim();
+            if(!raw){output.innerHTML='<p class="text-[8px] text-amber-200">Pega primero el contexto estadístico de los dos equipos.</p>';return;}
+            const lines=raw.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+            let section='interest', currentTeam='', teams=[];
+            const norm=x=>String(x||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+            lines.forEach(line=>{
+                const n=norm(line);
+                if(/up trends|tendencias positivas/.test(n)){section='up';return;}
+                if(/down trends|tendencias negativas/.test(n)){section='down';return;}
+                if(/points of interest|puntos de interes/.test(n)){section='interest';return;}
+                if(/^(▲|▼|★)/.test(line))return;
+                if(!/^[^\d▲▼★][^\r\n]{1,49}$/.test(line) || / - |%|average|matches|goals|scored|conceded|rate|points|undefeated|won their|last \d/i.test(line)) {
+                    if(currentTeam && / - |%|average|matches|goals|scored|conceded|rate|points|undefeated|won their|last \d/i.test(line))
+                        teams.push({team:currentTeam,section,text:line});
+                    return;
+                }
+                currentTeam=line; teams.push({team:currentTeam,section:'team',text:''});
+            });
+            const teamNames=teams.filter(x=>x.section==='team').map(x=>x.team);
+            const homeName=teamNames[0]||'Local', awayName=teamNames[1]||'Visitante';
+            const evidence=[];
+            let activeTeam=homeName, activeSection='interest';
+            lines.forEach(line=>{
+                const n=norm(line);
+                if(/up trends|tendencias positivas/.test(n)){activeSection='up';return;}
+                if(/down trends|tendencias negativas/.test(n)){activeSection='down';return;}
+                if(/points of interest|puntos de interes/.test(n)){activeSection='interest';return;}
+                if(/^(▲|▼|★)/.test(line))return;
+                if(teamNames.some(t=>norm(t)===n)){activeTeam=line;return;}
+                if(!line.includes(' - '))return;
+                evidence.push({team:activeTeam,section:activeSection,text:n});
+            });
+            const keys=['homeWin','draw','awayWin','over25','under25','bttsYes','bttsNo'];
+            const scores=Object.fromEntries(keys.map(k=>[k,50]));
+            const counts=Object.fromEntries(keys.map(k=>[k,0]));
+            const add=(key,team,sign,weight=1)=>{
+                const w=weight*sign;
+                if(key==='teamWin'){
+                    const winKey=norm(team)===norm(homeName)?'homeWin':'awayWin';
+                    const loseKey=winKey==='homeWin'?'awayWin':'homeWin';
+                    scores[winKey]+=w*5; scores[loseKey]-=w*3; counts[winKey]++; counts[loseKey]++;
+                } else {scores[key]+=w*5;counts[key]++;}
+            };
+            evidence.forEach(ev=>{
+                const t=ev.text, team=ev.team;
+                const positive=ev.section==='up'?1:ev.section==='down'?-1:0.45;
+                const activeSectionWeight=ev.section==='interest'?0.55:1;
+                const hit=(re,fn,weight=1)=>{if(re.test(t))fn(positive,weight*activeSectionWeight);};
+                hit(/winning streak|won their last|home form|away form|undefeated|form .*table/, (sg,w)=>add('teamWin',team,sg,w));
+                hit(/comeback resilience|points per game when conceding first/, (sg,w)=>add('teamWin',team,sg,w*.8));
+                hit(/comeback struggles/, (sg,w)=>add('teamWin',team,-sg,w));
+                hit(/scoring streak|scored in each of their last|scoring first|opening goal/, (sg,w)=>{add('teamWin',team,sg,w*.55);add('over25',team,sg,w*.45);add('bttsYes',team,sg,w*.35);});
+                hit(/clean sheet|defensive record/, (sg,w)=>{add('bttsNo',team,sg,w*.8);add('under25',team,sg,w*.45);add('teamWin',team,sg,w*.25);});
+                hit(/early scoring|goals scored in the first|late scoring|goals .* after the 75th/, (sg,w)=>add('over25',team,sg,w*.8));
+                hit(/late conceding|goals conceded after the 75th/, (sg,w)=>{add('over25',team,sg,w*.75);add('bttsYes',team,sg,w*.55);});
+                hit(/conceded the opening goal/, (sg,w)=>add('teamWin',team,-sg,w*.65));
+                hit(/equalizing rate|when conceding first/, (sg,w)=>add('teamWin',team,sg,w*.45));
+            });
+            keys.forEach(k=>scores[k]=Math.max(0,Math.min(100,Math.round(scores[k]))));
+            const labels={homeWin:`Gana ${homeName}`,draw:'Empate',awayWin:`Gana ${awayName}`,over25:'Over 2.5',under25:'Under 2.5',bttsYes:'BTTS Sí',bttsNo:'BTTS No'};
+            const level=v=>v>=70?['ALTA','emerald']:v>=58?['MEDIA-ALTA','cyan']:v>=43?['MODERADA','amber']:['BAJA','rose'];
+            output.innerHTML=`<div class="text-[8px] text-slate-400 mb-2">CONFIANZA CONTEXTUAL · No modifica la probabilidad Poisson</div><div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">${keys.map(k=>{const [name,tone]=level(scores[k]);const color={emerald:'text-emerald-200 border-emerald-500/30 bg-emerald-500/10',cyan:'text-cyan-200 border-cyan-500/30 bg-cyan-500/10',amber:'text-amber-200 border-amber-500/30 bg-amber-500/10',rose:'text-rose-200 border-rose-500/30 bg-rose-500/10'}[tone];return `<div class="rounded-lg border ${color} p-2"><div class="flex items-center justify-between gap-1"><b class="text-[8px]">${labels[k]}</b><strong class="text-[10px]">${name}</strong></div><div class="mt-1 h-1.5 rounded-full bg-slate-800 overflow-hidden"><div class="h-full rounded-full bg-current" style="width:${scores[k]}%"></div></div><div class="text-[7px] opacity-75 mt-1">Índice contextual ${scores[k]}/100 · señales ${counts[k]}</div></div>`;}).join('')}</div><p class="text-[7px] text-slate-500 mt-2">Índice orientativo basado en tendencias pegadas; no es una probabilidad ni una garantía de resultado. El empate se mantiene neutral si el contexto no aporta señales específicas.</p>`;
         }
 
         // Puntuación integral del preselector. Es una capa de ranking:
