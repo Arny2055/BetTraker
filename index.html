@@ -9409,7 +9409,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             if (countEl) countEl.textContent = String(eligibleRecords.length);
             if (leaguesEl) leaguesEl.textContent = String(groups.size);
             if (notice) notice.textContent = eligibleRecords.length
-                ? `${eligibleRecords.length} partidos pendientes en ${groups.size} ligas seleccionadas. Fiabilidad y calibración se calculan con el historial A1 global de todas las ligas, por mercado/selección y rangos de probabilidad de 5 pp; muestra insuficiente no recibe puntuación. Se muestran todos los mercados calculables.`
+                ? `${eligibleRecords.length} partidos pendientes en ${groups.size} ligas seleccionadas. Probabilidades calibradas con el histórico A1 global de todos los países y ligas, de forma independiente por mercado y selección. En cada mercado se muestra probabilidad original, calibrada y ajuste en puntos porcentuales.`
                 : selectedLeagues.size
                     ? 'No hay partidos pendientes con datos suficientes en las ligas seleccionadas. Los registros permanecen guardados.'
                     : 'No has seleccionado ninguna liga. Marca al menos una para mostrar sus partidos pendientes.';
@@ -9442,44 +9442,19 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                             const bttsTone = data.btts.label === 'BTTS SÍ' ? 'text-amber-200' : 'text-slate-300';
                             return `<div class="rounded-md bg-slate-950/70 border border-slate-800 px-2 py-1.5"><b class="block text-[8px] text-white mb-1">${esc(team)}</b><div class="flex flex-wrap gap-x-3 gap-y-1 text-[7px]"><span class="${ouTone}">${data.ou.label}: <b>${data.ou.count} seg.</b></span><span class="${bttsTone}">${data.btts.label}: <b>${data.btts.count} seg.</b></span><span class="text-slate-500">${data.matches} PJ en bitácora</span></div></div>`;
                         };
-                        const reliabilityEntries = eligibleKeys.map(key => ({ key, ...(m.calibration?.[key]?.reliability || {}) }))
-                            .filter(item => item.enough && Number.isFinite(item.score))
-                            .sort((a,b) => b.score - a.score);
-                        const bestReliabilityKey = reliabilityEntries.length ? reliabilityEntries[0].key : null;
-                        // Distribución relativa normalizada por mercado: cada grupo completo suma exactamente 100%.
-                        // No se mezclan resultados 1X2 con Over/Under ni BTTS.
-                        const reliabilityGroups = {
-                            '1x2': ['homeWin','draw','awayWin'],
-                            'ou25': ['over25','under25'],
-                            'btts': ['bttsYes','bttsNo']
-                        };
-                        const reliabilityGroupForKey = key => reliabilityGroups['1x2'].includes(key) ? '1x2' :
-                            reliabilityGroups.ou25.includes(key) ? 'ou25' : 'btts';
-                        const reliabilityShares = {};
-                        Object.entries(reliabilityGroups).forEach(([group, keys]) => {
-                            const scores = keys.map(key => Number(m.calibration?.[key]?.reliability?.score));
-                            if (keys.every(key => m.calibration?.[key]?.reliability?.enough && Number.isFinite(Number(m.calibration[key].reliability.score)))) {
-                                const positive = scores.map(score => Math.max(0, score));
-                                const total = positive.reduce((sum,score)=>sum+score,0);
-                                keys.forEach((key,index) => reliabilityShares[key] = total > 0 ? positive[index]/total*100 : 100/keys.length);
-                            }
-                        });
+                        // Se ocultan los paneles de fiabilidad y rango histórico en las tarjetas.
+                        // Se conserva íntegra la lógica/calibración y los registros internos.
                         const card = (key,label,prob,color) => {
                             const fairOdds = Number(prob) > 0 ? (1 / Number(prob)) : null;
-                            const reliability = m.calibration?.[key]?.reliability || { score:null, level:'SIN HISTORIAL', tone:'slate', count:0 };
-                            const reliabilityTone = { emerald:'text-emerald-200 border-emerald-500/35 bg-emerald-500/10', cyan:'text-cyan-200 border-cyan-500/35 bg-cyan-500/10', amber:'text-amber-200 border-amber-500/35 bg-amber-500/10', rose:'text-rose-200 border-rose-500/35 bg-rose-500/10', slate:'text-slate-300 border-slate-700 bg-slate-800/50' }[reliability.tone] || 'text-slate-300 border-slate-700 bg-slate-800/50';
-                            const isBestReliability = key === bestReliabilityKey;
-                            const reliabilityLine = `<div class="mt-1 rounded-md border px-2 py-1.5 ${reliabilityTone}"><div class="flex items-center justify-between gap-1"><span class="text-[8px] font-black uppercase tracking-wide">FIABILIDAD RELATIVA · ${reliabilityGroupForKey(key).toUpperCase()}</span><b class="text-[11px] font-black tabular-nums">${Number.isFinite(reliabilityShares[key]) ? `${reliabilityShares[key].toFixed(1)}%` : reliability.level}</b></div><div class="text-[7px] leading-relaxed mt-0.5 opacity-90">${Number.isFinite(reliabilityShares[key]) ? `Distribución normalizada: todas las opciones del mercado suman 100%. Índice individual previo ${reliability.score}/100.` : 'No se calcula distribución porcentual hasta que todas las opciones del mercado tengan muestra suficiente.'}</div><div class="text-[7px] leading-relaxed mt-0.5 opacity-90">${reliability.level} · N=${reliability.count || 0} · Aciertos ${reliability.wins || 0} / Fallos ${reliability.losses || 0}${Number.isFinite(reliability.brier) ? ` · Brier ${reliability.brier.toFixed(3)}` : ''}${Number.isFinite(reliability.gap) ? ` · Brecha ${reliability.gap >= 0 ? '+' : ''}${(reliability.gap*100).toFixed(1)} pp` : ''}</div><div class="text-[7px] opacity-90 mt-1">Rango global ${Number.isFinite(reliability.bucketLower) ? reliability.bucketLower : Math.floor(Number(prob)*20)*5}%–${Number.isFinite(reliability.bucketUpper) ? reliability.bucketUpper : Math.min(100,Math.floor(Number(prob)*20)*5+5)}%: ${Number.isFinite(reliability.bucketHitRate) ? `acierto real ${ (reliability.bucketHitRate*100).toFixed(1)}%` : 'sin datos'} · N=${reliability.bucketCount || 0}${Number.isFinite(reliability.bucketMeanProbability) ? ` · prob. media ${(reliability.bucketMeanProbability*100).toFixed(1)}%` : ''}${Number.isFinite(reliability.bucketGap) ? ` · brecha ${(reliability.bucketGap*100).toFixed(1)} pp` : ''}</div>${reliability.bucketEnough ? '<div class="text-[7px] opacity-75 mt-0.5">Muestra del rango suficiente</div>' : '<div class="text-[7px] opacity-75 mt-0.5">Rango sin muestra mínima (15 partidos, 5 aciertos y 5 fallos): dato descriptivo, no concluyente.</div>'}</div>`;
-                            const proof = leagueProfitability[leagueProofKey] && leagueProfitability[leagueProofKey][key];
-                            const hasProof = !!(proof && Number.isFinite(Number(proof.count)) && Number(proof.count) > 0 &&
-                                Number.isFinite(Number(proof.probabilityMin)) && Number.isFinite(Number(proof.probabilityMax)));
-                            const performanceLine = hasProof
-                                ? `<div class="mt-1 text-[7px] leading-relaxed text-slate-300">Rango histórico de esta liga/mercado: <b class="text-fuchsia-200">${Number(proof.probabilityMin).toFixed(1)}%–${Number(proof.probabilityMax).toFixed(1)}%</b><br>Prob. media: ${Number(proof.averageProbabilityPct).toFixed(1)}% · Acierto real: <b class="text-emerald-300">${Number(proof.hitRatePct).toFixed(1)}%</b> · Brecha: <b class="${Number(proof.gapPp)>=0?'text-emerald-300':'text-rose-300'}">${Number(proof.gapPp)>=0?'+':''}${Number(proof.gapPp).toFixed(1)} pp</b> · N=${Number(proof.count)}</div>`
-                                : `<div class="mt-1 text-[7px] text-slate-500">Desempeño histórico: sin muestra guardada para este mercado y liga.</div>`;
-                            return `<div class="rounded-lg ${isBestReliability ? 'border-2 border-emerald-400/70 bg-emerald-950/20' : 'border border-slate-800 bg-slate-900/80'} p-2">
+                            const calibration = m.calibration?.[key] || {};
+                            const originalProbability = Number.isFinite(Number(calibration.rawProbability))
+                                ? Number(calibration.rawProbability) : Number(prob);
+                            const adjustmentPp = (Number(prob) - originalProbability) * 100;
+                            const adjustmentText = `${adjustmentPp >= 0 ? '+' : ''}${adjustmentPp.toFixed(1)} pp`;
+                            const calibrationLine = `<div class="mt-1 rounded-md border border-slate-800 bg-slate-950/60 px-2 py-1.5 text-[8px] leading-relaxed"><div class="flex justify-between gap-2"><span class="text-slate-400">Probabilidad original</span><b class="text-slate-200 tabular-nums">${pct(originalProbability)}</b></div><div class="flex justify-between gap-2"><span class="text-cyan-200">Probabilidad calibrada</span><b class="text-cyan-200 tabular-nums">${pct(prob)}</b></div><div class="flex justify-between gap-2"><span class="text-slate-400">Ajuste aplicado</span><b class="${adjustmentPp >= 0 ? 'text-emerald-300' : 'text-rose-300'} tabular-nums">${adjustmentText}</b></div></div>`;
+                            return `<div class="rounded-lg border border-slate-800 bg-slate-900/80 p-2">
                             <div class="flex items-center justify-between gap-1"><b class="text-[9px] ${color}">${label}</b><strong class="text-sm ${color} tabular-nums">${pct(prob)}</strong></div>
-                            <div class="mt-1 text-[8px] text-cyan-200">Probabilidad original · Poisson geométrico</div>
-                            <div class="mt-1 rounded-md border border-slate-800 bg-slate-950/60 px-2 py-1">${performanceLine}</div>
+                            ${calibrationLine}
                             <div class="flex items-center justify-between gap-1 mt-1 rounded-md bg-slate-950/70 border border-slate-800/80 px-2 py-1"><span class="text-[8px] uppercase tracking-wide text-slate-500 font-bold">Cuota justa</span><strong class="text-[11px] text-cyan-300 font-black tabular-nums">${fairOdds !== null && Number.isFinite(fairOdds) ? fairOdds.toFixed(2) : '—'}</strong></div>
                             <div class="grid grid-cols-2 gap-1 mt-2">
                                 <button type="button" onclick="registerA1PendingMarketBet('${matchId}','${key}',false)" class="rounded-md border border-emerald-500/35 bg-emerald-500/10 text-emerald-200 text-[8px] font-black py-2"><i class="fa-solid fa-plus mr-1"></i>SENCILLA</button>
