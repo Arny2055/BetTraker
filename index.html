@@ -7473,6 +7473,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         function persistModelPredictionRecords() {
             if (currentUser && !isArea1Admin()) { showToast('Área 1 es de solo lectura para esta cuenta.'); return; }
             localStorage.setItem(MODEL_PREDICTIONS_STORAGE_KEY, JSON.stringify(modelPredictionRecords));
+            cleanupLegacySettledA1AIEvaluations();
             renderModelPredictionLog();
             fitPoissonCalibrationFromModelPredictions();
             renderA1PendingMarkets();
@@ -8261,6 +8262,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             if (!updated.length) { showToast('No se actualizaron registros; revisa si ya fueron resueltos.'); return; }
             persistModelPredictionRecords();
             if (currentUser && supabaseClient) await syncModelPredictionsToCloud(updated);
+            cleanupSettledA1AIEvaluations({ notify: false });
             const status=document.getElementById('modelPredictionResultsStatus');
             const applyBtn=document.getElementById('applyModelPredictionResultsBtn');
             applyBtn.disabled=true;
@@ -8968,6 +8970,47 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         // Evaluación externa IA de los 7 mercados. Solo guarda valoraciones cualitativas;
         // nunca modifica probabilidades, cuotas, filtros, pronósticos ni registros Supabase.
         const A1_AI_7_STORAGE_KEY = 'betags_a1_ai_7_evaluations_v1';
+        // Limpieza segura de evaluaciones IA: solo elimina el bloque cualitativo
+        // local de partidos que ya tienen marcador/resultados SETTLED persistidos.
+        // No toca pronósticos, apuestas, calibración, Poisson ni Supabase.
+        function isA1PredictionConfirmedSettled(record) {
+            return !!record && record.status === 'SETTLED' &&
+                Number.isInteger(Number(record.actualHomeGoals)) && Number(record.actualHomeGoals) >= 0 &&
+                Number.isInteger(Number(record.actualAwayGoals)) && Number(record.actualAwayGoals) >= 0 &&
+                !!record.results && !!record.settledAt;
+        }
+        function cleanupSettledA1AIEvaluations(options = {}) {
+            try {
+                const all = getA1AIEvaluations();
+                const records = Array.isArray(modelPredictionRecords) ? modelPredictionRecords : [];
+                let removed = 0;
+                Object.keys(all).forEach(matchId => {
+                    const record = records.find(item => String(item && item.id) === String(matchId));
+                    if (!isA1PredictionConfirmedSettled(record)) return;
+                    // Verifica además que la copia que se acaba de persistir localmente
+                    // contenga el estado resuelto y sus resultados antes de borrar.
+                    let persisted = [];
+                    try { persisted = JSON.parse(localStorage.getItem(MODEL_PREDICTIONS_STORAGE_KEY) || '[]'); }
+                    catch (_) { return; }
+                    const saved = Array.isArray(persisted) ? persisted.find(item => String(item && item.id) === String(matchId)) : null;
+                    if (!isA1PredictionConfirmedSettled(saved)) return;
+                    delete all[matchId];
+                    removed++;
+                });
+                if (removed) localStorage.setItem(A1_AI_7_STORAGE_KEY, JSON.stringify(all));
+                if (options.notify && removed) showToast('Se liberaron ' + removed + ' evaluaciones IA de partidos resueltos.');
+                return removed;
+            } catch (e) {
+                console.warn('[Área 1] No se pudo limpiar evaluación IA de partidos resueltos:', e);
+                return 0;
+            }
+        }
+        // Recuperación de evaluaciones antiguas: se ejecuta al iniciar/cargar
+        // la memoria; únicamente purga evaluaciones cuyo partido ya está asentado.
+        function cleanupLegacySettledA1AIEvaluations() {
+            return cleanupSettledA1AIEvaluations({ notify: false });
+        }
+
         const A1_AI_7_MARKETS = [
             ['homeWin','1X2 - Local (1)'],
             ['draw','1X2 - Empate (X)'],
@@ -9120,6 +9163,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 const all = getA1AIEvaluations();
                 all[String(matchId)] = evaluation;
                 localStorage.setItem(A1_AI_7_STORAGE_KEY, JSON.stringify(all));
+                cleanupLegacySettledA1AIEvaluations();
                 renderA1AIEvaluation(matchId, evaluation);
                 if (status) status.textContent = 'Evaluación validada y guardada en este dispositivo para este partido.';
                 showToast('Evaluación IA guardada para este partido.');
