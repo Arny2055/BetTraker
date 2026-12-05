@@ -9246,24 +9246,32 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const data = getA1AIPartidoData(matchId);
             const schema = {
                 partido: data.partido,
-                resumen_contexto: 'Resumen breve basado solo en los datos entregados.',
+                resumen_contexto: 'Resumen breve del reporte y su relación con el análisis.',
+                reporte_cualitativo: {
+                    bajas_dudas_confirmadas: { local: 'Sin novedades confirmadas', visitante: 'Sin novedades confirmadas' },
+                    contexto_tecnico_plantilla: 'Sin novedades confirmadas',
+                    carga_fisica_motivacion: 'Sin novedades confirmadas',
+                    señales_alerta_modelo: ['Sin novedades confirmadas'],
+                    fuentes: []
+                },
                 selecciones: A1_AI_7_MARKETS.map(([key, seleccion]) => ({
                     key, seleccion, respaldo: 'neutral', confianza: 'Media',
                     factores_positivos: [], factores_negativos: [], motivo: ''
                 }))
             };
             return [
-                'Actúa como analista de fútbol prudente y crítico. Evalúa individualmente las siete selecciones del partido usando exclusivamente los datos proporcionados.',
-                'No inventes lesiones, alineaciones, cuotas de mercado, estadísticas ni noticias. Si faltan datos, indícalo y reduce la confianza.',
-                'Las probabilidades del modelo y cuotas justas son referencias calculadas por BETAGS: NO las recalcules, NO las sustituyas y NO propongas prob_ia, edge ni nuevas cuotas.',
-                'No confundas confianza cualitativa con probabilidad de acierto. El contexto Soccerstats puede respaldar o contradecir el modelo, pero no cambia sus números.',
-                'Devuelve ÚNICAMENTE un JSON válido, sin Markdown ni texto adicional. Deben aparecer exactamente las siete selecciones, una vez cada una, conservando sus key y seleccion.',
-                'Valores permitidos: respaldo = favorable | neutral | desfavorable; confianza = Baja | Media | Alta. factores_positivos y factores_negativos deben ser arreglos de frases breves. No afirmes independencia estadística si analizas los mismos datos.',
-                'DATOS REALES DEL PARTIDO Y BETAGS:',
+                'Actúa como analista deportivo previo a partido, prudente y crítico. Adapta el reporte al partido, liga y fecha indicados. Si dispones de navegación, consulta fuentes actuales y confiables (clubes, liga, ruedas de prensa y medios reconocidos), cita fuente/tipo de reporte brevemente y no afirmes haber buscado si no tienes acceso web.',
+                'REPORTE ESTRICTAMENTE CUALITATIVO: no incluyas estadísticas, porcentajes, tablas, promedios de goles ni cuotas en este reporte. Estructura exactamente cuatro apartados dentro de reporte_cualitativo: 1) BAJAS Y DUDAS CONFIRMADAS: Local y Visitante (lesionados, sancionados o regresos importantes); 2) CONTEXTO DEL TÉCNICO Y PLANTILLA (declaraciones relevantes, rotaciones, cambio reciente de DT o presión documentada); 3) CARGA FÍSICA Y MOTIVACIÓN (partido entre semana, viajes, urgencia competitiva o ambiente esperado solo si está documentado); 4) SEÑALES DE ALERTA PARA UN MODELO ESTADÍSTICO (1 o 2 puntos clave no capturados por históricos). Si no hay información confirmada, escribe literalmente “Sin novedades confirmadas”. No inventes ni supongas.',
+                'En reporte_cualitativo.fuentes incluye referencias breves con nombre de fuente y URL si fueron consultadas. Si no hay fuentes verificables, deja el arreglo vacío y no simules citas. No presentes rumores como hechos.',
+                'Después evalúa individualmente las siete selecciones BETAGS utilizando el reporte y los datos entregados. No inventes lesiones, alineaciones, cuotas de mercado, estadísticas ni noticias; reduce la confianza cuando falten datos.',
+                'Las probabilidades del modelo y cuotas justas son referencias calculadas por BETAGS: NO las recalcules, NO las sustituyas y NO propongas prob_ia, edge ni nuevas cuotas. El contexto cualitativo puede señalar alertas o contradicciones, pero nunca altera ni recalibra valores numéricos.',
+                'No confundas confianza cualitativa con probabilidad de acierto. Devuelve ÚNICAMENTE JSON válido, sin Markdown ni texto adicional. Deben aparecer exactamente las siete selecciones una vez cada una, conservando key y seleccion, y reporte_cualitativo con las claves del esquema.',
+                'Valores permitidos: respaldo = favorable | neutral | desfavorable; confianza = Baja | Media | Alta. factores_positivos y factores_negativos son arreglos de frases breves. No afirmes independencia estadística si analizas los mismos datos.',
+                'DATOS DINÁMICOS DEL PARTIDO BETAGS (equipos, liga, fecha y hora):',
                 JSON.stringify(data, null, 2),
                 'ESQUEMA JSON OBLIGATORIO:',
                 JSON.stringify(schema, null, 2)
-            ].join('\\n\\n');
+            ].join('\n\n');
         }
         function generateA1AIPrompt(matchId) {
             try {
@@ -9303,8 +9311,11 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                     <div class="text-[7px] text-slate-300 leading-relaxed">${safe(item.motivo || 'Sin explicación adicional.')}</div>
                 </div>`;
             }).join('');
+            const report = evaluation.reporte_cualitativo;
+            const reportHtml = report ? `<div class="rounded-lg border border-violet-500/20 bg-violet-950/20 p-2 space-y-1 text-[7px] text-slate-300"><b class="text-violet-200">Reporte cualitativo previo</b><div><b>1. Bajas/dudas — Local:</b> ${safe(report.bajas_dudas_confirmadas?.local || 'Sin novedades confirmadas')} <b>Visitante:</b> ${safe(report.bajas_dudas_confirmadas?.visitante || 'Sin novedades confirmadas')}</div><div><b>2. Técnico/plantilla:</b> ${safe(report.contexto_tecnico_plantilla || 'Sin novedades confirmadas')}</div><div><b>3. Carga/motivación:</b> ${safe(report.carga_fisica_motivacion || 'Sin novedades confirmadas')}</div><div><b>4. Alertas:</b> ${safe(Array.isArray(report.señales_alerta_modelo) ? report.señales_alerta_modelo.join(' · ') : 'Sin novedades confirmadas')}</div><div><b>Fuentes:</b> ${safe(Array.isArray(report.fuentes) && report.fuentes.length ? report.fuentes.join(' · ') : 'No se proporcionaron fuentes verificables')}</div></div>` : '';
             output.innerHTML = `<div class="space-y-2">
                 <div class="text-[8px] text-slate-300"><b class="text-violet-200">Resumen IA:</b> ${safe(evaluation.resumen_contexto || 'Sin resumen.')}</div>
+                ${reportHtml}
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">${rows}</div>
                 <p class="text-[7px] text-slate-500">Evaluación cualitativa externa. No representa probabilidades y no modifica Poisson ni cuotas BETAGS.</p>
             </div>`;
@@ -9349,6 +9360,16 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 const evaluation = {
                     partido: String(parsed.partido || '').slice(0, 180),
                     resumen_contexto: String(parsed.resumen_contexto || '').slice(0, 1200),
+                    reporte_cualitativo: parsed.reporte_cualitativo && typeof parsed.reporte_cualitativo === 'object' ? {
+                        bajas_dudas_confirmadas: {
+                            local: String(parsed.reporte_cualitativo.bajas_dudas_confirmadas?.local || 'Sin novedades confirmadas').slice(0, 1200),
+                            visitante: String(parsed.reporte_cualitativo.bajas_dudas_confirmadas?.visitante || 'Sin novedades confirmadas').slice(0, 1200)
+                        },
+                        contexto_tecnico_plantilla: String(parsed.reporte_cualitativo.contexto_tecnico_plantilla || 'Sin novedades confirmadas').slice(0, 1800),
+                        carga_fisica_motivacion: String(parsed.reporte_cualitativo.carga_fisica_motivacion || 'Sin novedades confirmadas').slice(0, 1800),
+                        señales_alerta_modelo: Array.isArray(parsed.reporte_cualitativo.señales_alerta_modelo) ? parsed.reporte_cualitativo.señales_alerta_modelo.slice(0, 2).map(v => String(v).slice(0, 700)) : ['Sin novedades confirmadas'],
+                        fuentes: Array.isArray(parsed.reporte_cualitativo.fuentes) ? parsed.reporte_cualitativo.fuentes.slice(0, 8).map(v => String(v).slice(0, 500)) : []
+                    } : null,
                     selecciones: A1_AI_7_MARKETS.map(([key]) => selections.find(item => item.key === key)),
                     updatedAt: new Date().toISOString()
                 };
