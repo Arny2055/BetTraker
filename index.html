@@ -8660,9 +8660,10 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const calibrationScore = clamp01(1 - Math.abs(gap) / 0.20);
             const sampleScore = clamp01(effectiveCount / 40);
             const nearbyScore = nearbyCount >= 5 ? clamp01(nearbyCount / 10) : 0.35;
-            const p = Number.isFinite(Number(calibratedProbability)) ? Number(calibratedProbability) : Number(rawProbability);
-            const probabilityScore = clamp01((p - 0.50) / 0.30);
-            const score = Math.round(35*brierScore + 25*calibrationScore + 15*sampleScore + 10*nearbyScore + 15*probabilityScore);
+            // Fiabilidad mide calidad de evidencia, NO probabilidad de que gane.
+            // Se elimina el componente de probabilidad alta que sesgaba la puntuación
+            // hacia selecciones favoritas (y podía hacer que destacara el empate).
+            const score = Math.round(45*brierScore + 30*calibrationScore + 15*sampleScore + 10*nearbyScore);
             let level = 'FIABILIDAD BAJA', tone = 'rose';
             if (score >= 80) { level = 'FIABILIDAD ALTA'; tone = 'emerald'; }
             else if (score >= 70) { level = 'FIABILIDAD BUENA'; tone = 'cyan'; }
@@ -9260,15 +9261,28 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                             const bttsTone = data.btts.label === 'BTTS SÍ' ? 'text-amber-200' : 'text-slate-300';
                             return `<div class="rounded-md bg-slate-950/70 border border-slate-800 px-2 py-1.5"><b class="block text-[8px] text-white mb-1">${esc(team)}</b><div class="flex flex-wrap gap-x-3 gap-y-1 text-[7px]"><span class="${ouTone}">${data.ou.label}: <b>${data.ou.count} seg.</b></span><span class="${bttsTone}">${data.btts.label}: <b>${data.btts.count} seg.</b></span><span class="text-slate-500">${data.matches} PJ en bitácora</span></div></div>`;
                         };
-                        const reliabilityEntries = eligibleKeys.map(key => ({ key, ...(m.calibration?.[key]?.reliability || {}) }))
-                            .filter(item => item.enough && Number.isFinite(item.score))
-                            .sort((a,b) => b.score - a.score);
-                        const bestReliabilityKey = reliabilityEntries.length ? reliabilityEntries[0].key : null;
+                        // Destacar por separado el mejor respaldo dentro de cada mercado.
+                        // Nunca comparar empate contra Over o BTTS como si fueran el mismo mercado.
+                        const reliabilityMarketGroups = {
+                            '1x2': ['homeWin','draw','awayWin'],
+                            'ou25': ['over25','under25'],
+                            'btts': ['bttsYes','bttsNo']
+                        };
+                        const bestReliabilityByMarket = {};
+                        Object.entries(reliabilityMarketGroups).forEach(([marketId, keys]) => {
+                            const entries = keys.map(key => ({ key, ...(m.calibration?.[key]?.reliability || {}) }))
+                                .filter(item => eligibleKeys.includes(item.key) && item.enough && Number.isFinite(item.score))
+                                .sort((a,b) => b.score - a.score);
+                            bestReliabilityByMarket[marketId] = entries.length ? entries[0].key : null;
+                        });
+                        const reliabilityMarketForKey = key =>
+                            reliabilityMarketGroups['1x2'].includes(key) ? '1x2' :
+                            reliabilityMarketGroups.ou25.includes(key) ? 'ou25' : 'btts';
                         const card = (key,label,prob,color) => {
                             const fairOdds = Number(prob) > 0 ? (1 / Number(prob)) : null;
                             const reliability = m.calibration?.[key]?.reliability || { score:null, level:'SIN HISTORIAL', tone:'slate', count:0 };
                             const reliabilityTone = { emerald:'text-emerald-200 border-emerald-500/35 bg-emerald-500/10', cyan:'text-cyan-200 border-cyan-500/35 bg-cyan-500/10', amber:'text-amber-200 border-amber-500/35 bg-amber-500/10', rose:'text-rose-200 border-rose-500/35 bg-rose-500/10', slate:'text-slate-300 border-slate-700 bg-slate-800/50' }[reliability.tone] || 'text-slate-300 border-slate-700 bg-slate-800/50';
-                            const isBestReliability = key === bestReliabilityKey;
+                            const isBestReliability = key === bestReliabilityByMarket[reliabilityMarketForKey(key)];
                             const reliabilityLine = `<div class="mt-1 rounded-md border px-2 py-1.5 ${reliabilityTone}"><div class="flex items-center justify-between gap-1"><span class="text-[8px] font-black uppercase tracking-wide">FIABILIDAD</span><b class="text-[11px] font-black tabular-nums">${Number.isFinite(reliability.score) ? `${reliability.score}/100` : reliability.level}</b></div><div class="text-[7px] leading-relaxed mt-0.5 opacity-90">${reliability.level} · N=${reliability.count || 0} · Aciertos ${reliability.wins || 0} / Fallos ${reliability.losses || 0}${Number.isFinite(reliability.brier) ? ` · Brier ${reliability.brier.toFixed(3)}` : ''}${Number.isFinite(reliability.gap) ? ` · Brecha ${reliability.gap >= 0 ? '+' : ''}${(reliability.gap*100).toFixed(1)} pp` : ''}</div>${reliability.enough ? `<div class="text-[7px] opacity-75 mt-0.5">Casos similares ±5 pp: ${reliability.nearbyCount}</div>` : '<div class="text-[7px] opacity-75 mt-0.5">Se necesitan al menos 15 casos, 5 aciertos y 5 fallos para puntuar.</div>'}</div>`;
                             const proof = leagueProfitability[leagueProofKey] && leagueProfitability[leagueProofKey][key];
                             const hasProof = !!(proof && Number.isFinite(Number(proof.count)) && Number(proof.count) > 0 &&
