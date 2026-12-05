@@ -8252,52 +8252,23 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
 
         async function applyModelPredictionResultsImport() {
             if (!isArea1Admin()) { showToast('Solo el administrador puede actualizar resultados de Área 1.'); return; }
-            const ready=modelPredictionResultsPreviewRows.filter(row=>row.status==='MATCHED' && row.score);
-            if (!ready.length) {
-                showToast('No hay filas MATCHED válidas. Pulsa “Revisar resultados” otra vez.');
-                return;
-            }
-            const updated=[], skipped=[];
-            // Resolver de nuevo contra la memoria en el momento de aplicar: evita
-            // depender exclusivamente de un ID de vista obsoleto tras una sincronización.
+            const ready=modelPredictionResultsPreviewRows.filter(row=>row.status==='MATCHED');
+            if (!ready.length) return;
+            const updated=[];
             ready.forEach(row=>{
-                let record=modelPredictionRecords.find(item=>String(item.id)===String(row.recordId));
-                if (!record || record.status==='SETTLED') {
-                    const candidates=modelPredictionRecords.filter(item => item && item.status!=='SETTLED' &&
-                        normalizeModelResultCompetition(item.league)===normalizeModelResultCompetition(row.league) &&
-                        normalizeModelResultTeam(item.home)===normalizeModelResultTeam(row.home) &&
-                        normalizeModelResultTeam(item.away)===normalizeModelResultTeam(row.away));
-                    record=candidates.length===1?candidates[0]:null;
-                }
-                if (!record || record.status==='SETTLED') { skipped.push(row); return; }
-                const ok=applyModelPredictionScore(record,Number(row.score.homeGoals),Number(row.score.awayGoals),'table_import');
-                if (ok) updated.push(record); else skipped.push(row);
+                const record=modelPredictionRecords.find(item=>item.id===row.recordId);
+                if (record && applyModelPredictionScore(record,row.score.homeGoals,row.score.awayGoals,'table_import')) updated.push(record);
             });
-            if (!updated.length) {
-                const status=document.getElementById('modelPredictionResultsStatus');
-                if (status) status.textContent=`No se modificó ningún registro. ${skipped.length} filas dejaron de coincidir o ya estaban liquidadas. Vuelve a revisar la tabla para refrescar coincidencias.`;
-                showToast('No se modificaron pronósticos: coincidencias obsoletas o ya liquidadas.');
-                previewModelPredictionResultsImport();
-                return;
-            }
-            try {
-                persistModelPredictionRecords();
-                let cloudSynced=null;
-                if (currentUser && supabaseClient) cloudSynced=await syncModelPredictionsToCloud(updated);
-                cleanupSettledA1AIEvaluations({ notify: false });
-                const status=document.getElementById('modelPredictionResultsStatus');
-                const applyBtn=document.getElementById('applyModelPredictionResultsBtn');
-                if (applyBtn) applyBtn.disabled=true;
-                const cloudNote=cloudSynced===false?' Guardados localmente; la sincronización central falló y debe reintentarse.':(cloudSynced===true?' Sincronización central confirmada.':'');
-                if (status) status.innerHTML=`<b class="text-emerald-300">Se actualizaron ${updated.length} pronósticos.</b> Se resolvieron 1X2, Over/Under 2.5 y Ambos Anotan. ${skipped.length?`${skipped.length} filas se omitieron por seguridad.`:''}${escapeModelPredictionHtml(cloudNote)}`;
-                modelPredictionResultsPreviewRows=modelPredictionResultsPreviewRows.map(row=>updated.some(record=>String(record.id)===String(row.recordId))?{...row,status:'ALREADY',message:'Resultado aplicado correctamente.'}:row);
-                showToast(`${updated.length} resultados importados; ${skipped.length} omitidos.`);
-            } catch(error) {
-                console.error('[ModelPredictions] Error aplicando importación de resultados:',error);
-                const status=document.getElementById('modelPredictionResultsStatus');
-                if (status) status.textContent=`Se actualizaron ${updated.length} registros en memoria, pero ocurrió un error al guardar/renderizar: ${error.message||error}. Recarga y verifica antes de repetir.`;
-                showToast('Error al guardar la actualización. Revisa el estado y la consola.');
-            }
+            if (!updated.length) { showToast('No se actualizaron registros; revisa si ya fueron resueltos.'); return; }
+            persistModelPredictionRecords();
+            if (currentUser && supabaseClient) await syncModelPredictionsToCloud(updated);
+            cleanupSettledA1AIEvaluations({ notify: false });
+            const status=document.getElementById('modelPredictionResultsStatus');
+            const applyBtn=document.getElementById('applyModelPredictionResultsBtn');
+            applyBtn.disabled=true;
+            status.innerHTML=`<b class="text-emerald-300">Se actualizaron ${updated.length} pronósticos.</b> Se resolvieron automáticamente 1X2, Over/Under 2.5 y Ambos Anotan. Los registros ya estaban en la memoria; no se crearon apuestas.`;
+            modelPredictionResultsPreviewRows=[];
+            showToast(`${updated.length} resultados importados y pronósticos resueltos.`);
         }
 
         // PRESELECTOR ADITIVO: candidatos pendientes + calidad/calibración histórica
@@ -8663,60 +8634,40 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         // cuotas justas, calibración, filtros ni registros de apuestas.
         function calculateA1MarketReliability(history, rawProbability, calibratedProbability) {
             const h = history || {};
-            const n = Number(h.count || 0), wins = Number(h.wins || 0), losses = Number(h.losses || 0);
-            const effectiveCount = Number(h.effectiveCount || 0), brier = Number(h.brier), gap = Number(h.gap);
-            const rows = (Array.isArray(h.rows) ? h.rows : []).filter(row =>
-                Number.isFinite(Number(row.prob)) && Number(row.prob) >= 0 && Number(row.prob) <= 100 &&
-                (row.status === 'WON' || row.status === 'LOST'));
+            const n = Number(h.count || 0);
+            const wins = Number(h.wins || 0);
+            const losses = Number(h.losses || 0);
+            const effectiveCount = Number(h.effectiveCount || 0);
+            const brier = Number(h.brier);
+            const gap = Number(h.gap);
             const minCount = Math.max(15, Number(a1PendingRules?.minCount || 15));
             const minWins = Math.max(5, Number(a1PendingRules?.minWins || 5));
             const minLosses = Math.max(5, Number(a1PendingRules?.minLosses || 5));
-            const targetP = Number(rawProbability) * 100;
-            const nearby = rows.filter(row => Math.abs(Number(row.prob) - targetP) <= 5);
-            const nearbyCount = nearby.length;
+            const nearbyCount = (Array.isArray(h.rows) ? h.rows : []).filter(row =>
+                Number.isFinite(Number(row.prob)) && Math.abs(Number(row.prob) - Number(rawProbability) * 100) <= 5
+            ).length;
             const enough = n >= minCount && wins >= minWins && losses >= minLosses &&
                 Number.isFinite(brier) && Number.isFinite(gap);
-            if (!n || !Number.isFinite(brier) || !Number.isFinite(gap))
+            if (!n || !Number.isFinite(brier) || !Number.isFinite(gap)) {
                 return { score:null, level:'SIN HISTORIAL', tone:'slate', count:n, wins, losses, effectiveCount, brier:null, gap:null, nearbyCount, enough:false };
-            if (!enough)
-                return { score:null, level:'MUESTRA INSUFICIENTE', tone:'amber', count:n, wins, losses, effectiveCount, brier, gap, nearbyCount, enough:false };
-
-            // Nuevo índice: habilidad frente al pronóstico base (frecuencia histórica),
-            // no se otorgan puntos por el mero hecho de que la selección sea favorita.
-            const clamp01 = v => Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
-            const validRows = rows.length ? rows : [];
-            const outcomes = validRows.map(row => row.status === 'WON' ? 1 : 0);
-            const probs = validRows.map(row => Number(row.prob) / 100);
-            const baseRate = outcomes.length ? outcomes.reduce((a,b)=>a+b,0)/outcomes.length : NaN;
-            const brierFromRows = outcomes.length ? probs.reduce((s,p,i)=>s+(p-outcomes[i])**2,0)/outcomes.length : brier;
-            const baselineBrier = Number.isFinite(baseRate) ? baseRate*(1-baseRate) : NaN;
-            const brierSkill = Number.isFinite(baselineBrier) && baselineBrier > 1e-9
-                ? 1 - brierFromRows/baselineBrier : NaN;
-            // Skill negativa = no supera la tasa base; se puntúa como cero, nunca como "fiabilidad".
-            const skillComponent = clamp01(brierSkill);
-            const calibrationComponent = clamp01(1-Math.abs(gap)/0.20);
-            const sampleComponent = clamp01(Math.sqrt(Math.max(0,effectiveCount)/60));
-            let localComponent = 0.35; // conservador si no hay suficientes vecinos
-            let localGap = null, localBrier = null;
-            if (nearbyCount >= 5) {
-                const localP = nearby.map(row=>Number(row.prob)/100);
-                const localY = nearby.map(row=>row.status==='WON'?1:0);
-                const localMeanP=localP.reduce((a,b)=>a+b,0)/nearbyCount;
-                const localRate=localY.reduce((a,b)=>a+b,0)/nearbyCount;
-                localGap=localRate-localMeanP;
-                localBrier=localP.reduce((s,p,i)=>s+(p-localY[i])**2,0)/nearbyCount;
-                localComponent=clamp01(1-Math.abs(localGap)/0.20);
             }
-            // Ponderación: habilidad 45%, calibración global 25%, muestra 15%, vecinos 15%.
-            const score=Math.round(45*skillComponent+25*calibrationComponent+15*sampleComponent+15*localComponent);
-            let level='FIABILIDAD BAJA',tone='rose';
-            if (Number.isFinite(brierSkill) && brierSkill<=0) { level='SIN HABILIDAD DEMOSTRADA'; tone='rose'; }
-            else if(score>=80){level='FIABILIDAD ALTA';tone='emerald';}
-            else if(score>=70){level='FIABILIDAD BUENA';tone='cyan';}
-            else if(score>=60){level='FIABILIDAD MEDIA';tone='amber';}
-            return {score,level,tone,count:n,wins,losses,effectiveCount,brier,gap,nearbyCount,enough,
-                brierSkill,baseRate,baselineBrier,localGap,localBrier,
-                components:{skillComponent,calibrationComponent,sampleComponent,localComponent}};
+            if (!enough) {
+                return { score:null, level:'MUESTRA INSUFICIENTE', tone:'amber', count:n, wins, losses, effectiveCount, brier, gap, nearbyCount, enough:false };
+            }
+            const clamp01 = value => Math.max(0, Math.min(1, Number(value) || 0));
+            const brierScore = clamp01(1 - brier / 0.25);
+            const calibrationScore = clamp01(1 - Math.abs(gap) / 0.20);
+            const sampleScore = clamp01(effectiveCount / 40);
+            const nearbyScore = nearbyCount >= 5 ? clamp01(nearbyCount / 10) : 0.35;
+            const p = Number.isFinite(Number(calibratedProbability)) ? Number(calibratedProbability) : Number(rawProbability);
+            const probabilityScore = clamp01((p - 0.50) / 0.30);
+            const score = Math.round(35*brierScore + 25*calibrationScore + 15*sampleScore + 10*nearbyScore + 15*probabilityScore);
+            let level = 'FIABILIDAD BAJA', tone = 'rose';
+            if (score >= 80) { level = 'FIABILIDAD ALTA'; tone = 'emerald'; }
+            else if (score >= 70) { level = 'FIABILIDAD BUENA'; tone = 'cyan'; }
+            else if (score >= 60) { level = 'FIABILIDAD MEDIA'; tone = 'amber'; }
+            return { score, level, tone, count:n, wins, losses, effectiveCount, brier, gap, nearbyCount, enough:true,
+                components:{ brierScore, calibrationScore, sampleScore, nearbyScore, probabilityScore } };
         }
 
         function getA1PendingGeometricMarkets(record, historyCache = null) {
@@ -9345,9 +9296,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                             ['bttsYes','BTTS SÍ',m.bttsYes,'text-amber-200'],
                             ['bttsNo','BTTS NO',m.bttsNo,'text-slate-200']
                         ].filter(([key]) => eligibleKeys.includes(key)).map(([key,label,prob,color]) => card(key,label,prob,color)).join('');
-                        return `<details class="a1-pending-match rounded-xl border border-slate-700/70 bg-slate-950/55 overflow-hidden">
-                            <summary class="cursor-pointer list-none flex items-center justify-between gap-2 px-3 py-3 bg-slate-900/70"><span class="min-w-0"><b class="block text-[10px] text-white break-words">${matchName}</b><span class="block text-[8px] text-slate-500">${dateLine} · λ ${m.lambdaHome.toFixed(2)} / ${m.lambdaAway.toFixed(2)}</span><span class="text-[8px] text-cyan-200">PULSAR PARA DESPLEGAR MERCADOS</span></span><i class="fa-solid fa-chevron-down text-cyan-200"></i></summary>
-                            <div class="p-2.5"><article class="rounded-xl border border-slate-700/70 bg-slate-950/55 p-2.5">
+                        return `<article class="rounded-xl border border-slate-700/70 bg-slate-950/55 p-2.5">
                             <div class="flex items-start justify-between gap-2 mb-2"><div class="min-w-0"><b class="block text-[10px] text-white break-words">${matchName}</b><span class="text-[8px] text-slate-500">${dateLine}</span></div><span class="shrink-0 text-[8px] font-black text-cyan-200">λ ${m.lambdaHome.toFixed(2)} / ${m.lambdaAway.toFixed(2)}</span></div>
                             <div class="mb-2 rounded-lg border border-slate-800 bg-slate-900/50 p-2"><div class="text-[8px] uppercase tracking-wide text-cyan-200 font-black mb-1.5"><i class="fa-solid fa-fire mr-1"></i>RACHAS RECIENTES · BITÁCORA A1</div><div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">${streakLine(record.home,homeStreak)}${streakLine(record.away,awayStreak)}</div></div>
                             <details class="mb-2 rounded-lg border border-indigo-500/30 bg-indigo-950/15 overflow-hidden">
@@ -9377,24 +9326,10 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                                 </div>
                             </details>
                             <div class="grid grid-cols-2 gap-2">${marketCards}</div>
-                        </article></div></details>`;
+                        </article>`;
                     }).join('')}</div>
                 </details>`;
             }).join('');
-            // Comportamiento acordeón por liga: al abrir un partido, cierra los demás
-            // partidos de esa misma liga. No afecta a otras ligas ni a los subpaneles.
-            root.querySelectorAll('details.a1-pending-match').forEach(matchDetails => {
-                if (matchDetails.dataset.a1ExclusiveAccordionBound === '1') return;
-                matchDetails.dataset.a1ExclusiveAccordionBound = '1';
-                matchDetails.addEventListener('toggle', () => {
-                    if (!matchDetails.open) return;
-                    const leagueContainer = matchDetails.parentElement;
-                    if (!leagueContainer) return;
-                    leagueContainer.querySelectorAll(':scope > details.a1-pending-match').forEach(otherMatch => {
-                        if (otherMatch !== matchDetails && otherMatch.open) otherMatch.open = false;
-                    });
-                });
-            });
             // Recupera visualmente las evaluaciones IA locales después de volver a renderizar A1.
             eligibleRecords.forEach(({record}) => {
                 const saved = getA1AIEvaluations()[String(record.id)];
