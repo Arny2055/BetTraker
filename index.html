@@ -8964,6 +8964,171 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             renderA1PendingMarkets();
         }
 
+
+        // Evaluación externa IA de los 7 mercados. Solo guarda valoraciones cualitativas;
+        // nunca modifica probabilidades, cuotas, filtros, pronósticos ni registros Supabase.
+        const A1_AI_7_STORAGE_KEY = 'betags_a1_ai_7_evaluations_v1';
+        const A1_AI_7_MARKETS = [
+            ['homeWin','1X2 - Local (1)'],
+            ['draw','1X2 - Empate (X)'],
+            ['awayWin','1X2 - Visitante (2)'],
+            ['over25','Over/Under 2.5 - Over 2.5'],
+            ['under25','Over/Under 2.5 - Under 2.5'],
+            ['bttsYes','BTTS - Sí'],
+            ['bttsNo','BTTS - No']
+        ];
+        function getA1AIEvaluations() {
+            try {
+                const value = JSON.parse(localStorage.getItem(A1_AI_7_STORAGE_KEY) || '{}');
+                return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+            } catch (e) { console.warn('No se pudieron leer las evaluaciones IA A1:', e); return {}; }
+        }
+        function getA1AIPartidoData(matchId) {
+            const record = (Array.isArray(modelPredictionRecords) ? modelPredictionRecords : [])
+                .find(item => item && String(item.id) === String(matchId));
+            if (!record) throw new Error('No se encontró el partido A1. Actualiza la lista e inténtalo de nuevo.');
+            const markets = getA1PendingGeometricMarkets(record, getA1PendingReliabilityHistoryCache());
+            if (!markets || !markets.calibration) throw new Error('No hay datos Poisson suficientes para este partido.');
+            const selections = A1_AI_7_MARKETS.map(([key, label]) => {
+                const market = markets.calibration[key];
+                const probability = Number(market && market.rawProbability);
+                if (!Number.isFinite(probability) || probability <= 0 || probability >= 1) {
+                    throw new Error('No se pudo obtener la probabilidad original de ' + label + '.');
+                }
+                return { key, seleccion: label, prob_modelo: Number((probability * 100).toFixed(2)), cuota_justa: Number((1 / probability).toFixed(3)) };
+            });
+            return {
+                partido: `${record.home || 'Local'} vs ${record.away || 'Visitante'}`,
+                liga: record.league || 'Sin competición',
+                fecha: record.matchDate || '',
+                hora: record.kickoff || '',
+                lambdas_poisson: { local: Number(markets.lambdaHome), visitante: Number(markets.lambdaAway) },
+                selecciones: selections,
+                contexto_soccerstats: String((getA1MatchContexts()[String(record.id)] || '')).slice(0, 18000)
+            };
+        }
+        function buildA1AIPrompt(matchId) {
+            const data = getA1AIPartidoData(matchId);
+            const schema = {
+                partido: data.partido,
+                resumen_contexto: 'Resumen breve basado solo en los datos entregados.',
+                selecciones: A1_AI_7_MARKETS.map(([key, seleccion]) => ({
+                    key, seleccion, respaldo: 'neutral', confianza: 'Media',
+                    factores_positivos: [], factores_negativos: [], motivo: ''
+                }))
+            };
+            return [
+                'Actúa como analista de fútbol prudente y crítico. Evalúa individualmente las siete selecciones del partido usando exclusivamente los datos proporcionados.',
+                'No inventes lesiones, alineaciones, cuotas de mercado, estadísticas ni noticias. Si faltan datos, indícalo y reduce la confianza.',
+                'Las probabilidades del modelo y cuotas justas son referencias calculadas por BETAGS: NO las recalcules, NO las sustituyas y NO propongas prob_ia, edge ni nuevas cuotas.',
+                'No confundas confianza cualitativa con probabilidad de acierto. El contexto Soccerstats puede respaldar o contradecir el modelo, pero no cambia sus números.',
+                'Devuelve ÚNICAMENTE un JSON válido, sin Markdown ni texto adicional. Deben aparecer exactamente las siete selecciones, una vez cada una, conservando sus key y seleccion.',
+                'Valores permitidos: respaldo = favorable | neutral | desfavorable; confianza = Baja | Media | Alta. factores_positivos y factores_negativos deben ser arreglos de frases breves. No afirmes independencia estadística si analizas los mismos datos.',
+                'DATOS REALES DEL PARTIDO Y BETAGS:',
+                JSON.stringify(data, null, 2),
+                'ESQUEMA JSON OBLIGATORIO:',
+                JSON.stringify(schema, null, 2)
+            ].join('\\n\\n');
+        }
+        function generateA1AIPrompt(matchId) {
+            try {
+                const field = document.getElementById('a1-ai-prompt-' + String(matchId));
+                if (!field) return;
+                field.value = buildA1AIPrompt(matchId);
+                const status = document.getElementById('a1-ai-status-' + String(matchId));
+                if (status) status.textContent = 'Prompt actualizado con los datos actuales de BETAGS.';
+            } catch (e) { showToast(e.message || 'No se pudo generar el prompt.'); }
+        }
+        async function copyA1AIPrompt(matchId) {
+            const field = document.getElementById('a1-ai-prompt-' + String(matchId));
+            if (!field || !field.value.trim()) { generateA1AIPrompt(matchId); }
+            const textToCopy = field && field.value ? field.value : '';
+            if (!textToCopy) return;
+            try {
+                if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(textToCopy);
+                else { field.focus(); field.select(); if (!document.execCommand('copy')) throw new Error('Copia no disponible'); }
+                const status = document.getElementById('a1-ai-status-' + String(matchId));
+                if (status) status.textContent = 'Prompt copiado. Pégalo en tu IA y después pega aquí su JSON.';
+                showToast('Prompt copiado.');
+            } catch (e) { showToast('No se pudo copiar automáticamente. Mantén pulsado el texto para copiarlo.'); }
+        }
+        function renderA1AIEvaluation(matchId, evaluation) {
+            const output = document.getElementById('a1-ai-result-' + String(matchId));
+            if (!output || !evaluation) return;
+            const safe = value => escapeModelPredictionHtml(String(value ?? ''));
+            const tone = value => value === 'favorable' ? 'text-emerald-300' : value === 'desfavorable' ? 'text-rose-300' : 'text-amber-200';
+            const rows = evaluation.selecciones.map(item => {
+                const positives = item.factores_positivos.length ? item.factores_positivos.map(safe).join(' · ') : '—';
+                const negatives = item.factores_negativos.length ? item.factores_negativos.map(safe).join(' · ') : '—';
+                return `<div class="rounded-lg border border-slate-800 bg-slate-950/70 p-2 space-y-1">
+                    <div class="flex items-center justify-between gap-2"><b class="text-[8px] text-slate-100">${safe(item.seleccion)}</b><span class="text-[8px] font-black ${tone(item.respaldo)}">${safe(item.respaldo.toUpperCase())}</span></div>
+                    <div class="text-[7px] text-slate-400">Confianza IA: <b class="text-slate-200">${safe(item.confianza)}</b></div>
+                    <div class="text-[7px] text-emerald-300">A favor: ${positives}</div>
+                    <div class="text-[7px] text-rose-300">En contra: ${negatives}</div>
+                    <div class="text-[7px] text-slate-300 leading-relaxed">${safe(item.motivo || 'Sin explicación adicional.')}</div>
+                </div>`;
+            }).join('');
+            output.innerHTML = `<div class="space-y-2">
+                <div class="text-[8px] text-slate-300"><b class="text-violet-200">Resumen IA:</b> ${safe(evaluation.resumen_contexto || 'Sin resumen.')}</div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">${rows}</div>
+                <p class="text-[7px] text-slate-500">Evaluación cualitativa externa. No representa probabilidades y no modifica Poisson ni cuotas BETAGS.</p>
+            </div>`;
+        }
+        function parseA1AIResponse(matchId) {
+            const input = document.getElementById('a1-ai-json-' + String(matchId));
+            const output = document.getElementById('a1-ai-result-' + String(matchId));
+            const status = document.getElementById('a1-ai-status-' + String(matchId));
+            try {
+                if (!input || !output) return;
+                const cleaned = String(input.value || '').replace(/```(?:json)?/gi, '').trim();
+                if (!cleaned) throw new Error('Pega primero la respuesta JSON de la IA.');
+                const parsed = JSON.parse(cleaned);
+                if (!parsed || !Array.isArray(parsed.selecciones) || parsed.selecciones.length !== 7) {
+                    throw new Error('La respuesta debe contener exactamente las siete selecciones.');
+                }
+                const expected = new Map(A1_AI_7_MARKETS);
+                const seen = new Set();
+                const selections = parsed.selecciones.map(item => {
+                    if (!item || !expected.has(item.key) || item.seleccion !== expected.get(item.key) || seen.has(item.key)) {
+                        throw new Error('Hay una selección desconocida, repetida o con nombre incorrecto.');
+                    }
+                    seen.add(item.key);
+                    const respaldo = String(item.respaldo || '').toLowerCase();
+                    const confianza = String(item.confianza || '');
+                    if (!['favorable','neutral','desfavorable'].includes(respaldo) || !['Baja','Media','Alta'].includes(confianza)) {
+                        throw new Error('Usa respaldo favorable/neutral/desfavorable y confianza Baja/Media/Alta.');
+                    }
+                    const cleanList = value => {
+                        if (value == null) return [];
+                        if (!Array.isArray(value)) throw new Error('Los factores deben ser arreglos de texto.');
+                        return value.slice(0, 8).map(v => String(v).slice(0, 300));
+                    };
+                    return {
+                        key: item.key, seleccion: expected.get(item.key), respaldo, confianza,
+                        factores_positivos: cleanList(item.factores_positivos),
+                        factores_negativos: cleanList(item.factores_negativos),
+                        motivo: String(item.motivo || '').slice(0, 700)
+                    };
+                });
+                if (seen.size !== 7) throw new Error('Faltan mercados en la respuesta.');
+                const evaluation = {
+                    partido: String(parsed.partido || '').slice(0, 180),
+                    resumen_contexto: String(parsed.resumen_contexto || '').slice(0, 1200),
+                    selecciones: A1_AI_7_MARKETS.map(([key]) => selections.find(item => item.key === key)),
+                    updatedAt: new Date().toISOString()
+                };
+                const all = getA1AIEvaluations();
+                all[String(matchId)] = evaluation;
+                localStorage.setItem(A1_AI_7_STORAGE_KEY, JSON.stringify(all));
+                renderA1AIEvaluation(matchId, evaluation);
+                if (status) status.textContent = 'Evaluación validada y guardada en este dispositivo para este partido.';
+                showToast('Evaluación IA guardada para este partido.');
+            } catch (e) {
+                if (output) output.innerHTML = `<p class="text-[8px] text-rose-300">${escapeModelPredictionHtml(e.message || 'No se pudo procesar el JSON.')}</p>`;
+                if (status) status.textContent = 'No se pudo validar la respuesta. Revisa el JSON y los siete mercados.';
+            }
+        }
+
         function renderA1PendingMarkets() {
             loadA1PendingOddsTargets();
             const root = document.getElementById('a1PendingMarketsLeagueList');
@@ -9099,11 +9264,33 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                                     <div id="a1-context-confidence-${matchId}" class="rounded-lg border border-slate-800 bg-slate-950/60 p-2"><p class="text-[8px] text-slate-500">Pega el contexto y pulsa analizar para ver el nivel de confianza de los 7 mercados.</p></div>
                                 </div>
                             </details>
+                            <details class="mb-2 rounded-lg border border-violet-500/30 bg-violet-950/15 overflow-hidden">
+                                <summary class="cursor-pointer list-none px-2.5 py-2 text-[8px] font-black text-violet-200 flex items-center justify-between gap-2"><span><i class="fa-solid fa-brain mr-1.5"></i>EVALUACIÓN IA · 7 MERCADOS</span><i class="fa-solid fa-chevron-down"></i></summary>
+                                <div class="p-2 space-y-2 border-t border-violet-500/20">
+                                    <p class="text-[7px] leading-relaxed text-slate-400">Genera un prompt con los datos reales de este partido y sus siete probabilidades Poisson originales. Copia el prompt a tu IA, pega aquí únicamente su JSON y procesa la evaluación. No modifica probabilidades ni cuotas.</p>
+                                    <div class="grid grid-cols-2 gap-1.5">
+                                        <button type="button" onclick="generateA1AIPrompt('${matchId}')" class="rounded-lg border border-violet-400/40 bg-violet-500/15 text-violet-100 text-[8px] font-black py-2">GENERAR PROMPT</button>
+                                        <button type="button" onclick="copyA1AIPrompt('${matchId}')" class="rounded-lg border border-slate-600 bg-slate-800/70 text-slate-100 text-[8px] font-black py-2">COPIAR PROMPT</button>
+                                    </div>
+                                    <label class="block text-[7px] text-slate-400 font-bold">PROMPT PARA LA IA</label>
+                                    <textarea id="a1-ai-prompt-${matchId}" rows="5" readonly placeholder="Pulsa Generar prompt..." class="w-full min-h-[90px] resize-y rounded-lg border border-slate-700 bg-slate-950/90 text-[8px] text-slate-200 p-2 leading-relaxed"></textarea>
+                                    <label class="block text-[7px] text-slate-400 font-bold">RESPUESTA JSON DE LA IA</label>
+                                    <textarea id="a1-ai-json-${matchId}" rows="5" placeholder='Pega aquí el JSON con las siete selecciones...' class="w-full min-h-[100px] resize-y rounded-lg border border-slate-700 bg-slate-950/90 text-[8px] text-slate-100 p-2 leading-relaxed"></textarea>
+                                    <button type="button" onclick="parseA1AIResponse('${matchId}')" class="w-full rounded-lg border border-emerald-500/40 bg-emerald-500/15 text-emerald-100 text-[8px] font-black py-2"><i class="fa-solid fa-check-double mr-1"></i>VALIDAR Y GUARDAR EVALUACIÓN</button>
+                                    <div id="a1-ai-status-${matchId}" class="text-[7px] text-slate-500">La evaluación se guarda localmente por partido, sin escribir en Supabase.</div>
+                                    <div id="a1-ai-result-${matchId}" class="space-y-1">${getA1AIEvaluations()[record.id] ? '' : '<p class="text-[8px] text-slate-500">Todavía no hay evaluación IA guardada para este partido.</p>'}</div>
+                                </div>
+                            </details>
                             <div class="grid grid-cols-2 gap-2">${marketCards}</div>
                         </article>`;
                     }).join('')}</div>
                 </details>`;
             }).join('');
+            // Recupera visualmente las evaluaciones IA locales después de volver a renderizar A1.
+            eligibleRecords.forEach(({record}) => {
+                const saved = getA1AIEvaluations()[String(record.id)];
+                if (saved) renderA1AIEvaluation(record.id, saved);
+            });
         }
 
         // Contexto externo por partido: se guarda localmente y solo añade una capa
