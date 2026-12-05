@@ -9296,7 +9296,9 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                             ['bttsYes','BTTS SÍ',m.bttsYes,'text-amber-200'],
                             ['bttsNo','BTTS NO',m.bttsNo,'text-slate-200']
                         ].filter(([key]) => eligibleKeys.includes(key)).map(([key,label,prob,color]) => card(key,label,prob,color)).join('');
-                        return `<article class="rounded-xl border border-slate-700/70 bg-slate-950/55 p-2.5">
+                        return `<details class="a1-pending-match rounded-xl border border-slate-700/70 bg-slate-950/55 overflow-hidden">
+                            <summary class="cursor-pointer list-none flex items-center justify-between gap-2 px-3 py-3 bg-slate-900/70"><span class="min-w-0"><b class="block text-[10px] text-white break-words">${matchName}</b><span class="block text-[8px] text-slate-500">${dateLine} · λ ${m.lambdaHome.toFixed(2)} / ${m.lambdaAway.toFixed(2)}</span><span class="text-[8px] text-cyan-200">PULSAR PARA DESPLEGAR MERCADOS</span></span><i class="fa-solid fa-chevron-down text-cyan-200"></i></summary>
+                            <div class="p-2.5"><article class="rounded-xl border border-slate-700/70 bg-slate-950/55 p-2.5">
                             <div class="flex items-start justify-between gap-2 mb-2"><div class="min-w-0"><b class="block text-[10px] text-white break-words">${matchName}</b><span class="text-[8px] text-slate-500">${dateLine}</span></div><span class="shrink-0 text-[8px] font-black text-cyan-200">λ ${m.lambdaHome.toFixed(2)} / ${m.lambdaAway.toFixed(2)}</span></div>
                             <div class="mb-2 rounded-lg border border-slate-800 bg-slate-900/50 p-2"><div class="text-[8px] uppercase tracking-wide text-cyan-200 font-black mb-1.5"><i class="fa-solid fa-fire mr-1"></i>RACHAS RECIENTES · BITÁCORA A1</div><div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">${streakLine(record.home,homeStreak)}${streakLine(record.away,awayStreak)}</div></div>
                             <details class="mb-2 rounded-lg border border-indigo-500/30 bg-indigo-950/15 overflow-hidden">
@@ -9326,10 +9328,24 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                                 </div>
                             </details>
                             <div class="grid grid-cols-2 gap-2">${marketCards}</div>
-                        </article>`;
+                        </article></div></details>`;
                     }).join('')}</div>
                 </details>`;
             }).join('');
+            // Comportamiento acordeón por liga: al abrir un partido, cierra los demás
+            // partidos de esa misma liga. No afecta a otras ligas ni a los subpaneles.
+            root.querySelectorAll('details.a1-pending-match').forEach(matchDetails => {
+                if (matchDetails.dataset.a1ExclusiveAccordionBound === '1') return;
+                matchDetails.dataset.a1ExclusiveAccordionBound = '1';
+                matchDetails.addEventListener('toggle', () => {
+                    if (!matchDetails.open) return;
+                    const leagueContainer = matchDetails.parentElement;
+                    if (!leagueContainer) return;
+                    leagueContainer.querySelectorAll(':scope > details.a1-pending-match').forEach(otherMatch => {
+                        if (otherMatch !== matchDetails && otherMatch.open) otherMatch.open = false;
+                    });
+                });
+            });
             // Recupera visualmente las evaluaciones IA locales después de volver a renderizar A1.
             eligibleRecords.forEach(({record}) => {
                 const saved = getA1AIEvaluations()[String(record.id)];
