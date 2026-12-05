@@ -2065,7 +2065,7 @@ GP W D L GF GA GD Pts PPG
             return !!(currentUser && String(currentUser.id) === AREA1_OWNER_USER_ID);
         }
 
-        function updateArea1RoleUI() {
+        async function updateArea1RoleUI() {
             const admin = isArea1Admin();
             document.querySelectorAll('.area1-admin-only').forEach(el => {
                 el.classList.toggle('hidden', !admin);
@@ -2104,10 +2104,9 @@ GP W D L GF GA GD Pts PPG
                     area1CentralLoaded = false;
                     lastArea1PublicationSignature = '';
                     try {
-                        const raw = localStorage.getItem(MODEL_PREDICTIONS_STORAGE_KEY);
-                        const cached = raw ? JSON.parse(raw) : [];
+                        const cached = await readOrMigrateModelPredictions();
                         modelPredictionRecords = Array.isArray(cached) ? cached : [];
-                    } catch (e) { modelPredictionRecords = []; }
+                    } catch (e) { console.error('[ModelPredictions] owner cache restore failed',e); }
                     area1LoadedOwnerId = AREA1_OWNER_USER_ID;
                 }
                 renderModelPredictionLog();
@@ -2863,12 +2862,12 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             else btn.classList.add('hidden');
         }
 
-        window.onload = function() {
+        window.onload = async function() {
             loadBankrollsFromStorage();
             loadBoxTransactionsFromStorage();
             loadBetLogFromStorage();
             loadParallelBetLogFromStorage();
-            loadModelPredictionRecords();
+            await loadModelPredictionRecords();
             renderA1PendingMarkets();
             updateModelPredictionCalibrationModeUI();
             updateModelPredictionCalibrationStatus();
@@ -7443,14 +7442,88 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         // de pronósticos cuando el usuario lo activa. No modifica lambdas ni bankroll.
         // ============================================================
         const MODEL_PREDICTIONS_STORAGE_KEY = 'betags_vip_pro_model_predictions_v1';
+        // Área 1: memoria pesada en IndexedDB (no consume la cuota limitada de localStorage).
+        // La migración conserva y verifica los datos antes de retirar la copia antigua.
+        const MODEL_PREDICTIONS_DB_NAME = 'BETAGS_VIP_PRO_DB';
+        const MODEL_PREDICTIONS_DB_VERSION = 1;
+        const MODEL_PREDICTIONS_DB_STORE = 'persistent_records';
+        const MODEL_PREDICTIONS_DB_KEY = 'area1_model_predictions';
+        let modelPredictionsDbPromise = null;
+
+        function openModelPredictionsDb() {
+            if (!('indexedDB' in window)) return Promise.reject(new Error('Este navegador no ofrece IndexedDB.'));
+            if (modelPredictionsDbPromise) return modelPredictionsDbPromise;
+            modelPredictionsDbPromise = new Promise((resolve, reject) => {
+                const request = indexedDB.open(MODEL_PREDICTIONS_DB_NAME, MODEL_PREDICTIONS_DB_VERSION);
+                request.onupgradeneeded = () => {
+                    const db = request.result;
+                    if (!db.objectStoreNames.contains(MODEL_PREDICTIONS_DB_STORE)) db.createObjectStore(MODEL_PREDICTIONS_DB_STORE, { keyPath: 'key' });
+                };
+                request.onsuccess = () => resolve(request.result);
+                request.onerror = () => reject(request.error || new Error('No se pudo abrir IndexedDB.'));
+                request.onblocked = () => reject(new Error('IndexedDB está bloqueada por otra pestaña. Cierra otras pestañas de BETAGS y vuelve a intentar.'));
+            }).catch(error => { modelPredictionsDbPromise = null; throw error; });
+            return modelPredictionsDbPromise;
+        }
+
+        async function readModelPredictionsFromDb() {
+            const db = await openModelPredictionsDb();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(MODEL_PREDICTIONS_DB_STORE, 'readonly');
+                const request = tx.objectStore(MODEL_PREDICTIONS_DB_STORE).get(MODEL_PREDICTIONS_DB_KEY);
+                request.onsuccess = () => resolve(request.result ? request.result.value : null);
+                request.onerror = () => reject(request.error || new Error('No se pudo leer la memoria persistente.'));
+                tx.onerror = () => reject(tx.error || new Error('Falló la lectura de IndexedDB.'));
+            });
+        }
+
+        async function writeModelPredictionsToDb(records) {
+            const db = await openModelPredictionsDb();
+            const safeRecords = Array.isArray(records) ? records : [];
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(MODEL_PREDICTIONS_DB_STORE, 'readwrite');
+                tx.objectStore(MODEL_PREDICTIONS_DB_STORE).put({ key: MODEL_PREDICTIONS_DB_KEY, value: safeRecords, savedAt: new Date().toISOString() });
+                tx.oncomplete = () => resolve(true);
+                tx.onerror = () => reject(tx.error || new Error('IndexedDB rechazó el guardado.'));
+                tx.onabort = () => reject(tx.error || new Error('Se canceló la transacción de guardado.'));
+            });
+        }
+
+        async function persistModelPredictionsAndVerify(records) {
+            await writeModelPredictionsToDb(records);
+            const check = await readModelPredictionsFromDb();
+            if (!Array.isArray(check) || check.length !== records.length) throw new Error('IndexedDB no confirmó el número de registros guardados.');
+            const byId = new Map(check.map(r => [String(r && r.id), r]));
+            if (records.some(r => { const saved=byId.get(String(r && r.id)); return !saved || saved.status!==r.status || saved.actualHomeGoals!==r.actualHomeGoals || saved.actualAwayGoals!==r.actualAwayGoals; }))
+                throw new Error('IndexedDB no confirmó estado y marcador de todos los registros.');
+            // Solo tras verificación íntegra se libera la copia antigua que ocupaba localStorage.
+            try { localStorage.removeItem(MODEL_PREDICTIONS_STORAGE_KEY); } catch (_) {}
+            return true;
+        }
+
+        let modelPredictionsLoadPromise = null;
+        async function readOrMigrateModelPredictions() {
+            if (modelPredictionsLoadPromise) return modelPredictionsLoadPromise;
+            modelPredictionsLoadPromise = (async () => {
+                const fromDb = await readModelPredictionsFromDb();
+                if (Array.isArray(fromDb)) return fromDb;
+                const raw = localStorage.getItem(MODEL_PREDICTIONS_STORAGE_KEY);
+                if (raw === null) return [];
+                const legacy = JSON.parse(raw);
+                if (!Array.isArray(legacy)) throw new Error('La copia legacy existe, pero no contiene una lista válida; se dejó intacta.');
+                await persistModelPredictionsAndVerify(legacy);
+                return legacy;
+            })();
+            try { return await modelPredictionsLoadPromise; }
+            finally { modelPredictionsLoadPromise = null; }
+        }
         let modelPredictionRecords = [];
         let modelPredictionPreviewRows = [];
         // Origen temporal del formulario: solo se asigna al abrirlo desde el preselector.
         // Se guarda como metadato en la apuesta real; no altera pronósticos ni calibradores.
         let pendingModelPreselectorOrigin = null;
 
-        function loadModelPredictionRecords() {
-            // La memoria local del propietario no se carga en sesiones anónimas ni de usuarios.
+        async function loadModelPredictionRecords() {
             if (!isArea1Admin()) {
                 modelPredictionRecords = [];
                 renderModelPredictionLog();
@@ -7458,25 +7531,30 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 return;
             }
             try {
-                const raw = localStorage.getItem(MODEL_PREDICTIONS_STORAGE_KEY);
-                modelPredictionRecords = raw ? JSON.parse(raw) : [];
-                if (!Array.isArray(modelPredictionRecords)) modelPredictionRecords = [];
+                // Shared single-flight migration prevents concurrent auth/onload reads
+                // from racing and replacing a legacy payload with an empty array.
+                const records = await readOrMigrateModelPredictions();
+                modelPredictionRecords = Array.isArray(records) ? records : [];
                 area1LoadedOwnerId = AREA1_OWNER_USER_ID;
-            } catch (e) { console.warn('[ModelPredictions] No se pudo leer memoria local:', e); modelPredictionRecords = []; }
+            } catch (e) {
+                console.error('[ModelPredictions] Error leyendo/migrando a IndexedDB:', e);
+                // Preserve legacy source; do not overwrite with an empty array on failure.
+                try { const raw=localStorage.getItem(MODEL_PREDICTIONS_STORAGE_KEY); const old=raw?JSON.parse(raw):null; if(Array.isArray(old)) modelPredictionRecords=old; } catch (_) {}
+                showToast('No se pudo abrir la memoria persistente. Los datos antiguos se conservaron; revisa consola.');
+            }
             renderModelPredictionLog();
             fitPoissonCalibrationFromModelPredictions();
-            // Reconciliación al iniciar: recupera apuestas A1 que ya tenían
-            // marcador final antes de que la bitácora terminara de cargar/sincronizar.
             reconcileSettledA1Bets();
         }
 
-        function persistModelPredictionRecords() {
-            if (currentUser && !isArea1Admin()) { showToast('Área 1 es de solo lectura para esta cuenta.'); return; }
-            localStorage.setItem(MODEL_PREDICTIONS_STORAGE_KEY, JSON.stringify(modelPredictionRecords));
+        async function persistModelPredictionRecords() {
+            if (currentUser && !isArea1Admin()) throw new Error('Área 1 es de solo lectura para esta cuenta.');
+            await persistModelPredictionsAndVerify(modelPredictionRecords);
             cleanupLegacySettledA1AIEvaluations();
             renderModelPredictionLog();
             fitPoissonCalibrationFromModelPredictions();
             renderA1PendingMarkets();
+            return true;
         }
 
         // Eliminación segura de pronósticos de Área 1.
@@ -7582,7 +7660,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
 
             modelPredictionRecords = modelPredictionRecords.filter(r => String(r.id) !== String(id));
             try {
-                persistModelPredictionRecords();
+                await persistModelPredictionRecords();
                 showToast('Partido eliminado y memoria de Área 1 actualizada.');
             } catch (e) {
                 console.error('[ModelPredictions] Error guardando la eliminación local:', e);
@@ -7829,7 +7907,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 status:'PENDING', actualHomeGoals:null, actualAwayGoals:null, results:null, settledAt:null
             }));
             modelPredictionRecords = [...newRows,...modelPredictionRecords];
-            persistModelPredictionRecords();
+            try { await persistModelPredictionRecords(); } catch(e) { modelPredictionRecords=modelPredictionRecords.filter(r=>!newRows.some(n=>String(n.id)===String(r.id))); console.error(e); showToast('No se guardaron los nuevos pronósticos: '+e.message); return; }
             modelPredictionPreviewRows=[];
             document.getElementById('saveModelPredictionBatchBtn').disabled=true;
             document.getElementById('modelPredictionPreview').classList.add('hidden');
@@ -7973,7 +8051,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 });
                 modelPredictionRecords=Array.from(map.values()).sort((a,b)=>String(b.analyzedAt).localeCompare(String(a.analyzedAt)));
                 area1CentralLoaded = true;
-                persistModelPredictionRecords();
+                await persistModelPredictionRecords();
                 fitPoissonCalibrationFromModelPredictions();
                 if (modelPredictionCalibrationEnabled && Number(document.getElementById('homeGf')?.value || 0) + Number(document.getElementById('awayGf')?.value || 0) > 0) calculatePoisson();
                 renderModelPreselector();
@@ -7981,20 +8059,23 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             } catch(e) { console.error('[ModelPredictions] Cloud read failed:',e); showToast('No se pudo sincronizar. Comprueba el SQL de roles de Área 1.'); }
         }
 
-        function updateModelPredictionOdds(id, market, value) {
+        async function updateModelPredictionOdds(id, market, value) {
             if (!isArea1Admin()) { showToast('Solo el administrador puede modificar Área 1.'); return; }
             const r=modelPredictionRecords.find(x=>x.id===id); if(!r||r.status==='SETTLED')return;
-            r.odds=r.odds||{}; r.odds[market]=value===''?'':Math.max(1,Number(value)||1).toString();
-            persistModelPredictionRecords(); if(currentUser&&supabaseClient)syncModelPredictionsToCloud([r]);
+            const previous=JSON.stringify(r.odds||{}); r.odds=r.odds||{}; r.odds[market]=value===''?'':Math.max(1,Number(value)||1).toString();
+            try { await persistModelPredictionRecords(); if(currentUser&&supabaseClient) await syncModelPredictionsToCloud([r]); }
+            catch(e) { r.odds=JSON.parse(previous); console.error('[ModelPredictions] odds persistence failed',e); showToast('No se guardó la cuota; memoria persistente llena o inaccesible.'); }
         }
 
-        function settleModelPrediction(id) {
+        async function settleModelPrediction(id) {
             if (!isArea1Admin()) { showToast('Solo el administrador puede liquidar pronósticos de Área 1.'); return; }
             const r=modelPredictionRecords.find(x=>x.id===id); if(!r)return;
             const hg=Number(document.getElementById(`mp_home_score_${id}`)?.value), ag=Number(document.getElementById(`mp_away_score_${id}`)?.value);
             if(!Number.isInteger(hg)||!Number.isInteger(ag)||hg<0||ag<0){showToast('Introduce un marcador válido para ambos equipos.');return;}
+            const before=JSON.parse(JSON.stringify(r));
             if (!applyModelPredictionScore(r,hg,ag,'manual')) { showToast('Este pronóstico ya está resuelto o el marcador no es válido.'); return; }
-            persistModelPredictionRecords(); if(currentUser&&supabaseClient)syncModelPredictionsToCloud([r]);
+            try { await persistModelPredictionRecords(); if(currentUser&&supabaseClient) await syncModelPredictionsToCloud([r]); }
+            catch(e) { Object.assign(r,before); console.error('[ModelPredictions] manual settlement persistence failed',e); showToast('No se guardó el marcador; se restauró el pronóstico previo.'); return; }
             showToast('Marcador guardado: se resolvieron 1X2, Over/Under 2.5 y BTTS.');
         }
 
@@ -8261,6 +8342,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 showToast('No hay pronósticos pendientes listos para aplicar.'); return;
             }
             if (applyBtn) applyBtn.disabled=true;
+            const beforeImport=JSON.parse(JSON.stringify(modelPredictionRecords));
             const updated=[], skipped=[], errors=[];
             const normComp=normalizeModelResultCompetition, normTeam=normalizeModelResultTeam;
             const sameFixture=(r,row)=>r && normComp(r.league)===normComp(row.league) && normTeam(r.home)===normTeam(row.home) && normTeam(r.away)===normTeam(row.away);
@@ -8288,18 +8370,13 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                     showToast('No se actualizaron. La causa detallada aparece en el estado y consola.');
                     return;
                 }
-                // Persistencia directa y verificada antes de refrescar componentes de interfaz.
-                const storageKey=MODEL_PREDICTIONS_STORAGE_KEY;
-                const serialized=JSON.stringify(modelPredictionRecords);
-                localStorage.setItem(storageKey,serialized);
-                const persisted=JSON.parse(localStorage.getItem(storageKey)||'[]');
-                const persistedIds=new Set(persisted.filter(r=>r && r.status==='SETTLED').map(r=>String(r.id)));
-                const notPersisted=updated.filter(r=>!persistedIds.has(String(r.id)));
-                if (notPersisted.length) throw new Error(`LocalStorage no confirmó ${notPersisted.length} registros liquidados.`);
-                // Mantiene render/calibración y limpia evaluaciones asociadas sin permitir que
-                // un fallo de UI deshaga la escritura ya verificada.
-                try { persistModelPredictionRecords(); }
-                catch(renderError) { console.error('[BETAGS] Persistencia escrita, fallo posterior de render:',renderError); }
+                // Guardado transaccional fuera de localStorage: evita el límite de cuota.
+                // Si IndexedDB falla, restauramos el snapshot en memoria y no anunciamos éxito.
+                await persistModelPredictionsAndVerify(modelPredictionRecords);
+                try {
+                    cleanupLegacySettledA1AIEvaluations();
+                    renderModelPredictionLog(); fitPoissonCalibrationFromModelPredictions(); renderA1PendingMarkets();
+                } catch(renderError) { console.error('[BETAGS] Guardado confirmado; fallo posterior de render:',renderError); }
                 let cloudSynced=null;
                 if (currentUser && supabaseClient) cloudSynced=await syncModelPredictionsToCloud(updated);
                 try { cleanupSettledA1AIEvaluations({ notify:false }); } catch(cleanError) { console.warn('[BETAGS] cleanup post-import:',cleanError); }
@@ -8314,8 +8391,9 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 showToast(`${updated.length} pronósticos actualizados; ${skipped.length} omitidos.`);
                 console.info('[BETAGS import results] Aplicación confirmada', {updated:updated.length, skipped:skipped.length, cloudSynced, ids:[...updatedIds]});
             } catch(error) {
-                console.error('[BETAGS import results] Error al guardar:',error);
-                if (status) status.textContent=`Error al persistir la actualización: ${error.message||error}. Revisa consola antes de repetir.`;
+                modelPredictionRecords=beforeImport;
+                console.error('[BETAGS import results] Error al guardar; snapshot restaurado:',error);
+                if (status) status.textContent=`Error al persistir en IndexedDB: ${error.message||error}. No se confirmó la actualización; memoria en pantalla restaurada.`;
                 if (applyBtn) applyBtn.disabled=false;
                 showToast('Falló la persistencia. No repitas hasta revisar el estado mostrado.');
             }
