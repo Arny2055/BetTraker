@@ -8775,14 +8775,28 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const minWins = Math.max(5, Number(a1PendingRules?.minWins || 5));
             const minLosses = Math.max(5, Number(a1PendingRules?.minLosses || 5));
             const targetP = Number(rawProbability) * 100;
+            // Fiabilidad empírica por intervalos globales de 5 puntos porcentuales.
+            // Los intervalos son [40,45), [45,50), ...; 100% queda en [95,100].
+            const bucketLower = Math.max(0, Math.min(95, Math.floor(targetP / 5) * 5));
+            const bucketUpper = bucketLower === 95 ? 100 : bucketLower + 5;
+            const bucketRows = rows.filter(row => {
+                const p = Number(row.prob);
+                return p >= bucketLower && (bucketLower === 95 ? p <= 100 : p < bucketUpper);
+            });
+            const bucketCount = bucketRows.length;
+            const bucketWins = bucketRows.filter(row => row.status === 'WON').length;
+            const bucketHitRate = bucketCount ? bucketWins / bucketCount : null;
+            const bucketMeanProbability = bucketCount ? bucketRows.reduce((sum,row)=>sum+Number(row.prob),0)/bucketCount/100 : null;
+            const bucketGap = Number.isFinite(bucketHitRate) && Number.isFinite(bucketMeanProbability) ? bucketHitRate-bucketMeanProbability : null;
+            const bucketEnough = bucketCount >= minCount && bucketWins >= minWins && (bucketCount-bucketWins) >= minLosses;
             const nearby = rows.filter(row => Math.abs(Number(row.prob) - targetP) <= 5);
             const nearbyCount = nearby.length;
             const enough = n >= minCount && wins >= minWins && losses >= minLosses &&
                 Number.isFinite(brier) && Number.isFinite(gap);
             if (!n || !Number.isFinite(brier) || !Number.isFinite(gap))
-                return { score:null, level:'SIN HISTORIAL', tone:'slate', count:n, wins, losses, effectiveCount, brier:null, gap:null, nearbyCount, enough:false };
+                return { score:null, level:'SIN HISTORIAL', tone:'slate', count:n, wins, losses, effectiveCount, brier:null, gap:null, nearbyCount, enough:false, bucketLower, bucketUpper, bucketCount, bucketWins, bucketHitRate, bucketMeanProbability, bucketGap, bucketEnough };
             if (!enough)
-                return { score:null, level:'MUESTRA INSUFICIENTE', tone:'amber', count:n, wins, losses, effectiveCount, brier, gap, nearbyCount, enough:false };
+                return { score:null, level:'MUESTRA INSUFICIENTE', tone:'amber', count:n, wins, losses, effectiveCount, brier, gap, nearbyCount, enough:false, bucketLower, bucketUpper, bucketCount, bucketWins, bucketHitRate, bucketMeanProbability, bucketGap, bucketEnough };
 
             // Nuevo índice: habilidad frente al pronóstico base (frecuencia histórica),
             // no se otorgan puntos por el mero hecho de que la selección sea favorita.
@@ -8819,6 +8833,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             else if(score>=60){level='FIABILIDAD MEDIA';tone='amber';}
             return {score,level,tone,count:n,wins,losses,effectiveCount,brier,gap,nearbyCount,enough,
                 brierSkill,baseRate,baselineBrier,localGap,localBrier,
+                bucketLower,bucketUpper,bucketCount,bucketWins,bucketHitRate,bucketMeanProbability,bucketGap,bucketEnough,
                 components:{skillComponent,calibrationComponent,sampleComponent,localComponent}};
         }
 
@@ -9378,7 +9393,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             if (countEl) countEl.textContent = String(eligibleRecords.length);
             if (leaguesEl) leaguesEl.textContent = String(groups.size);
             if (notice) notice.textContent = eligibleRecords.length
-                ? `${eligibleRecords.length} partidos pendientes en ${groups.size} ligas seleccionadas. Fiabilidad y calibración se calculan con el historial A1 global de todas las ligas, por mercado y selección independientes; muestra insuficiente no recibe puntuación. Se muestran todos los mercados calculables.`
+                ? `${eligibleRecords.length} partidos pendientes en ${groups.size} ligas seleccionadas. Fiabilidad y calibración se calculan con el historial A1 global de todas las ligas, por mercado/selección y rangos de probabilidad de 5 pp; muestra insuficiente no recibe puntuación. Se muestran todos los mercados calculables.`
                 : selectedLeagues.size
                     ? 'No hay partidos pendientes con datos suficientes en las ligas seleccionadas. Los registros permanecen guardados.'
                     : 'No has seleccionado ninguna liga. Marca al menos una para mostrar sus partidos pendientes.';
@@ -9420,7 +9435,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                             const reliability = m.calibration?.[key]?.reliability || { score:null, level:'SIN HISTORIAL', tone:'slate', count:0 };
                             const reliabilityTone = { emerald:'text-emerald-200 border-emerald-500/35 bg-emerald-500/10', cyan:'text-cyan-200 border-cyan-500/35 bg-cyan-500/10', amber:'text-amber-200 border-amber-500/35 bg-amber-500/10', rose:'text-rose-200 border-rose-500/35 bg-rose-500/10', slate:'text-slate-300 border-slate-700 bg-slate-800/50' }[reliability.tone] || 'text-slate-300 border-slate-700 bg-slate-800/50';
                             const isBestReliability = key === bestReliabilityKey;
-                            const reliabilityLine = `<div class="mt-1 rounded-md border px-2 py-1.5 ${reliabilityTone}"><div class="flex items-center justify-between gap-1"><span class="text-[8px] font-black uppercase tracking-wide">FIABILIDAD</span><b class="text-[11px] font-black tabular-nums">${Number.isFinite(reliability.score) ? `${reliability.score}/100` : reliability.level}</b></div><div class="text-[7px] leading-relaxed mt-0.5 opacity-90">${reliability.level} · N=${reliability.count || 0} · Aciertos ${reliability.wins || 0} / Fallos ${reliability.losses || 0}${Number.isFinite(reliability.brier) ? ` · Brier ${reliability.brier.toFixed(3)}` : ''}${Number.isFinite(reliability.gap) ? ` · Brecha ${reliability.gap >= 0 ? '+' : ''}${(reliability.gap*100).toFixed(1)} pp` : ''}</div>${reliability.enough ? `<div class="text-[7px] opacity-75 mt-0.5">Casos similares ±5 pp: ${reliability.nearbyCount}</div>` : '<div class="text-[7px] opacity-75 mt-0.5">Se necesitan al menos 15 casos, 5 aciertos y 5 fallos para puntuar.</div>'}</div>`;
+                            const reliabilityLine = `<div class="mt-1 rounded-md border px-2 py-1.5 ${reliabilityTone}"><div class="flex items-center justify-between gap-1"><span class="text-[8px] font-black uppercase tracking-wide">FIABILIDAD</span><b class="text-[11px] font-black tabular-nums">${Number.isFinite(reliability.score) ? `${reliability.score}/100` : reliability.level}</b></div><div class="text-[7px] leading-relaxed mt-0.5 opacity-90">${reliability.level} · N=${reliability.count || 0} · Aciertos ${reliability.wins || 0} / Fallos ${reliability.losses || 0}${Number.isFinite(reliability.brier) ? ` · Brier ${reliability.brier.toFixed(3)}` : ''}${Number.isFinite(reliability.gap) ? ` · Brecha ${reliability.gap >= 0 ? '+' : ''}${(reliability.gap*100).toFixed(1)} pp` : ''}</div><div class="text-[7px] opacity-90 mt-1">Rango global ${Number.isFinite(reliability.bucketLower) ? reliability.bucketLower : Math.floor(Number(prob)*20)*5}%–${Number.isFinite(reliability.bucketUpper) ? reliability.bucketUpper : Math.min(100,Math.floor(Number(prob)*20)*5+5)}%: ${Number.isFinite(reliability.bucketHitRate) ? `acierto real ${ (reliability.bucketHitRate*100).toFixed(1)}%` : 'sin datos'} · N=${reliability.bucketCount || 0}${Number.isFinite(reliability.bucketMeanProbability) ? ` · prob. media ${(reliability.bucketMeanProbability*100).toFixed(1)}%` : ''}${Number.isFinite(reliability.bucketGap) ? ` · brecha ${(reliability.bucketGap*100).toFixed(1)} pp` : ''}</div>${reliability.bucketEnough ? '<div class="text-[7px] opacity-75 mt-0.5">Muestra del rango suficiente</div>' : '<div class="text-[7px] opacity-75 mt-0.5">Rango sin muestra mínima (15 partidos, 5 aciertos y 5 fallos): dato descriptivo, no concluyente.</div>'}</div>`;
                             const proof = leagueProfitability[leagueProofKey] && leagueProfitability[leagueProofKey][key];
                             const hasProof = !!(proof && Number.isFinite(Number(proof.count)) && Number(proof.count) > 0 &&
                                 Number.isFinite(Number(proof.probabilityMin)) && Number.isFinite(Number(proof.probabilityMax)));
