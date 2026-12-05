@@ -8761,9 +8761,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             return history;
         }
 
-        // Fiabilidad estadística individual para cada mercado de cada partido.
-        // Reutiliza el historial geométrico ya calculado; no modifica probabilidades,
-        // cuotas justas, calibración, filtros ni registros de apuestas.
+        // Métricas auxiliares de fiabilidad histórica por mercado/selección.
+        // La calibración efectiva de A1 se aplica en getA1PendingGeometricMarkets.
         function calculateA1MarketReliability(history, rawProbability, calibratedProbability) {
             const h = history || {};
             const n = Number(h.count || 0), wins = Number(h.wins || 0), losses = Number(h.losses || 0);
@@ -8850,6 +8849,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 bttsNo: { market:'Ambos Anotan', selection:'Ambos Anotan No' }
             };
             const result = { ...original, original: { ...original }, calibration: {} };
+            const histories = {};
+            // Ajuste histórico global (todos los países/ligas), individual por mercado + selección.
             Object.entries(definitions).forEach(([key, definition]) => {
                 const history = buildA1GeometricPendingSelectionHistory(record.league, definition.market, definition.selection, historyCache);
                 const rules = a1PendingRules || A1_PENDING_RULES_DEFAULTS;
@@ -8861,10 +8862,25 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                     ? Math.max(0.000001, Math.min(0.999999,
                         poissonCalibrationSigmoid(history.model.a + history.model.b * poissonCalibrationLogit(rawProbability))))
                     : rawProbability;
-                // Partidos pendientes de A1 utiliza siempre la probabilidad original.
-                // El resultado calibrado se conserva únicamente como metadato histórico;
-                // no interviene en la visualización, cuota justa ni registro de la selección.
-                result[key] = rawProbability;
+                histories[key] = { history, valid, rawProbability, calibratedProbability, definition };
+            });
+            // Normaliza cada familia para que sus probabilidades sumen exactamente 100%:
+            // 1X2 (Local/X/Visitante), OU2.5 (Over/Under) y BTTS (Sí/No).
+            const probabilityGroups = [
+                ['homeWin','draw','awayWin'], ['over25','under25'], ['bttsYes','bttsNo']
+            ];
+            probabilityGroups.forEach(keys => {
+                const values = keys.map(key => Math.max(0.000001, Number(histories[key].calibratedProbability) || 0));
+                const total = values.reduce((sum,value)=>sum+value,0);
+                keys.forEach((key,index) => {
+                    const normalized = total > 0 ? values[index] / total : 1 / keys.length;
+                    histories[key].calibratedProbability = normalized;
+                    result[key] = normalized;
+                });
+            });
+            Object.entries(histories).forEach(([key,item]) => {
+                const {history,valid,rawProbability,definition} = item;
+                const calibratedProbability = item.calibratedProbability;
                 result.calibration[key] = {
                     active: valid, rawProbability, calibratedProbability,
                     count: history.count, allCount: history.allCount, wins: history.wins, losses: history.losses,
