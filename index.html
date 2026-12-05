@@ -782,7 +782,7 @@
                         <button type="button" id="modelPredictionCalibrationButton" onclick="toggleModelPredictionCalibration()" class="w-full text-[10px] font-black bg-slate-700/40 hover:bg-slate-700/60 border border-slate-600 text-slate-200 px-3 py-2 rounded-lg flex items-center justify-center gap-2 transition-all active:scale-[0.98]">
                             <i class="fa-solid fa-toggle-off text-sm"></i> <span id="modelPredictionCalibrationLabel">CALIBRAR CON PRONÓSTICOS</span>
                         </button>
-                        <p id="modelPredictionCalibrationDetail" class="text-[8px] text-slate-400 text-center">Usa todos los pronósticos guardados y liquidados, apostados o no. Requiere 15 observaciones por selección, con al menos 5 aciertos y 5 fallos.</p>
+                        <p id="modelPredictionCalibrationDetail" class="text-[8px] text-slate-400 text-center">Usa hasta los 2,000 pronósticos liquidados más recientes por selección, de todas las ligas y países. Requiere 15 observaciones por selección, con al menos 5 aciertos y 5 fallos.</p>
                         <p id="modelPredictionCalibrationStatus" class="text-[8px] text-cyan-200/80 text-center">Aún no se ha analizado la memoria de pronósticos.</p>
                     </div>
                     <div id="poissonReliabilityPanel" class="mt-2 p-2.5 rounded-xl border border-cyan-500/30 bg-cyan-950/15 space-y-2">
@@ -6927,21 +6927,30 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         const MODEL_PREDICTION_CALIBRATION_WINDOW = 2000;
         const MODEL_PREDICTION_CALIBRATION_HALF_LIFE_DAYS = 120;
 
+        // Fecha cronológica del partido (no fecha de consulta). Admite YYYY-MM-DD,
+        // ISO completo y timestamps; si falta, usa analyzedAt/settledAt como respaldo.
         function getModelPredictionCalibrationTimestamp(row) {
             const matchDate = String(row?.calibrationDate || row?.matchDate || '').trim();
-            if (/^\d{4}-\d{2}-\d{2}$/.test(matchDate)) {
-                const parsed = Date.parse(`${matchDate}T12:00:00Z`);
-                if (Number.isFinite(parsed)) return parsed;
+            if (matchDate) {
+                const parsedMatch = /^\d{4}-\d{2}-\d{2}$/.test(matchDate)
+                    ? Date.parse(`${matchDate}T12:00:00Z`) : Date.parse(matchDate);
+                if (Number.isFinite(parsedMatch)) return parsedMatch;
             }
             const fallback = Date.parse(row?.analyzedAt || row?.settledAt || '');
             return Number.isFinite(fallback) ? fallback : 0;
         }
 
+        // Selección GLOBAL (todas las ligas/países): ordenar todas las observaciones
+        // liquidadas de una selección por fecha descendente y cortar SOLO después
+        // de ordenar. Así la ventana contiene las 2,000 más recientes disponibles.
         function prepareRecentModelPredictionCalibrationRows(rows) {
             const valid = (rows || []).filter(row => row && row.is_parlay !== true && row.is_parlay !== 'true' &&
                 (row.status === 'WON' || row.status === 'LOST') && Number.isFinite(Number(row.prob)) &&
                 Number(row.prob) > 0 && Number(row.prob) < 100);
-            valid.sort((a, b) => getModelPredictionCalibrationTimestamp(b) - getModelPredictionCalibrationTimestamp(a));
+            valid.sort((a, b) => {
+                const dateDiff = getModelPredictionCalibrationTimestamp(b) - getModelPredictionCalibrationTimestamp(a);
+                return dateDiff || 0;
+            });
             const selected = valid.slice(0, MODEL_PREDICTION_CALIBRATION_WINDOW);
             const now = Date.now();
             const halfLifeMs = MODEL_PREDICTION_CALIBRATION_HALF_LIFE_DAYS * 86400000;
