@@ -8569,17 +8569,18 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             return a1PendingReliabilityHistoryCache;
         }
 
-        // Calibración de los mercados geométricos pendientes de A1.
-        // Entrena con el MISMO origen probabilístico (GF/GA geométrico) de partidos A1 ya liquidados,
-        // separado por liga + mercado + selección. Aplica las reglas de Área 1:
-        // mínimo 15 observaciones, 5 aciertos y 5 fallos, ventana 200 y vida media 120 días.
-        // Si una selección no cumple todos los requisitos, conserva la probabilidad original.
+        // Fiabilidad global de los mercados geométricos pendientes de A1.
+        // Entrena con el MISMO origen probabilístico (GF/GA geométrico) de TODOS
+        // los partidos A1 liquidados, sin filtrar por liga; mantiene separado mercado + selección.
+        // Aplica las reglas de Área 1: mínimo 15 observaciones, 5 aciertos y 5 fallos,
+        // ventana 200 y vida media 120 días. Si no cumple, conserva probabilidad original.
         function buildA1GeometricPendingSelectionHistory(league, market, selection, historyCache = null) {
-            const cacheKey = `${normalizePoissonLeague(league)}|${market}|${selection}`;
+            // La liga se conserva en la firma por compatibilidad con llamadas existentes,
+            // pero ya no restringe el conjunto histórico: se combinan todas las ligas.
+            const cacheKey = `GLOBAL|${market}|${selection}`;
             if (historyCache instanceof Map && historyCache.has(cacheKey)) return historyCache.get(cacheKey);
             const settled = (Array.isArray(modelPredictionRecords) ? modelPredictionRecords : [])
                 .filter(r => r && r.status === 'SETTLED' &&
-                    normalizePoissonLeague(r.league) === normalizePoissonLeague(league) &&
                     Number.isInteger(Number(r.actualHomeGoals)) && Number.isInteger(Number(r.actualAwayGoals)));
             const rows = [];
             settled.forEach(r => {
@@ -9226,7 +9227,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             if (countEl) countEl.textContent = String(eligibleRecords.length);
             if (leaguesEl) leaguesEl.textContent = String(groups.size);
             if (notice) notice.textContent = eligibleRecords.length
-                ? `${eligibleRecords.length} partidos pendientes en ${groups.size} ligas seleccionadas. Fiabilidad calculada automáticamente por mercado con el historial A1; muestra insuficiente se etiqueta sin asignar puntuación. Se muestran todos los mercados calculables.`
+                ? `${eligibleRecords.length} partidos pendientes en ${groups.size} ligas seleccionadas. Fiabilidad calculada automáticamente por mercado y selección usando resultados históricos de todas las ligas A1; muestra insuficiente se etiqueta sin asignar puntuación. Se muestran todos los mercados calculables.`
                 : selectedLeagues.size
                     ? 'No hay partidos pendientes con datos suficientes en las ligas seleccionadas. Los registros permanecen guardados.'
                     : 'No has seleccionado ninguna liga. Marca al menos una para mostrar sus partidos pendientes.';
