@@ -9172,6 +9172,51 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             try { localStorage.setItem(A1_PENDING_SELECTED_LEAGUES_KEY, JSON.stringify(a1PendingSelectedLeagues || [])); }
             catch (e) { console.warn('No se pudo guardar la selección de ligas A1:', e); }
         }
+        // Nombre de liga exclusivamente visual para la sección Partidos pendientes de A1.
+        // Nunca se escribe en registros, historial, calibración, filtros internos ni Supabase.
+        function getA1PendingLeagueDisplayName(originalLeague) {
+            const original = String(originalLeague || 'Sin competición').trim();
+            if (!original) return 'Sin competición';
+            const countryNames = {
+                DK:'Dinamarca', SE:'Suecia', NO:'Noruega', FI:'Finlandia', IS:'Islandia',
+                GB:'Reino Unido', UK:'Reino Unido', IE:'Irlanda', EN:'Inglaterra', SC:'Escocia', WA:'Gales', NI:'Irlanda del Norte',
+                ES:'España', PT:'Portugal', FR:'Francia', DE:'Alemania', IT:'Italia', NL:'Países Bajos', BE:'Bélgica',
+                CH:'Suiza', AT:'Austria', GR:'Grecia', TR:'Turquía', CY:'Chipre', MT:'Malta', LU:'Luxemburgo',
+                PL:'Polonia', CZ:'Chequia', SK:'Eslovaquia', HU:'Hungría', RO:'Rumanía', BG:'Bulgaria',
+                HR:'Croacia', RS:'Serbia', SI:'Eslovenia', BA:'Bosnia y Herzegovina', ME:'Montenegro',
+                MK:'Macedonia del Norte', AL:'Albania', XK:'Kosovo', UA:'Ucrania', RU:'Rusia', BY:'Bielorrusia',
+                EE:'Estonia', LV:'Letonia', LT:'Lituania', MD:'Moldavia',
+                US:'Estados Unidos', CA:'Canadá', MX:'México', BR:'Brasil', AR:'Argentina', CL:'Chile',
+                CO:'Colombia', PE:'Perú', EC:'Ecuador', UY:'Uruguay', PY:'Paraguay', BO:'Bolivia', VE:'Venezuela',
+                CR:'Costa Rica', PA:'Panamá', HN:'Honduras', GT:'Guatemala', SV:'El Salvador', NI:'Nicaragua',
+                JM:'Jamaica', DO:'República Dominicana',
+                JP:'Japón', KR:'Corea del Sur', CN:'China', AU:'Australia', NZ:'Nueva Zelanda',
+                IN:'India', ID:'Indonesia', MY:'Malasia', TH:'Tailandia', VN:'Vietnam', SG:'Singapur',
+                SA:'Arabia Saudita', AE:'Emiratos Árabes Unidos', QA:'Catar', BH:'Baréin', KW:'Kuwait',
+                IL:'Israel', IR:'Irán', IQ:'Irak', JO:'Jordania', LB:'Líbano',
+                ZA:'Sudáfrica', EG:'Egipto', MA:'Marruecos', DZ:'Argelia', TN:'Túnez', NG:'Nigeria',
+                GH:'Ghana', KE:'Kenia', TZ:'Tanzania', ZM:'Zambia', ZW:'Zimbabue'
+            };
+            // Códigos de federación/país usados en feeds: GB-ENG, GB-SCO, etc.
+            const sub = original.match(/^([A-Z]{2})-([A-Z]{3})\s+(.+)$/i);
+            if (sub) {
+                const subCountry = {ENG:'Inglaterra',SCO:'Escocia',WAL:'Gales',NIR:'Irlanda del Norte'}[sub[2].toUpperCase()];
+                const country = subCountry || countryNames[sub[1].toUpperCase()];
+                if (country) return country + ' · ' + sub[3].trim();
+            }
+            const prefix = original.match(/^([A-Z]{2})[\s:_-]+(.+)$/i);
+            if (prefix && countryNames[prefix[1].toUpperCase()])
+                return countryNames[prefix[1].toUpperCase()] + ' · ' + prefix[2].trim();
+            // Cuando el proveedor ya entrega el país escrito, normaliza únicamente
+            // algunos nombres frecuentes; conserva intacto el nombre de competición.
+            const fullCountry = original.match(/^(Denmark|Danish|Sweden|Swedish|Norway|Norwegian|Finland|Finnish|England|English|Scotland|Scottish|Wales|Welsh|Spain|Spanish|Portugal|Portuguese|France|French|Germany|German|Italy|Italian|Netherlands|Dutch|Belgium|Belgian)\s+(.+)$/i);
+            if (fullCountry) {
+                const names={denmark:'Dinamarca',danish:'Dinamarca',sweden:'Suecia',swedish:'Suecia',norway:'Noruega',norwegian:'Noruega',finland:'Finlandia',finnish:'Finlandia',england:'Inglaterra',english:'Inglaterra',scotland:'Escocia',scottish:'Escocia',wales:'Gales',welsh:'Gales',spain:'España',spanish:'España',portugal:'Portugal',portuguese:'Portugal',france:'Francia',french:'Francia',germany:'Alemania',german:'Alemania',italy:'Italia',italian:'Italia',netherlands:'Países Bajos',dutch:'Países Bajos',belgium:'Bélgica',belgian:'Bélgica'};
+                return names[fullCountry[1].toLowerCase()] + ' · ' + fullCountry[2].trim();
+            }
+            return original;
+        }
+
         function renderA1PendingLeagueSelector(availableLeagues) {
             const selector = document.getElementById('a1PendingLeagueSelector');
             if (!selector) return;
@@ -9541,7 +9586,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 return `
                 <details class="rounded-xl border border-slate-700/80 bg-slate-950/45 overflow-hidden">
                     <summary class="cursor-pointer list-none flex items-center justify-between gap-2 px-3 py-3 bg-slate-900/80">
-                        <span class="min-w-0"><b class="block text-[11px] text-white truncate">${esc(league)}</b><small class="block text-[8px] text-slate-400">${items.length} partido(s) · ${leaguePlayedCount} disputados ${poorSample ? '· MUESTRA POBRE' : ''}</small><span class="inline-block mt-1">${leagueGapBadge.html}</span></span>
+                        <span class="min-w-0"><b class="block text-[11px] text-white truncate">${esc(getA1PendingLeagueDisplayName(league))}</b><small class="block text-[8px] text-slate-400">${items.length} partido(s) · ${leaguePlayedCount} disputados ${poorSample ? '· MUESTRA POBRE' : ''}</small><span class="inline-block mt-1">${leagueGapBadge.html}</span></span>
                         <span class="text-[9px] font-black text-amber-200 border border-amber-500/30 bg-amber-500/10 rounded-lg px-2 py-1">VER PARTIDOS <i class="fa-solid fa-chevron-down ml-1"></i></span>
                     </summary>
                     <div class="p-2 space-y-2">${items.map(({record, markets:m, eligibleKeys}) => {
