@@ -453,6 +453,16 @@
             </details>
         </header>
 
+        <section id="betagsEnginePanelV3" class="glass-card rounded-2xl p-3 border border-teal-500/40 space-y-2" style="grid-column:1 / -1;">
+            <div class="flex items-center justify-between gap-2"><h2 class="text-xs font-black text-teal-200"><i class="fa-solid fa-brain mr-1"></i> MOTOR POISSON V3 · GF / GC</h2><button id="betagsEngineRefreshV3" type="button" class="text-[10px] font-black rounded-lg border border-teal-500/40 px-2 py-1.5 text-teal-200">ACTUALIZAR MODELO</button></div>
+            <label for="betagsEngineSelectV3" class="block text-[10px] font-bold text-slate-300">Modelo para nuevos cálculos A2 y nuevos pronósticos A1</label>
+            <select id="betagsEngineSelectV3" class="w-full bg-slate-950 border border-teal-500/40 rounded-lg p-2 text-xs text-white">
+                <option value="AUTO" selected>AUTO · mejor candidato validado (predeterminado)</option><option value="LEGACY">Original BETAGS · comportamiento anterior</option><option value="M1">M1 · geométrico puro</option><option value="M2">M2 · factor K</option><option value="M3">M3 · ponderación GF/GC + K</option><option value="M4">M4 · adaptativo suavizado</option><option value="M5">M5 · adaptativo + Dixon-Coles entrenado</option>
+            </select>
+            <p id="betagsEngineStatusV3" role="status" class="text-[10px] text-teal-200">AUTO: espera historial A1 elegible; respaldo original disponible.</p>
+            <p class="text-[9px] text-slate-400">Entrena con GF/GC y marcadores A1 anteriores a hoy, sin modificar registros. AUTO exige mejora en validación y test frente al original con Dixon-Coles; mínimo 70 partidos. M2–M5 manuales son experimentales. Platt anterior solo se aplica en modo original; los nuevos A1 conservan su versión. Historiales y backtesting general pueden incluir distintas versiones. Intervalos de confianza anteriores no se aplican al motor nuevo. La matriz visual conserva 0–10; los cálculos V3 incluyen la cola completa. La calibración de apuestas reales conserva el esquema remoto anterior, sin columna de versión.</p>
+        </section>
+
         <nav id="quickNav" class="sticky top-1 z-30 glass-card rounded-2xl p-1.5 border border-emerald-500/30 shadow-xl">
             <div class="flex items-center gap-1 overflow-x-auto no-scrollbar">
                 <button onclick="scrollToSection('sec-a1-pending-markets')" class="shrink-0 px-2 py-1.5 rounded-lg text-[10px] font-black text-amber-200 hover:bg-slate-800 hover:text-white flex items-center gap-1 transition-all active:scale-95">
@@ -496,7 +506,7 @@
                 <div class="flex items-start justify-between gap-2">
                     <div>
                         <h2 class="text-sm font-black text-white flex items-center gap-2"><i class="fa-solid fa-list-check text-amber-300"></i> Partidos pendientes de A1</h2>
-                        <p class="text-[9px] text-slate-400 mt-1">Agrupados por liga. Los mercados se recalculan con los GF/GA guardados y Poisson de media geométrica. Registra cada selección como sencilla o añádela al constructor de Parlay.</p>
+                        <p class="text-[9px] text-slate-400 mt-1">Agrupados por liga. Los registros anteriores usan Poisson geométrico; los V3 conservan el modelo y probabilidades guardados. Registra cada selección como sencilla o añádela al constructor de Parlay.</p>
                     </div>
                     <button type="button" onclick="renderA1PendingMarkets()" class="shrink-0 text-[9px] font-black bg-amber-500/10 border border-amber-400/30 text-amber-200 rounded-lg px-2.5 py-2"><i class="fa-solid fa-rotate mr-1"></i>ACTUALIZAR</button>
                 </div>
@@ -544,7 +554,7 @@
                 <div id="a1PendingMarketsLeagueList" class="space-y-2">
                     <p class="text-[9px] text-slate-500 text-center py-3">Aún no hay partidos para mostrar.</p>
                 </div>
-                <p class="text-[8px] leading-relaxed text-slate-500">Las probabilidades mostradas son las del modelo Poisson geométrico original calculado desde inputs de Área 1. Este apartado no modifica la memoria de pronósticos, no marca partidos como resueltos y no inventa cuotas: la cuota real se captura en el formulario de la apuesta.</p>
+                <p class="text-[8px] leading-relaxed text-slate-500">Los registros anteriores conservan el cálculo geométrico; los nuevos V3 muestran sus probabilidades guardadas antes del partido. Este apartado no modifica la memoria de pronósticos, no marca partidos como resueltos y no inventa cuotas: la cuota real se captura en el formulario de la apuesta.</p>
             </section>
         </section>
 
@@ -3116,14 +3126,14 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                     continue;
                 }
 
-                const matrixInfo = matchMatrices[matchName];
+                const matrixInfo = group[0].engineMatrix || matchMatrices[matchName];
                 const allHaveTypes = group.every(s => s.marketType);
 
                 if (matrixInfo && allHaveTypes) {
                     const matrix = matrixInfo.matrix;
                     let matchProb = 0;
-                    for (let h = 0; h <= POISSON_MAX_GOALS; h++) {
-                        for (let a = 0; a <= POISSON_MAX_GOALS; a++) {
+                    for (let h = 0; h < matrix.length; h++) {
+                        for (let a = 0; a < matrix[h].length; a++) {
                             if (group.every(sel => satisfiedH(h, a, sel))) {
                                 matchProb += matrix[h][a];
                             }
@@ -3151,7 +3161,9 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const exists = parlaySelections.some(p => p.match === matchName && p.market === market);
             if (exists) { showToast("Ya hay una selección del mercado '" + market + "' para este partido."); return; }
 
-            const sel = { league: leagueName, match: matchName, market, selection, prob, fairOdds };
+            const engineMatrix=matchMatrices[matchName];
+            if (window.BetagsEngineV3 && !window.BetagsEngineV3.parlayCompatible(matchName,engineMatrix)) return;
+            const sel = { league: leagueName, match: matchName, market, selection, prob, fairOdds, ...(engineMatrix ? {engineMatrix} : {}) };
             if (opts) {
                 Object.keys(opts).forEach(k => { sel[k] = opts[k]; });
             }
@@ -4216,6 +4228,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             document.getElementById('logMarket').value = market || 'Ganador Partido';
             document.getElementById('logSelection').value = selection || homeName;
             document.getElementById('logProb').value = prob ? (prob * 100).toFixed(1) : '50.0';
+            if (market && prob && currentCalculatedProbs?.engine) pendingModelPreselectorOrigin={source:'area2_engine_v3',modelVersion:currentCalculatedProbs.engine.version,engine:currentCalculatedProbs.engine};
             updateBetModalConfidence();
             const fairOdds = prob ? (1 / prob).toFixed(2) : '2.00';
             document.getElementById('logFairOdds').value = fairOdds;
@@ -6749,7 +6762,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         function calculateAsianHandicapAnalysis(matrix, lambdaHome, lambdaAway) {
             const homeName = document.getElementById('homeName').value.trim() || 'Local';
             const awayName = document.getElementById('awayName').value.trim() || 'Visitante';
-            const maxGoals = Math.min(POISSON_MAX_GOALS, Array.isArray(matrix) ? matrix.length - 1 : -1);
+            const maxGoals = Array.isArray(matrix) ? matrix.length - 1 : -1;
             const summaryContainer = document.getElementById('asianHandicapSummaryContainer');
             const teamsContainer = document.getElementById('asianHandicapTeamsContainer');
             if (!summaryContainer || !teamsContainer || maxGoals < 0) return;
@@ -7134,7 +7147,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         function fitPoissonCalibrationFromModelPredictions() {
             const groups = {};
             const settled = (Array.isArray(modelPredictionRecords) ? modelPredictionRecords : [])
-                .filter(r => r && r.status === 'SETTLED' &&
+                .filter(r => r && !String(r.modelVersion||'').startsWith('BETAGS_ENGINE_V3_') && r.status === 'SETTLED' &&
                     Number.isInteger(Number(r.actualHomeGoals)) && Number.isInteger(Number(r.actualAwayGoals)));
             const add = (league, market, selection, probability, won) => {
                 const p = Number(probability);
@@ -7905,6 +7918,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 // en la tabla pegada y se asigna en bloque a todos sus partidos.
                 parsed.rows.forEach(r => {
                     r.matchDate = selectedBatchDate;
+                    window.BetagsEngineV3?.applyNewA1(r);
                     r.fingerprint = modelPredictionFingerprint(r);
                 });
                 const existing = new Set(modelPredictionRecords.map(r=>r.fingerprint));
@@ -7912,7 +7926,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 parsed.rows.forEach(r=>{r.duplicate=existing.has(r.fingerprint)||batch.has(r.fingerprint);batch.add(r.fingerprint);});
                 modelPredictionPreviewRows = parsed.rows;
                 const errHtml = parsed.errors.length ? `<div class="p-2 text-rose-300 bg-rose-950/30">${parsed.errors.map(escapeModelPredictionHtml).join('<br>')}</div>` : '';
-                preview.innerHTML = `${errHtml}<div class="p-2 text-[9px] text-indigo-200 bg-indigo-950/30 border-b border-slate-800">Fecha común aplicada a todos los partidos: <b>${escapeModelPredictionHtml(selectedBatchDate)}</b>. La fecha de registro se conserva por separado.</div><table class="w-full text-[9px]"><thead class="bg-slate-900 text-slate-400"><tr><th class="p-2 text-left">Competición / Partido</th><th class="p-2">Fecha del partido</th><th class="p-2">λ L/V</th><th class="p-2">1X2</th><th class="p-2">O2.5</th><th class="p-2">BTTS Sí</th><th class="p-2">Estado</th></tr></thead><tbody>${parsed.rows.map((r,i)=>`<tr class="border-t border-slate-800"><td class="p-2"><b>${escapeModelPredictionHtml(r.league)}</b><br>${escapeModelPredictionHtml(r.home)} vs ${escapeModelPredictionHtml(r.away)}<span class="block text-slate-500">${escapeModelPredictionHtml(r.kickoff)}</span></td><td class="p-2 text-center">${escapeModelPredictionHtml(r.matchDate)}</td><td class="p-2 text-center">${r.lambdaHome.toFixed(2)} / ${r.lambdaAway.toFixed(2)}</td><td class="p-2 text-center">${(r.probabilities.homeWin*100).toFixed(1)} / ${(r.probabilities.draw*100).toFixed(1)} / ${(r.probabilities.awayWin*100).toFixed(1)}</td><td class="p-2 text-center">${(r.probabilities.over25*100).toFixed(1)}%</td><td class="p-2 text-center">${(r.probabilities.bttsYes*100).toFixed(1)}%</td><td class="p-2 text-center ${r.duplicate?'text-amber-300':'text-emerald-300'}">${r.duplicate?'Duplicado':'Nuevo'}</td></tr>`).join('')}</tbody></table>`;
+                preview.innerHTML = `${errHtml}<div class="p-2 text-[9px] text-indigo-200 bg-indigo-950/30 border-b border-slate-800">Fecha común aplicada a todos los partidos: <b>${escapeModelPredictionHtml(selectedBatchDate)}</b>. La fecha de registro se conserva por separado.</div><table class="w-full text-[9px]"><thead class="bg-slate-900 text-slate-400"><tr><th class="p-2 text-left">Competición / Partido</th><th class="p-2">Fecha del partido</th><th class="p-2">λ L/V · modelo</th><th class="p-2">1X2</th><th class="p-2">O2.5</th><th class="p-2">BTTS Sí</th><th class="p-2">Estado</th></tr></thead><tbody>${parsed.rows.map((r,i)=>`<tr class="border-t border-slate-800"><td class="p-2"><b>${escapeModelPredictionHtml(r.league)}</b><br>${escapeModelPredictionHtml(r.home)} vs ${escapeModelPredictionHtml(r.away)}<span class="block text-slate-500">${escapeModelPredictionHtml(r.kickoff)}</span></td><td class="p-2 text-center">${escapeModelPredictionHtml(r.matchDate)}</td><td class="p-2 text-center">${r.lambdaHome.toFixed(2)} / ${r.lambdaAway.toFixed(2)}<br><span class="text-[8px] text-teal-200">${escapeModelPredictionHtml(r.modelVersion||"Original")}</span></td><td class="p-2 text-center">${(r.probabilities.homeWin*100).toFixed(1)} / ${(r.probabilities.draw*100).toFixed(1)} / ${(r.probabilities.awayWin*100).toFixed(1)}</td><td class="p-2 text-center">${(r.probabilities.over25*100).toFixed(1)}%</td><td class="p-2 text-center">${(r.probabilities.bttsYes*100).toFixed(1)}%</td><td class="p-2 text-center ${r.duplicate?'text-amber-300':'text-emerald-300'}">${r.duplicate?'Duplicado':'Nuevo'}</td></tr>`).join('')}</tbody></table>`;
                 preview.classList.remove('hidden');
                 saveBtn.disabled = !modelPredictionPreviewRows.some(r=>!r.duplicate);
                 status.innerHTML = `<b class="text-emerald-300">${modelPredictionPreviewRows.filter(r=>!r.duplicate).length} nuevos</b> · ${parsed.rows.filter(r=>r.duplicate).length} duplicados omitidos · ${parsed.errors.length} filas con error. Las cuotas se pueden añadir después.`;
@@ -8867,6 +8881,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         }
 
         function getA1PendingGeometricMarkets(record, historyCache = null) {
+            if (window.BetagsEngineV3?.isNew(record)) return window.BetagsEngineV3.frozenMarkets(record);
             const original = calculateA1PendingGeometricMarkets(record);
             if (!original) return null;
             const definitions = {
@@ -8954,8 +8969,10 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             if (asParlay) {
                 const exists = parlaySelections.some(item => item.match === match && item.market === pick.market);
                 if (exists) { showToast(`Ya existe una selección de ${pick.market} para este partido en el Parlay.`); return; }
+                const engineMatrix=markets.engine ? window.BetagsEngineV3.frozenMatrix(record) : null;
+                if (window.BetagsEngineV3 && !window.BetagsEngineV3.parlayCompatible(match,engineMatrix)) return;
                 parlaySelections.push({
-                    league, match, market:pick.market, selection:pick.selection,
+                    ...(engineMatrix ? {engineMatrix} : {}), league, match, market:pick.market, selection:pick.selection,
                     prob:pick.prob, rawProbability:pick.rawProb, fairOdds, marketType:pick.marketType, side:pick.side,
                     calibration:pick.calibration, source:'area1_pending', predictionId:record.id
                 });
@@ -8981,9 +8998,10 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             pendingModelPreselectorOrigin = {
                 source:'area1_pending_geometric',
                 predictionId:record.id,
-                calibrationSource:'Poisson geométrico original · Partidos pendientes de A1',
-                calibrationMethod:'Sin calibración · probabilidad original',
-                calibrationVersion:'area1_geometric_platt_recent_weighted_v1',
+                calibrationSource:markets.engine ? 'Motor V3 · pronóstico congelado A1' : 'Poisson geométrico original · Partidos pendientes de A1',
+                calibrationMethod:markets.engine ? 'Sin Platt anterior · modelo congelado' : 'Sin calibración · probabilidad original',
+                calibrationVersion:markets.engine ? markets.engine.version : 'area1_geometric_platt_recent_weighted_v1',
+                ...(markets.engine ? {modelVersion:markets.engine.version,engine:markets.engine} : {}),
                 calibrationWindow:pick.calibration.windowLimit,
                 calibrationHalfLifeDays:pick.calibration.halfLifeDays,
                 calibrationEffectiveCount:pick.calibration.effectiveCount,
@@ -9640,7 +9658,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             if (countEl) countEl.textContent = String(visibleEligibleCount);
             if (leaguesEl) leaguesEl.textContent = String(groups.size);
             if (notice) notice.textContent = visibleEligibleCount
-                ? `${visibleEligibleCount} partidos pendientes en ${groups.size} ligas visibles${normalizedLeagueQuery ? ` · búsqueda: "${leagueNameFilter.trim()}"` : ''} (filtro brecha: ${activeGapFilter}). Probabilidades calibradas con el histórico A1 global de todos los países y ligas, de forma independiente por mercado y selección. En cada mercado se muestra probabilidad original, calibrada y ajuste en puntos porcentuales.`
+                ? `${visibleEligibleCount} partidos pendientes en ${groups.size} ligas visibles${normalizedLeagueQuery ? ` · búsqueda: "${leagueNameFilter.trim()}"` : ''} (filtro brecha: ${activeGapFilter}). Registros anteriores: calibración geométrica histórica. Registros V3: probabilidades congeladas del modelo indicado, sin Platt anterior.`
                 : selectedLeagues.size
                     ? normalizedLeagueQuery
                         ? `No hay ligas pendientes cuyo nombre coincida con "${leagueNameFilter.trim()}" y el filtro de brecha actual. Los registros permanecen guardados.`
@@ -9688,7 +9706,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                             const adjustmentText = `${adjustmentPp >= 0 ? '+' : ''}${adjustmentPp.toFixed(1)} pp`;
                             const adjustmentQuality = getA1AdjustmentQuality(adjustmentPp);
                             const adjustmentBadge = `<span title="${adjustmentQuality.name}: ajuste absoluto de ${Math.abs(adjustmentPp).toFixed(1)} pp. Good ≤3; Medium >3 y ≤7; Poor >7." class="inline-flex items-center gap-1 rounded-full border ${adjustmentQuality.border} ${adjustmentQuality.bg} px-1.5 py-0.5 ${adjustmentQuality.text} text-[7px] font-black whitespace-nowrap"><span class="inline-block w-1.5 h-1.5 rounded-full ${adjustmentQuality.dot}"></span>${adjustmentQuality.name}</span>`;
-                            const calibrationLine = `<div class="mt-1 rounded-md border border-slate-800 bg-slate-950/60 px-2 py-1.5 text-[8px] leading-relaxed"><div class="flex justify-between gap-2"><span class="text-slate-400">Probabilidad original</span><b class="text-slate-200 tabular-nums">${pct(originalProbability)}</b></div><div class="flex justify-between gap-2"><span class="text-cyan-200">Probabilidad calibrada</span><b class="text-cyan-200 tabular-nums">${pct(prob)}</b></div><div class="flex items-center justify-between gap-2 mt-0.5"><span class="text-slate-400">Ajuste aplicado</span><span class="inline-flex items-center gap-1.5"><b class="${adjustmentQuality.text} tabular-nums">${adjustmentText}</b>${adjustmentBadge}</span></div></div>`;
+                            const calibrationLine = m.engine ? `<div class="text-[8px] text-teal-200 mt-1">${esc(m.engine.version)} · probabilidad congelada · sin Platt anterior</div>` : `<div class="mt-1 rounded-md border border-slate-800 bg-slate-950/60 px-2 py-1.5 text-[8px] leading-relaxed"><div class="flex justify-between gap-2"><span class="text-slate-400">Probabilidad original</span><b class="text-slate-200 tabular-nums">${pct(originalProbability)}</b></div><div class="flex justify-between gap-2"><span class="text-cyan-200">Probabilidad calibrada</span><b class="text-cyan-200 tabular-nums">${pct(prob)}</b></div><div class="flex items-center justify-between gap-2 mt-0.5"><span class="text-slate-400">Ajuste aplicado</span><span class="inline-flex items-center gap-1.5"><b class="${adjustmentQuality.text} tabular-nums">${adjustmentText}</b>${adjustmentBadge}</span></div></div>`;
                             return `<div class="rounded-lg border border-slate-800 bg-slate-900/80 p-2">
                             <div class="flex items-center justify-between gap-1"><b class="text-[9px] ${color}">${label}</b><strong class="text-sm ${color} tabular-nums">${pct(prob)}</strong></div>
                             ${calibrationLine}
@@ -9709,7 +9727,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                             ['bttsNo','BTTS NO',m.bttsNo,'text-slate-200']
                         ].filter(([key]) => eligibleKeys.includes(key)).map(([key,label,prob,color]) => card(key,label,prob,color)).join('');
                         return `<details class="a1-pending-match rounded-xl border border-slate-700/70 bg-slate-950/55 overflow-hidden">
-                            <summary class="cursor-pointer list-none flex items-center justify-between gap-2 px-3 py-3 bg-slate-900/70"><span class="min-w-0"><b class="block text-[10px] text-white break-words">${matchName}</b><span class="block text-[8px] text-slate-500">${dateLine} · λ ${m.lambdaHome.toFixed(2)} / ${m.lambdaAway.toFixed(2)}</span><span class="inline-block mt-1">${matchLeagueGapBadge.html}</span><span class="block text-[8px] text-cyan-200 mt-1">PULSAR PARA DESPLEGAR MERCADOS</span></span><i class="fa-solid fa-chevron-down text-cyan-200"></i></summary>
+                            <summary class="cursor-pointer list-none flex items-center justify-between gap-2 px-3 py-3 bg-slate-900/70"><span class="min-w-0"><b class="block text-[10px] text-white break-words">${matchName}</b><span class="block text-[8px] text-slate-500">${dateLine} · λ ${m.lambdaHome.toFixed(2)} / ${m.lambdaAway.toFixed(2)}${m.engine ? " · "+esc(m.engine.version) : ""}</span><span class="inline-block mt-1">${matchLeagueGapBadge.html}</span><span class="block text-[8px] text-cyan-200 mt-1">PULSAR PARA DESPLEGAR MERCADOS</span></span><i class="fa-solid fa-chevron-down text-cyan-200"></i></summary>
                             <div class="p-2.5"><article class="rounded-xl border border-slate-700/70 bg-slate-950/55 p-2.5">
                             <div class="flex items-start justify-between gap-2 mb-2"><div class="min-w-0"><b class="block text-[10px] text-white break-words">${matchName}</b><span class="text-[8px] text-slate-500">${dateLine}</span></div><span class="shrink-0 text-[8px] font-black text-cyan-200">λ ${m.lambdaHome.toFixed(2)} / ${m.lambdaAway.toFixed(2)}</span></div>
                             <details class="mb-2 rounded-lg border border-amber-500/30 bg-amber-950/10 overflow-hidden" open>
@@ -10569,12 +10587,15 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
 
             let lambdaHome = Math.sqrt(Math.max(0, hgf * agc)) || 0;
             let lambdaAway = Math.sqrt(Math.max(0, agf * hgc)) || 0;
+            const engine = window.BetagsEngineV3?.resolve(['homeGf','homeGc','awayGf','awayGc'].map(id=>{const v=document.getElementById(id).value;return String(v).trim()===''?NaN:Number(v);}));
+            if (engine?.adaptive) { lambdaHome=engine.lambdaHome; lambdaAway=engine.lambdaAway; }
+            window.BetagsEngineV3?.renderStatus(engine);
 
             document.getElementById('valHomeLambda').innerText = lambdaHome.toFixed(3);
             document.getElementById('valAwayLambda').innerText = lambdaAway.toFixed(3);
 
             let rho = 0;
-            if (rhoManualOverride) { rho = parseFloat(document.getElementById('dixonRhoRange').value) || 0; }
+            if (rhoManualOverride) { rho = window.BetagsEngineV3?.legacyRho() ?? (parseFloat(document.getElementById('dixonRhoRange').value) || 0); }
             else {
                 const lambdaTotal = lambdaHome + lambdaAway;
                 const lambdaDiff = Math.abs(lambdaHome - lambdaAway);
@@ -10586,16 +10607,19 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 document.getElementById('rhoValueDisplay').innerText = rho.toFixed(2);
             }
 
-            const matrix = Array.from({ length: POISSON_MAX_GOALS + 1 }, () => Array(POISSON_MAX_GOALS + 1).fill(0));
+            if (engine?.adaptive) rho=engine.rho;
+            if (window.BetagsEngineV3) window.BetagsEngineV3.rhoUI(engine,rho);
+            const gridMax = engine?.adaptive ? engine.gridMax : POISSON_MAX_GOALS;
+            const matrix = Array.from({ length: gridMax + 1 }, () => Array(gridMax + 1).fill(0));
             let probHomeWin = 0, probDraw = 0, probAwayWin = 0;
             let probOver25 = 0, probUnder25 = 0;
             let probBttsYes = 0, probBttsNo = 0;
             const exactScores = [];
-            const homeProbs = Array(POISSON_MAX_GOALS + 1).fill(0);
-            const awayProbs = Array(POISSON_MAX_GOALS + 1).fill(0);
-            for (let i = 0; i <= POISSON_MAX_GOALS; i++) { homeProbs[i] = poissonProb(i, lambdaHome); awayProbs[i] = poissonProb(i, lambdaAway); }
-            for (let i = 0; i <= POISSON_MAX_GOALS; i++) {
-                for (let j = 0; j <= POISSON_MAX_GOALS; j++) {
+            const homeProbs = Array(gridMax + 1).fill(0);
+            const awayProbs = Array(gridMax + 1).fill(0);
+            for (let i = 0; i <= gridMax; i++) { homeProbs[i] = poissonProb(i, lambdaHome); awayProbs[i] = poissonProb(i, lambdaAway); }
+            for (let i = 0; i <= gridMax; i++) {
+                for (let j = 0; j <= gridMax; j++) {
                     let p = homeProbs[i] * awayProbs[j];
                     if (rho !== 0) {
                         if (i === 0 && j === 0) p *= (1 - lambdaHome * lambdaAway * rho);
@@ -10625,8 +10649,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 probUnder25 *= matrixScale;
                 probBttsYes *= matrixScale;
                 probBttsNo *= matrixScale;
-                for (let i = 0; i <= POISSON_MAX_GOALS; i++) {
-                    for (let j = 0; j <= POISSON_MAX_GOALS; j++) matrix[i][j] *= matrixScale;
+                for (let i = 0; i <= gridMax; i++) {
+                    for (let j = 0; j <= gridMax; j++) matrix[i][j] *= matrixScale;
                 }
                 exactScores.forEach(item => { item.prob *= matrixScale; });
             }
@@ -10661,7 +10685,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const activeCalibrationLeague = getActivePoissonLeague();
             const selectionModels = poissonHistoricalCalibration.selections || {};
             const predictionSelectionModels = poissonModelPredictionCalibration.selections || {};
-            const activeCalibrationEnabled = poissonCalibrationEnabled || modelPredictionCalibrationEnabled;
+            const activeCalibrationEnabled = !engine?.adaptive && (poissonCalibrationEnabled || modelPredictionCalibrationEnabled);
             const applyActiveCalibration = (probability, market, betSelection, predictionSelection) => {
                 if (modelPredictionCalibrationEnabled) return applyModelPredictionHistoricalCalibration(probability, activeCalibrationLeague, market, predictionSelection);
                 return applyPoissonHistoricalCalibration(probability, activeCalibrationLeague, market, betSelection);
@@ -10715,7 +10739,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
 
             currentCalculatedProbs = {
                 probHomeWin, probDraw, probAwayWin, probOver25, probUnder25, probBttsYes, probBttsNo,
-                original: originalProbabilities,
+                original: originalProbabilities, engine: engine?.adaptive ? engine.meta : null,
                 calibrationActive: { oneXTwo: !!has1x2Calibration, overUnder: !!hasOuCalibration, btts: !!hasBttsCalibration }
             };
 
@@ -10723,7 +10747,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             let ciData = null;
             try {
                 const mp = getCurrentMatchMp();
-                ciData = calculateProbabilityCI(lambdaHome, lambdaAway, mp.mpHome, mp.mpAway, rho);
+                ciData = engine?.adaptive ? null : calculateProbabilityCI(lambdaHome, lambdaAway, mp.mpHome, mp.mpAway, rho);
                 currentCalculatedProbs.ci = ciData;
             } catch(e) {
                 console.warn("CI calculation error:", e);
@@ -10768,7 +10792,11 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             document.getElementById('odds1x2Away').innerText = '@' + (1 / Math.max(0.001, probAwayWin)).toFixed(2);
             document.getElementById('ciAwayWin').innerText = formatCI(ciData ? ciData.awayWin : null, noMatchData);
 
-            matchMatrices[`${homeName} vs ${awayName}`] = { matrix, lambdaHome, lambdaAway, rho };
+            const matrixKey = `${homeName} vs ${awayName}`;
+            // Congelar la matriz de selecciones ya añadidas antes de recalcular.
+            const oldMatrix = matchMatrices[matrixKey];
+            if (oldMatrix) parlaySelections.filter(x=>x.match===matrixKey && !x.engineMatrix).forEach(x=>{x.engineMatrix=oldMatrix;});
+            matchMatrices[matrixKey] = { matrix, lambdaHome, lambdaAway, rho, engineKey:engine?.adaptive ? engine.key : 'legacy:'+lambdaHome+':'+lambdaAway+':'+rho };
 
             exactScores.sort((a, b) => b.prob - a.prob);
             const top3 = exactScores.slice(0, 3);
@@ -10851,8 +10879,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             container.innerHTML = '';
 
             const totalProbs = {};
-            for (let i = 0; i <= POISSON_MAX_GOALS; i++) {
-                for (let j = 0; j <= POISSON_MAX_GOALS; j++) {
+            for (let i = 0; i < matrix.length; i++) {
+                for (let j = 0; j < matrix[i].length; j++) {
                     const t = i + j;
                     totalProbs[t] = (totalProbs[t] || 0) + matrix[i][j];
                 }
@@ -11000,7 +11028,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         function renderGoalsChart(homeProbs, awayProbs) {
             const ctx = document.getElementById('goalsChart').getContext('2d');
             if (chartInstance) chartInstance.destroy();
-            const labels = Array.from({ length: POISSON_MAX_GOALS + 1 }, (_, goals) => goals === 1 ? '1 Gol' : `${goals} Goles`);
+            const labels = Array.from({ length: homeProbs.length }, (_, goals) => goals === 1 ? '1 Gol' : `${goals} Goles`);
             const homeName = document.getElementById('homeName').value || 'Local';
             const awayName = document.getElementById('awayName').value || 'Visitante';
             chartInstance = new Chart(ctx, {
@@ -12357,5 +12385,56 @@ document.addEventListener('keydown', function(event) {
 })();
 </script>
 
+<script id="betags-engine-v3">
+(() => {
+ 'use strict';
+ const math=window.BetagsAdaptiveMath, $=id=>document.getElementById(id), select=$('betagsEngineSelectV3'), status=$('betagsEngineStatusV3');
+ const modes=['AUTO','LEGACY','M1','M2','M3','M4','M5'], fields=['homeWin','draw','awayWin','over25','under25','bttsYes','bttsNo'];
+ const version='BETAGS_ENGINE_V3_', keyPrefix='betags_engine_v3_mode_';
+ let ownerLast=null, cache=null, previousManualRho=null;
+ const today=()=>{const d=new Date();return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);};
+ const owner=()=>typeof currentUser!=='undefined'&&currentUser?.id?String(currentUser.id):'guest';
+ const admin=()=>typeof isArea1Admin==='function'&&isArea1Admin();
+ function mode(){const id=owner();if(id!==ownerLast){ownerLast=id;cache=null;let v='AUTO';try{v=localStorage.getItem(keyPrefix+id)||'AUTO';}catch{}select.value=modes.includes(v)?v:'AUTO';}return select.value||'AUTO';}
+ function legacy(reason){return {adaptive:false,reason};}
+ function heuristic(h,a){const t=h+a,d=Math.abs(h-a);return t<2.2&&d<.4?-.12:t<=2.6&&d<=.8?-.06:t>3.2||d>1.2?0:-.03;}
+ function legacyMetrics(rows){const totals={nll:0,brier1x2:0,brierOver:0,brierBtts:0};for(const row of rows){const m=math.base(),[h,a]=math.lambdas(row.x,m);const v=math.evaluate([row],{...m,rho:heuristic(h,a)});Object.keys(totals).forEach(k=>totals[k]+=v[k]);}Object.keys(totals).forEach(k=>totals[k]/=rows.length);return totals;}
+ const brier=m=>m.brier1x2/3+m.brierOver+m.brierBtts;
+ function training(){if(!admin())throw Error('A1 privado: inicia sesión como propietario para entrenar.');const cutoff=today();const rs=Array.isArray(modelPredictionRecords)?modelPredictionRecords:[];
+  // Se usa exclusivamente información ya liquidada antes de la fecha de cálculo.
+  const rows=math.recordRows(rs.filter(r=>!r.settledAt||String(r.settledAt).slice(0,10)<cutoff),cutoff,'');
+  const signature=JSON.stringify(rows);if(cache&&cache.cutoff===cutoff&&cache.signature===signature)return cache.run;
+  const run=math.train(rows);const [,validation,test]=math.split(rows),lv=legacyMetrics(validation),lt=legacyMetrics(test),v=run.validation.find(m=>m.id===run.winner),t=run.test.find(m=>m.id===run.winner);
+  run.legacyValidation=lv;run.legacyTest=lt;run.autoConfirmed=!!(run.confirmed&&v.nll<lv.nll&&t.nll<lt.nll&&brier(t)<=brier(lt));
+  cache={cutoff,signature,run};return run;
+ }
+ function distribution(l){const a=[Math.exp(-l)];let sum=a[0];for(let i=1;i<250;i++){a.push(a[i-1]*l/i);sum+=a[i];if(i>=10&&i>l&&1-sum<1e-12)break;}return a;}
+ function matrixFor(h,a,rho){const hp=distribution(h),ap=distribution(a),n=Math.max(hp.length,ap.length),matrix=Array.from({length:n},()=>Array(n).fill(0));let total=0;for(let i=0;i<n;i++)for(let j=0;j<n;j++){let p=(hp[i]||0)*(ap[j]||0);if(i===0&&j===0)p*=1-h*a*rho;else if(i===1&&j===0)p*=1+a*rho;else if(i===0&&j===1)p*=1+h*rho;else if(i===1&&j===1)p*=1-rho;matrix[i][j]=Math.max(0,p);total+=matrix[i][j];}if(!(total>0))throw Error('Matriz inválida');for(const row of matrix)for(let j=0;j<n;j++)row[j]/=total;return matrix;}
+ function resolve(x,{matchDate=''}={}){const selected=mode();if(selected==='LEGACY')return legacy('Original seleccionado · comportamiento anterior.');
+  if(!math||!Array.isArray(x)||x.length!==4||!x.every(v=>Number.isFinite(v)&&v>=0&&v<=20)||x.every(v=>v===0))return legacy('Datos incompletos o fuera del rango del nuevo motor.');
+  if(matchDate&&matchDate<today())return legacy('Fecha pasada: no se recalcula con un modelo entrenado después del partido.');
+  try{let m,run=null;if(selected==='M1')m=math.base();else{run=training();if(selected==='AUTO'&&!run.autoConfirmed)return legacy(`AUTO: ${run.counts.reduce((a,b)=>a+b,0)} partidos · no se confirmó mejora frente al original. Se conserva original.`);m=run.models.find(m=>m.id===(selected==='AUTO'?run.winner:selected));if(!m)throw Error('Modelo no disponible');}
+   const p=math.predict(x,m);const meta={version:version+m.id,model:m.id,selection:selected,parameters:{alphaH:m.alphaH,alphaA:m.alphaA,kH:m.kH,kA:m.kA,epsilon:m.epsilon,rho:m.rho},cutoff:run?today():null,trainedAt:run?.trainedAt||null,counts:run?.counts||null,autoConfirmed:!!run?.autoConfirmed,legacyTestNll:run?.legacyTest?.nll??null,testNll:run?.test.find(v=>v.id===m.id)?.nll??null,rho:p.rho};
+   const gridMax=matrixFor(p.lambdaHome,p.lambdaAway,p.rho).length-1;
+   const key=JSON.stringify([meta.version,x,meta.parameters,p.rho]);return {adaptive:true,lambdaHome:p.lambdaHome,lambdaAway:p.lambdaAway,rho:p.rho,gridMax,p,meta,key,reason:`${selected==='AUTO'?'AUTO · candidato validado':'Manual · '+(m.id==='M1'?'geométrico puro':'experimental')} · ${m.id} · α ${m.alphaH.toFixed(2)}/${m.alphaA.toFixed(2)} · K ${m.kH.toFixed(3)}/${m.kA.toFixed(3)} · ρ ${p.rho.toFixed(3)}${run?' · N='+run.counts.reduce((a,b)=>a+b,0):''}. Sin Platt anterior.`};
+  }catch(e){return legacy(`${selected}: ${e.message} Respaldo original activo.`);}}
+ function renderStatus(e){if(status)status.textContent=e?.reason||'Motor original disponible; calcula un partido o actualiza el modelo.';}
+ function rhoUI(e,rho){const slider=$('dixonRhoRange'),display=$('rhoValueDisplay');if(!slider||!display)return;if(e?.adaptive){if(!slider.disabled)previousManualRho=Number(slider.value);slider.disabled=true;slider.title='Rho del modelo elegido; cambia a Original para ajuste manual.';slider.min=String(Math.min(-.15,rho));slider.max=String(Math.max(.15,rho));slider.value=String(rho);display.innerText=rho.toFixed(3);}else{slider.disabled=false;previousManualRho=null;slider.title='';slider.min='-0.15';slider.max='0';slider.value=String(rho);display.innerText=rho.toFixed(2);}}
+ function applyNewA1(row){const x=[row.homeGF,row.homeGA,row.awayGF,row.awayGA];const e=resolve(x,{matchDate:row.matchDate});renderStatus(e);if(!e.adaptive)return row;const p=e.p,orig=Object.fromEntries(fields.map(k=>[k,p[k]]));row.lambdaHome=p.lambdaHome;row.lambdaAway=p.lambdaAway;row.modelVersion=e.meta.version;row.probabilities={...orig,original:{...orig},rho:p.rho,engine:e.meta,calibrationActive:{oneXTwo:false,overUnder:false,btts:false}};return row;}
+ function isNew(r){return String(r?.modelVersion||'').startsWith(version);}
+ function frozenMarkets(r){const p=r.probabilities,meta=p?.engine;if(!meta||!fields.every(k=>typeof p[k]==='number'&&Number.isFinite(p[k])&&p[k]>=0&&p[k]<=1)||!Number.isFinite(Number(r.lambdas?.home))||!Number.isFinite(Number(r.lambdas?.away)))return null;const orig=Object.fromEntries(fields.map(k=>[k,p[k]])),calibration={};for(const k of fields){calibration[k]={active:false,rawProbability:orig[k],calibratedProbability:orig[k],probability:orig[k],count:0,wins:0,losses:0,effectiveCount:0,allCount:0,windowLimit:0,halfLifeDays:0,a:null,b:null,brier:null,gap:null,reliability:{score:null,level:'MODELO V3 · SIN PLATT ANTERIOR',tone:'slate',count:0,enough:false,bucketEnough:false}};}return {...orig,lambdaHome:Number(r.lambdas.home),lambdaAway:Number(r.lambdas.away),original:orig,calibration,engine:meta};}
+ function frozenMatrix(r){const m=frozenMarkets(r);if(!m)return null;const rho=Number(m.engine.rho);if(!Number.isFinite(rho))return null;return {matrix:matrixFor(m.lambdaHome,m.lambdaAway,rho),lambdaHome:m.lambdaHome,lambdaAway:m.lambdaAway,rho,engineKey:JSON.stringify([m.engine.version,math.inputs(r),m.engine.parameters,rho])};}
+ function parlayCompatible(match,info){const group=parlaySelections.filter(s=>s.match===match);if(!group.length)return true;const k=info?.engineKey,other=group.map(s=>s.engineMatrix?.engineKey);const adaptive=v=>typeof v==='string'&&v.startsWith('[');if((adaptive(k)||other.some(adaptive))&&other.some(v=>v!==k)){showToast('No mezcles modelos del mismo partido en el Parlay. Retira las selecciones anteriores de ese partido si deseas cambiar de modelo.');return false;}return true;}
+ function refresh(force=false){mode();if(force)cache=null;const v=mode();if(v!=='LEGACY'&&v!=='M1'){try{const r=training();renderStatus({reason:`Historial ${r.counts.join('/')} · candidato ${r.winner} · ${r.autoConfirmed?'mejora confirmada en test':'sin mejora confirmada; AUTO conserva original'}.`});}catch(e){renderStatus(legacy(e.message));}}else renderStatus(legacy(v==='LEGACY'?'Original seleccionado.':'M1 geométrico puro.'));
+  const x=['homeGf','homeGc','awayGf','awayGc'].map(id=>Number($(id)?.value));if(x.some(v=>v>0)&&typeof calculatePoisson==='function')calculatePoisson();
+  // Una vista previa anterior no debe guardarse con un modelo diferente sin revisarla.
+  if(typeof modelPredictionPreviewRows!=='undefined'&&modelPredictionPreviewRows.length){modelPredictionPreviewRows=[];const save=$('saveModelPredictionBatchBtn'),preview=$('modelPredictionPreview'),st=$('modelPredictionParseStatus');if(save)save.disabled=true;if(preview)preview.classList.add('hidden');if(st)st.textContent='Modelo cambiado. Revisa nuevamente el lote antes de guardar.';}}
+ window.BetagsEngineV3=Object.freeze({resolve,renderStatus,rhoUI,applyNewA1,isNew,frozenMarkets,frozenMatrix,parlayCompatible,training,matrixFor,legacyRho:()=>previousManualRho});
+ mode();select.addEventListener('change',()=>{try{localStorage.setItem(keyPrefix+owner(),select.value);}catch{}refresh();});$('betagsEngineRefreshV3').addEventListener('click',()=>refresh(true));
+ // Actualiza preferencia tras login/logout sin acceder a datos de otra cuenta.
+ setInterval(()=>{if(owner()!==ownerLast){mode();renderStatus(legacy('Sesión actualizada. Calcula un partido o actualiza el modelo.'));}},1000);
+})();
+
+</script>
 </body>
 </html>
