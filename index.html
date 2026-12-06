@@ -515,6 +515,17 @@
                         <p class="text-[8px] text-slate-500">Fiabilidad global: usa todos los partidos A1 liquidados de todas las ligas, con modelos separados por mercado y selección. La liga del partido pendiente no limita la muestra histórica. El desempeño no oculta ni habilita selecciones automáticamente.</p>
                     </div>
                 </details>
+                <div class="rounded-xl border border-slate-700 bg-slate-950/60 p-2.5 space-y-1.5">
+                    <label for="a1PendingLeagueGapFilter" class="block text-[9px] font-black uppercase tracking-wide text-slate-300"><i class="fa-solid fa-filter text-amber-300 mr-1"></i>Filtrar ligas por brecha histórica</label>
+                    <select id="a1PendingLeagueGapFilter" onchange="setA1PendingLeagueGapFilter(this.value)" class="w-full rounded-lg bg-slate-900 border border-slate-700 text-[10px] text-white px-2.5 py-2">
+                        <option value="all">Todas (verde, amarillo, rojo y sin historial)</option>
+                        <option value="green">Solo verdes</option>
+                        <option value="yellow">Solo amarillas</option>
+                        <option value="green_yellow">Verdes + amarillas</option>
+                        <option value="red">Solo rojas</option>
+                    </select>
+                    <p class="text-[8px] text-slate-500">El filtro solo oculta/visualiza ligas en esta lista; no modifica pronósticos, calibración ni historial.</p>
+                </div>
                 <div class="grid grid-cols-2 gap-2">
                     <div class="rounded-xl bg-slate-950/70 border border-slate-800 p-2 text-center"><span class="block text-[8px] text-slate-500 font-bold">PARTIDOS PENDIENTES</span><b id="a1PendingMarketsCount" class="block text-lg text-amber-200 tabular-nums">0</b></div>
                     <div class="rounded-xl bg-slate-950/70 border border-slate-800 p-2 text-center"><span class="block text-[8px] text-slate-500 font-bold">LIGAS</span><b id="a1PendingMarketsLeagues" class="block text-lg text-cyan-200 tabular-nums">0</b></div>
@@ -9388,8 +9399,27 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             }
         }
 
+        const A1_PENDING_LEAGUE_GAP_FILTER_KEY = 'betags_a1_pending_league_gap_filter_v1';
+        function getA1PendingLeagueGapFilter() { try { return localStorage.getItem(A1_PENDING_LEAGUE_GAP_FILTER_KEY) || 'all'; } catch(e) { return 'all'; } }
+        function setA1PendingLeagueGapFilter(value) {
+            const allowed = ['all','green','yellow','green_yellow','red'];
+            const mode = allowed.includes(value) ? value : 'all';
+            try { localStorage.setItem(A1_PENDING_LEAGUE_GAP_FILTER_KEY, mode); } catch(e) { console.warn(e); }
+            renderA1PendingMarkets();
+        }
+        function a1LeagueGapMatchesFilter(league, profitability, filter) {
+            if (!filter || filter === 'all') return true;
+            const label = getA1LeagueGapBadge(league, profitability).label;
+            if (filter === 'green_yellow') return label === 'VERDE' || label === 'AMARILLO';
+            if (filter === 'green') return label === 'VERDE';
+            if (filter === 'yellow') return label === 'AMARILLO';
+            if (filter === 'red') return label === 'ROJO';
+            return true;
+        }
         function renderA1PendingMarkets() {
             loadA1PendingOddsTargets();
+            const gapFilterEl = document.getElementById('a1PendingLeagueGapFilter');
+            if (gapFilterEl) gapFilterEl.value = getA1PendingLeagueGapFilter();
             const root = document.getElementById('a1PendingMarketsLeagueList');
             const countEl = document.getElementById('a1PendingMarketsCount');
             const leaguesEl = document.getElementById('a1PendingMarketsLeagues');
@@ -9431,6 +9461,12 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 if (!groups.has(league)) groups.set(league, []);
                 groups.get(league).push(item);
             });
+            const leagueProfitabilityForFilter = getA1LeagueMarketProfitability();
+            const activeGapFilter = getA1PendingLeagueGapFilter();
+            Array.from(groups.keys()).forEach(league => {
+                if (!a1LeagueGapMatchesFilter(league, leagueProfitabilityForFilter, activeGapFilter)) groups.delete(league);
+            });
+            const visibleEligibleCount = Array.from(groups.values()).reduce((sum, items) => sum + items.length, 0);
             const settledMatchesByLeague = new Map();
             (Array.isArray(modelPredictionRecords) ? modelPredictionRecords : [])
                 .filter(record => record && record.status === 'SETTLED')
@@ -9438,15 +9474,15 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                     const leagueKey = normalizePoissonLeague(record.league || 'Sin competición');
                     settledMatchesByLeague.set(leagueKey, (settledMatchesByLeague.get(leagueKey) || 0) + 1);
                 });
-            if (countEl) countEl.textContent = String(eligibleRecords.length);
+            if (countEl) countEl.textContent = String(visibleEligibleCount);
             if (leaguesEl) leaguesEl.textContent = String(groups.size);
-            if (notice) notice.textContent = eligibleRecords.length
-                ? `${eligibleRecords.length} partidos pendientes en ${groups.size} ligas seleccionadas. Probabilidades calibradas con el histórico A1 global de todos los países y ligas, de forma independiente por mercado y selección. En cada mercado se muestra probabilidad original, calibrada y ajuste en puntos porcentuales.`
+            if (notice) notice.textContent = visibleEligibleCount
+                ? `${visibleEligibleCount} partidos pendientes en ${groups.size} ligas seleccionadas (filtro brecha: ${activeGapFilter}). Probabilidades calibradas con el histórico A1 global de todos los países y ligas, de forma independiente por mercado y selección. En cada mercado se muestra probabilidad original, calibrada y ajuste en puntos porcentuales.`
                 : selectedLeagues.size
-                    ? 'No hay partidos pendientes con datos suficientes en las ligas seleccionadas. Los registros permanecen guardados.'
+                    ? 'No hay partidos que coincidan con el filtro de brecha y las ligas seleccionadas (o no hay datos suficientes). Los registros permanecen guardados.'
                     : 'No has seleccionado ninguna liga. Marca al menos una para mostrar sus partidos pendientes.';
-            if (!eligibleRecords.length) {
-                root.innerHTML = '<p class="text-[9px] text-slate-500 text-center py-4">No hay partidos para las ligas seleccionadas. Cambia la selección de ligas para consultar otros partidos.</p>';
+            if (!visibleEligibleCount) {
+                root.innerHTML = '<p class="text-[9px] text-slate-500 text-center py-4">No hay partidos para el filtro de brecha actual. Cambia el filtro o la selección de ligas.</p>';
                 return;
             }
             const esc = value => escapeModelPredictionHtml(String(value ?? ''));
