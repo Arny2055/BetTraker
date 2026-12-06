@@ -9042,6 +9042,20 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         // fuera de muestra (modo 70/30); en modo clásico usa gapPp guardado.
         // Good = |brecha| <= 3 pp; Medium = >3 y <=7 pp; Poor = >7 pp.
         // Es descriptivo, no modifica probabilidades, calibración ni elegibilidad.
+        // Clasificación visual del AJUSTE aplicado a cada selección, según su magnitud absoluta.
+        // No evalúa si el ajuste sube o baja la probabilidad: solo cuánto la modifica en pp.
+        // Good: <=3 pp | Medium: >3 y <=7 pp | Poor: >7 pp.
+        function getA1AdjustmentQuality(adjustmentPp) {
+            const abs = Math.abs(Number(adjustmentPp) || 0);
+            if (abs <= 3) return { name:'Good', dot:'bg-emerald-400', text:'text-emerald-300', border:'border-emerald-500/35', bg:'bg-emerald-500/10' };
+            if (abs <= 7) return { name:'Medium', dot:'bg-amber-400', text:'text-amber-300', border:'border-amber-500/35', bg:'bg-amber-500/10' };
+            return { name:'Poor', dot:'bg-rose-400', text:'text-rose-300', border:'border-rose-500/35', bg:'bg-rose-500/10' };
+        }
+
+        function getA1AdjustmentQualityLegend() {
+            return `<div class="mb-2 rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 py-2"><div class="text-[8px] font-black uppercase tracking-wide text-slate-300 mb-1.5">Calidad del ajuste aplicado · magnitud absoluta</div><div class="flex flex-wrap gap-x-3 gap-y-1 text-[7px] font-bold"><span class="inline-flex items-center gap-1 text-emerald-300"><i class="inline-block w-2 h-2 rounded-full bg-emerald-400"></i>Good ≤ 3 pp</span><span class="inline-flex items-center gap-1 text-amber-300"><i class="inline-block w-2 h-2 rounded-full bg-amber-400"></i>Medium > 3 y ≤ 7 pp</span><span class="inline-flex items-center gap-1 text-rose-300"><i class="inline-block w-2 h-2 rounded-full bg-rose-400"></i>Poor > 7 pp</span></div></div>`;
+        }
+
         function getA1LeagueGapBadge(league, profitability) {
             const key = normalizeA1BacktestLeague(league);
             const all = profitability && typeof profitability === 'object' ? profitability : getA1LeagueMarketProfitability();
@@ -9519,7 +9533,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const esc = value => escapeModelPredictionHtml(String(value ?? ''));
             const pct = value => `${(value * 100).toFixed(1)}%`;
             const leagueProfitability = getA1LeagueMarketProfitability();
-            root.innerHTML = Array.from(groups.entries()).sort((a,b)=>a[0].localeCompare(b[0])).map(([league, items], index) => {
+            root.innerHTML = getA1AdjustmentQualityLegend() + Array.from(groups.entries()).sort((a,b)=>a[0].localeCompare(b[0])).map(([league, items], index) => {
                 const leaguePlayedCount = settledMatchesByLeague.get(normalizePoissonLeague(league)) || 0;
                 const poorSample = leaguePlayedCount < 15;
                 const leagueProofKey = normalizeA1BacktestLeague(league);
@@ -9552,7 +9566,9 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                                 ? Number(calibration.rawProbability) : Number(prob);
                             const adjustmentPp = (Number(prob) - originalProbability) * 100;
                             const adjustmentText = `${adjustmentPp >= 0 ? '+' : ''}${adjustmentPp.toFixed(1)} pp`;
-                            const calibrationLine = `<div class="mt-1 rounded-md border border-slate-800 bg-slate-950/60 px-2 py-1.5 text-[8px] leading-relaxed"><div class="flex justify-between gap-2"><span class="text-slate-400">Probabilidad original</span><b class="text-slate-200 tabular-nums">${pct(originalProbability)}</b></div><div class="flex justify-between gap-2"><span class="text-cyan-200">Probabilidad calibrada</span><b class="text-cyan-200 tabular-nums">${pct(prob)}</b></div><div class="flex justify-between gap-2"><span class="text-slate-400">Ajuste aplicado</span><b class="${adjustmentPp >= 0 ? 'text-emerald-300' : 'text-rose-300'} tabular-nums">${adjustmentText}</b></div></div>`;
+                            const adjustmentQuality = getA1AdjustmentQuality(adjustmentPp);
+                            const adjustmentBadge = `<span title="${adjustmentQuality.name}: ajuste absoluto de ${Math.abs(adjustmentPp).toFixed(1)} pp. Good ≤3; Medium >3 y ≤7; Poor >7." class="inline-flex items-center gap-1 rounded-full border ${adjustmentQuality.border} ${adjustmentQuality.bg} px-1.5 py-0.5 ${adjustmentQuality.text} text-[7px] font-black whitespace-nowrap"><span class="inline-block w-1.5 h-1.5 rounded-full ${adjustmentQuality.dot}"></span>${adjustmentQuality.name}</span>`;
+                            const calibrationLine = `<div class="mt-1 rounded-md border border-slate-800 bg-slate-950/60 px-2 py-1.5 text-[8px] leading-relaxed"><div class="flex justify-between gap-2"><span class="text-slate-400">Probabilidad original</span><b class="text-slate-200 tabular-nums">${pct(originalProbability)}</b></div><div class="flex justify-between gap-2"><span class="text-cyan-200">Probabilidad calibrada</span><b class="text-cyan-200 tabular-nums">${pct(prob)}</b></div><div class="flex items-center justify-between gap-2 mt-0.5"><span class="text-slate-400">Ajuste aplicado</span><span class="inline-flex items-center gap-1.5"><b class="${adjustmentQuality.text} tabular-nums">${adjustmentText}</b>${adjustmentBadge}</span></div></div>`;
                             return `<div class="rounded-lg border border-slate-800 bg-slate-900/80 p-2">
                             <div class="flex items-center justify-between gap-1"><b class="text-[9px] ${color}">${label}</b><strong class="text-sm ${color} tabular-nums">${pct(prob)}</strong></div>
                             ${calibrationLine}
