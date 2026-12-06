@@ -518,11 +518,11 @@
                 <div class="rounded-xl border border-slate-700 bg-slate-950/60 p-2.5 space-y-1.5">
                     <label for="a1PendingLeagueGapFilter" class="block text-[9px] font-black uppercase tracking-wide text-slate-300"><i class="fa-solid fa-filter text-amber-300 mr-1"></i>Filtrar ligas por brecha histórica</label>
                     <select id="a1PendingLeagueGapFilter" onchange="setA1PendingLeagueGapFilter(this.value)" class="w-full rounded-lg bg-slate-900 border border-slate-700 text-[10px] text-white px-2.5 py-2">
-                        <option value="all">Todas (verde, amarillo, rojo y sin historial)</option>
-                        <option value="green">Solo verdes</option>
-                        <option value="yellow">Solo amarillas</option>
-                        <option value="green_yellow">Verdes + amarillas</option>
-                        <option value="red">Solo rojas</option>
+                        <option value="all">Todas las categorías</option>
+                        <option value="green">Good</option>
+                        <option value="yellow">Medium</option>
+                        <option value="green_yellow">Good + Medium</option>
+                        <option value="red">Poor</option>
                     </select>
                     <p class="text-[8px] text-slate-500">El filtro solo oculta/visualiza ligas en esta lista; no modifica pronósticos, calibración ni historial.</p>
                 </div>
@@ -9032,7 +9032,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         }
         // Indicador visual de brecha histórica por liga. Prioriza brecha de validación
         // fuera de muestra (modo 70/30); en modo clásico usa gapPp guardado.
-        // Verde = |brecha| <= 3 pp; amarillo = >3 y <=7 pp; rojo = >7 pp.
+        // Good = |brecha| <= 3 pp; Medium = >3 y <=7 pp; Poor = >7 pp.
         // Es descriptivo, no modifica probabilidades, calibración ni elegibilidad.
         function getA1LeagueGapBadge(league, profitability) {
             const key = normalizeA1BacktestLeague(league);
@@ -9048,9 +9048,9 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             });
             if(!vals.length) return {html:'<span class=\"inline-flex items-center gap-1 text-[7px] text-slate-500\"><span class=\"inline-block w-2 h-2 rounded-full bg-slate-600\"></span>Sin brecha histórica</span>',gap:null,label:'SIN HISTORIAL'};
             const n=vals.reduce((a,x)=>a+x.n,0), gap=vals.reduce((a,x)=>a+x.gap*x.n,0)/n, abs=Math.abs(gap);
-            const tier=abs<=3?{name:'VERDE',dot:'bg-emerald-400',text:'text-emerald-300',border:'border-emerald-500/30',bg:'bg-emerald-500/10'}:abs<=7?{name:'AMARILLO',dot:'bg-amber-400',text:'text-amber-300',border:'border-amber-500/30',bg:'bg-amber-500/10'}:{name:'ROJO',dot:'bg-rose-400',text:'text-rose-300',border:'border-rose-500/30',bg:'bg-rose-500/10'};
+            const tier=abs<=3?{name:'Good',dot:'bg-emerald-400',text:'text-emerald-300',border:'border-emerald-500/30',bg:'bg-emerald-500/10'}:abs<=7?{name:'Medium',dot:'bg-amber-400',text:'text-amber-300',border:'border-amber-500/30',bg:'bg-amber-500/10'}:{name:'Poor',dot:'bg-rose-400',text:'text-rose-300',border:'border-rose-500/30',bg:'bg-rose-500/10'};
             const signed=(gap>=0?'+':'')+gap.toFixed(1)+' pp';
-            const html=`<span title=\"Brecha histórica ponderada por N en mercados disponibles: ${signed}. Verde ≤3 pp absolutos; amarillo >3–7 pp; rojo >7 pp.\" class=\"inline-flex items-center gap-1 rounded-full border ${tier.border} ${tier.bg} px-1.5 py-0.5 ${tier.text} text-[7px] font-black whitespace-nowrap\"><span class=\"inline-block w-2 h-2 rounded-full ${tier.dot}\"></span>${tier.name} · ${signed}</span>`;
+            const html=`<span title=\"Brecha histórica ponderada por N en mercados disponibles: ${signed}. Good: ≤3 pp absolutos; Medium: >3–7 pp; Poor: >7 pp.\" class=\"inline-flex items-center gap-1 rounded-full border ${tier.border} ${tier.bg} px-1.5 py-0.5 ${tier.text} text-[7px] font-black whitespace-nowrap\"><span class=\"inline-block w-2 h-2 rounded-full ${tier.dot}\"></span>${tier.name} · ${signed}</span>`;
             return {html,gap,label:tier.name,n};
         }
         function loadA1PendingOddsTargets() {
@@ -9410,10 +9410,10 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         function a1LeagueGapMatchesFilter(league, profitability, filter) {
             if (!filter || filter === 'all') return true;
             const label = getA1LeagueGapBadge(league, profitability).label;
-            if (filter === 'green_yellow') return label === 'VERDE' || label === 'AMARILLO';
-            if (filter === 'green') return label === 'VERDE';
-            if (filter === 'yellow') return label === 'AMARILLO';
-            if (filter === 'red') return label === 'ROJO';
+            if (filter === 'green_yellow') return label === 'Good' || label === 'Medium';
+            if (filter === 'green') return label === 'Good';
+            if (filter === 'yellow') return label === 'Medium';
+            if (filter === 'red') return label === 'Poor';
             return true;
         }
         function renderA1PendingMarkets() {
