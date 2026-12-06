@@ -523,6 +523,26 @@ body > div[id$="Modal"] h3{font-size:15px;line-height:1.35;}
 .section-collapse > section + section{margin-top:12px;}
 .iphone-frame > header > div:first-child > div:last-child{margin-left:auto;justify-content:flex-end;}
 </style>
+
+    <!-- BETAGS V6: PWA metadata, isolated from the V5 engine -->
+    <link rel="manifest" href="./manifest.webmanifest">
+    <meta name="theme-color" content="#080e19">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="BETAGS">
+    <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
+    <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+
+<style id="betags-pwa-v6-style">
+#betagsPwaV6{border:1px solid #344658;border-radius:12px;background:#111c2c;color:#cbd5e1;font-size:12px;line-height:1.5}
+#betagsPwaV6 summary{padding:10px 12px;cursor:pointer;font-weight:750;color:#a7f3d0;min-height:44px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+#betagsPwaV6 .pwa-v6-content{padding:0 12px 12px;display:grid;gap:8px}
+#betagsPwaV6 button{border:1px solid #397d75;border-radius:9px;background:#123a3c;color:#a7f3d0;min-height:44px;padding:8px 12px;font-weight:700}
+#betagsPwaV6 button[hidden]{display:none!important}
+#betagsPwaV6 summary:focus-visible,#betagsPwaV6 button:focus-visible{outline:2px solid #5eead4;outline-offset:3px}
+#betagsPwaV6Status{font-size:11px;color:#94a3b8;font-weight:500;text-align:right}
+@media(display-mode:standalone){.iphone-frame{padding-top:max(12px,env(safe-area-inset-top,0px))}}
+</style>
 </head>
 <body class="min-h-screen antialiased selection:bg-emerald-500 selection:text-slate-950 flex flex-col justify-between">
 
@@ -568,6 +588,16 @@ body > div[id$="Modal"] h3{font-size:15px;line-height:1.35;}
                     <button type="button" onclick="openModelTrackingWindow()" class="bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 text-indigo-300 text-[10px] px-2.5 py-2 rounded-lg font-bold" aria-controls="modelTrackingModal" aria-haspopup="dialog"><i class="fa-solid fa-brain mr-1"></i> Seguimiento Poisson</button>
                     <button onclick="toggleParallelTrackerModal(true)" class="bg-teal-500/10 hover:bg-teal-500/20 border border-teal-500/30 text-teal-300 text-[10px] px-2.5 py-2 rounded-lg font-bold"><i class="fa-solid fa-book-bookmark mr-1"></i> Bitácora paralela</button>
                     <button onclick="toggleLeagueModal(true)" class="bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 text-[10px] px-2.5 py-2 rounded-lg font-bold"><i class="fa-solid fa-database mr-1"></i> Gestor de ligas</button>
+                </div>
+            </details>
+
+            <details id="betagsPwaV6">
+                <summary><span><i class="fa-solid fa-mobile-screen-button" aria-hidden="true"></i> BETAGS · App V6</span><span id="betagsPwaV6Status" role="status">Instalación y conexión</span></summary>
+                <div class="pwa-v6-content">
+                    <p id="betagsPwaV6Help">iPhone: abre en Safari, toca Compartir, Añadir a pantalla de inicio y activa Abrir como app web si aparece. En otros navegadores usa el menú de instalación.</p>
+                    <button type="button" id="betagsPwaV6Install" hidden>Instalar BETAGS</button>
+                    <p id="betagsPwaV6Network" role="status">La app necesita internet para sus funciones y sincronización.</p>
+                    <p id="betagsPwaV6Worker">La instalación no modifica tus datos. Es posible que debas iniciar sesión nuevamente.</p>
                 </div>
             </details>
         </header>
@@ -12610,5 +12640,44 @@ document.addEventListener('keydown', function(event) {
       <button type="button" onclick="document.querySelector('#sec-results > details').open=true;scrollToSection('sec-results')"><i class="fa-solid fa-chart-column" aria-hidden="true"></i><span>Mercados</span></button>
       <button type="button" onclick="toggleTrackerModal(true)"><i class="fa-solid fa-book-open" aria-hidden="true"></i><span>Bitácora</span></button>
     </nav>
+
+<script id="betags-pwa-v6-bootstrap">
+(function(){
+ 'use strict';
+ const $=id=>document.getElementById(id);
+ const status=$('betagsPwaV6Status'), help=$('betagsPwaV6Help'), network=$('betagsPwaV6Network'), worker=$('betagsPwaV6Worker'), install=$('betagsPwaV6Install');
+ if(!status||!help||!network||!worker||!install)return;
+ const standalone=()=>window.matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+ let promptEvent=null;
+ function update(){
+   status.textContent=standalone()?'Modo app':navigator.onLine?'En navegador':'Sin conexión';
+   network.textContent=navigator.onLine?'Conexión de red disponible. Supabase requiere conexión propia.':'Sin conexión detectada. No se garantiza el guardado ni la sincronización: evita editar registros hasta reconectar.';
+   if(standalone()){help.textContent='BETAGS se está ejecutando como app instalada.';install.hidden=true;}
+   else install.hidden=!promptEvent;
+ }
+ window.addEventListener('online',update);window.addEventListener('offline',update);
+ window.addEventListener('beforeinstallprompt',event=>{event.preventDefault();promptEvent=event;update();});
+ window.addEventListener('appinstalled',()=>{promptEvent=null;help.textContent='BETAGS se añadió a tus aplicaciones.';update();});
+ install.addEventListener('click',async()=>{if(!promptEvent)return;const event=promptEvent;promptEvent=null;install.hidden=true;try{await event.prompt();await event.userChoice;}catch(e){help.textContent='Usa el menú de tu navegador para instalar BETAGS.';}update();});
+ update();
+ async function register(){
+   if(!window.isSecureContext||!('serviceWorker' in navigator)){worker.textContent='La protección sin conexión necesita HTTPS y un navegador compatible. BETAGS sigue funcionando en modo web.';return;}
+   try{
+     const base=new URL('./',location.href), url=new URL('sw.js',base);
+     // Do not replace another application's service worker on the same origin.
+     const existing=await navigator.serviceWorker.getRegistration(base.href);
+     if(existing&&existing.scope===base.href&&[existing.active,existing.waiting,existing.installing].filter(Boolean).some(w=>w.scriptURL!==url.href)){
+       worker.textContent='Hay otro service worker en esta ruta. No se ha sustituido.';return;
+     }
+     const reg=await navigator.serviceWorker.register(url.href,{scope:base.href,updateViaCache:'none'});
+     function describe(){worker.textContent=reg.waiting?'Actualización PWA disponible. Cierra las ventanas de BETAGS y vuelve a abrir cuando hayas guardado tu trabajo.':reg.active?'Protección PWA activa. Los datos de Supabase no se guardan en la caché PWA.':'Preparando protección PWA. Las funciones originales siguen disponibles.';}
+     function watch(w){if(w)w.addEventListener('statechange',describe);}
+     watch(reg.installing);reg.addEventListener('updatefound',()=>{watch(reg.installing);describe();});
+     navigator.serviceWorker.addEventListener('controllerchange',describe);describe();
+   }catch(e){worker.textContent='No se pudo activar la protección PWA. Comprueba que sw.js y sus recursos estén publicados; la aplicación web sigue disponible.';}
+ }
+ if(document.readyState==='complete')register();else window.addEventListener('load',register,{once:true});
+})();
+</script>
 </body>
 </html>
