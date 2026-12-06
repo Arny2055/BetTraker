@@ -627,12 +627,12 @@ body > div[id$="Modal"] h3{font-size:15px;line-height:1.35;}
             <div class="flex items-center justify-between gap-2"><h2 class="text-xs font-black text-teal-200"><i class="fa-solid fa-brain mr-1"></i> MOTOR POISSON · V7 · GF / GC</h2><button id="betagsEngineRefreshV3" type="button" class="text-[10px] font-black rounded-lg border border-teal-500/40 px-2 py-1.5 text-teal-200">ACTUALIZAR MODELO</button></div>
             <label for="betagsEngineSelectV3" class="block text-[10px] font-bold text-slate-300">Modelo para nuevos cálculos A2 y nuevos pronósticos A1</label>
             <select id="betagsEngineSelectV3" class="w-full bg-slate-950 border border-teal-500/40 rounded-lg p-2 text-xs text-white">
-                <option value="AUTO" selected>AUTO · mejor candidato validado (predeterminado)</option><option value="LEGACY">Original BETAGS · comportamiento anterior</option><option value="M1">M1 · geométrico puro</option><option value="M2">M2 · factor K</option><option value="M3">M3 · ponderación GF/GC + K</option><option value="M4">M4 · adaptativo suavizado</option><option value="M5">M5 · adaptativo + Dixon-Coles entrenado</option>
+                <option value="CLASSIC" selected>Original BETAGS · geométrico + Dixon-Coles dinámico (predeterminado)</option><option value="AUTO">AUTO · mejor candidato validado</option><option value="LEGACY">Original · compatibilidad con ajustes históricos opcionales</option><option value="M1">M1 · geométrico puro</option><option value="M2">M2 · factor K</option><option value="M3">M3 · ponderación GF/GC + K</option><option value="M4">M4 · adaptativo suavizado</option><option value="M5">M5 · adaptativo + Dixon-Coles entrenado</option>
             </select>
-            <p id="betagsEngineStatusV3" role="status" class="text-[10px] text-teal-200">AUTO: espera historial A1 elegible; respaldo original disponible.</p>
+            <p id="betagsEngineStatusV3" role="status" class="text-[10px] text-teal-200">Original BETAGS: media geométrica + Dixon-Coles dinámico, sin calibración adicional.</p>
             <details id="betagsCalPanelV7" open class="rounded-xl border border-indigo-500/40 bg-slate-950/50 p-3 space-y-2">
               <summary class="cursor-pointer text-xs font-black text-indigo-200">CALIBRACIÓN MULTIMODELO V8.6.2 · RANGOS / PLATT / ISOTÓNICA</summary>
-              <label for="betagsCalModeV7" class="block text-[10px] text-slate-300">Calibración de los modelos M1–M5</label>
+              <label for="betagsCalModeV7" class="block text-[10px] text-slate-300">Calibración de los modelos M1–M5 (no se aplica al Original predeterminado)</label>
               <select id="betagsCalModeV7" class="w-full rounded-lg bg-slate-950 border border-indigo-500/40 p-2 text-xs text-white"><option value="AUTO" selected>AUTO · comparar rangos, Platt e isotónica</option><option value="RANGES">Rangos globales 10% · solo si se valida</option><option value="PLATT">Platt logístico · solo si se valida</option><option value="ISOTONIC">Isotónica regularizada · solo si se valida</option><option value="OFF">Desactivada · comportamiento V5</option></select>
               <label for="betagsCalChronologyV862" class="block text-[10px] text-slate-300">Cronología de entrenamiento</label>
               <select id="betagsCalChronologyV862" class="w-full rounded-lg bg-slate-950 border border-indigo-500/40 p-2 text-xs text-white"><option value="SPORT" selected>Deportiva · admite liquidaciones masivas (retrospectiva)</option><option value="STRICT">Estricta · disponibilidad real en BETAGS</option></select>
@@ -990,7 +990,7 @@ body > div[id$="Modal"] h3{font-size:15px;line-height:1.35;}
                     <div class="flex items-center gap-2">
                         <input type="range" id="dixonRhoRange" min="-0.15" max="0.00" step="0.01" value="-0.05" oninput="updateRhoDisplay()" class="w-full accent-indigo-500 cursor-pointer">
                     </div>
-                    <p class="text-[8px] text-slate-400">Corrige la interdependencia en marcador bajo. Mueve el slider para override manual; se aplicará a todos los cálculos.</p>
+                    <p class="text-[8px] text-slate-400">Corrige la interdependencia en marcador bajo. Por defecto se ajusta según cada partido. El slider permite un ajuste manual en Analizar Partido.</p><button type="button" onclick="rhoManualOverride=false;calculatePoisson()" class="text-[10px] font-bold text-indigo-300 underline">Restablecer Dixon-Coles automático</button>
                     <div class="pt-1 space-y-1.5">
                         <button type="button" id="poissonCalibrationModeButton" onclick="togglePoissonCalibrationMode()" class="w-full text-[10px] font-black bg-slate-700/40 hover:bg-slate-700/60 border border-slate-600 text-slate-200 px-3 py-2 rounded-lg flex items-center justify-center gap-2 transition-all active:scale-[0.98]">
                             <i class="fa-solid fa-toggle-off text-sm"></i> <span id="poissonCalibrationModeLabel">POISSON NORMAL</span>
@@ -7142,6 +7142,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         }
 
         async function togglePoissonCalibrationMode() {
+            if (!poissonCalibrationEnabled && window.BetagsEngineV3?.isClassic()) { showToast('Original predeterminado sin calibración adicional. Selecciona Original · compatibilidad para activar este ajuste.'); return; }
             if (poissonCalibrationEnabled) {
                 poissonCalibrationEnabled = false;
                 updatePoissonCalibrationModeUI();
@@ -7454,6 +7455,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         }
 
         function toggleModelPredictionCalibration() {
+            if (!modelPredictionCalibrationEnabled && window.BetagsEngineV3?.isClassic()) { showToast('Original predeterminado sin calibración adicional. Selecciona Original · compatibilidad para activar este ajuste.'); return; }
             if (modelPredictionCalibrationEnabled) {
                 modelPredictionCalibrationEnabled = false;
                 updateModelPredictionCalibrationModeUI();
@@ -8102,7 +8104,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             return { rows, errors };
         }
 
-        function calculateModelPredictionProbabilities(row) {
+        function calculateModelPredictionProbabilities(row, forceOriginal = false) {
             const lh = row.lambdaHome, la = row.lambdaAway;
             const total = lh + la, diff = Math.abs(lh - la);
             let rho = 0;
@@ -8129,6 +8131,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             if(sum>0){h/=sum;d/=sum;a/=sum;o/=sum;u/=sum;by/=sum;bn/=sum;}
             const league = row.league;
             const apply = (p, market, betSelection, predictionSelection) => {
+                if (forceOriginal) return p;
                 if (modelPredictionCalibrationEnabled) return applyModelPredictionHistoricalCalibration(p, league, market, predictionSelection);
                 if (poissonCalibrationEnabled) return applyPoissonHistoricalCalibration(p, league, market, betSelection);
                 return p;
@@ -11150,7 +11153,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const activeCalibrationLeague = getActivePoissonLeague();
             const selectionModels = poissonHistoricalCalibration.selections || {};
             const predictionSelectionModels = poissonModelPredictionCalibration.selections || {};
-            const activeCalibrationEnabled = !engine?.adaptive && (poissonCalibrationEnabled || modelPredictionCalibrationEnabled);
+            const activeCalibrationEnabled = !engine?.adaptive && !engine?.classic && (poissonCalibrationEnabled || modelPredictionCalibrationEnabled);
             const applyActiveCalibration = (probability, market, betSelection, predictionSelection) => {
                 if (modelPredictionCalibrationEnabled) return applyModelPredictionHistoricalCalibration(probability, activeCalibrationLeague, market, predictionSelection);
                 return applyPoissonHistoricalCalibration(probability, activeCalibrationLeague, market, betSelection);
@@ -11204,7 +11207,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
 
             currentCalculatedProbs = {
                 probHomeWin, probDraw, probAwayWin, probOver25, probUnder25, probBttsYes, probBttsNo,
-                original: originalProbabilities, engine: engine?.adaptive ? engine.meta : null,
+                original: originalProbabilities, engine: engine?.adaptive ? engine.meta : engine?.classic ? window.BetagsEngineV3.classicMeta(rho,rhoManualOverride) : null,
                 calibrationActive: { oneXTwo: !!engine?.raw || !!has1x2Calibration, overUnder: !!engine?.raw || !!hasOuCalibration, btts: !!engine?.raw || !!hasBttsCalibration }
             };
 
@@ -11261,7 +11264,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             // Congelar la matriz de selecciones ya añadidas antes de recalcular.
             const oldMatrix = matchMatrices[matrixKey];
             if (oldMatrix) parlaySelections.filter(x=>x.match===matrixKey && !x.engineMatrix).forEach(x=>{x.engineMatrix=oldMatrix;});
-            matchMatrices[matrixKey] = { matrix, lambdaHome, lambdaAway, rho, engineKey:engine?.adaptive ? engine.key : 'legacy:'+lambdaHome+':'+lambdaAway+':'+rho };
+            matchMatrices[matrixKey] = { matrix, lambdaHome, lambdaAway, rho, engineKey:engine?.adaptive ? engine.key : engine?.classic ? window.BetagsEngineV3.classicKey(lambdaHome,lambdaAway,rho) : 'legacy:'+lambdaHome+':'+lambdaAway+':'+rho };
 
             exactScores.sort((a, b) => b.prob - a.prob);
             const top3 = exactScores.slice(0, 3);
@@ -12995,7 +12998,7 @@ document.addEventListener('keydown', function(event) {
   const f=core.forecast(x,r.model,r.cal);if(!f)return null;const raw=core.raw(x,r.model).p,meta={version:'BETAGS_ENGINE_V3_'+id+'_CAL_V86_'+r.method,model:id,selection:selected,parameters:{alphaH:r.model.alphaH,alphaA:r.model.alphaA,kH:r.model.kH,kA:r.model.kA,epsilon:r.model.epsilon,rho:r.model.rho},rho:f.rho,cutoff:today(),counts:run.counts,calibrationV7:{version:run.version,method:r.method,chronology:run.chronology,clock:run.clock,zone:run.zone,factors:f.f,models:r.cal,raw,confirmed:true,testLoss:r.testCal.loss,rawTestLoss:r.testRaw.loss}};
   const key=JSON.stringify([meta.version,run.version,run.chronology,run.clock,run.zone,x,meta.parameters,f.rho,f.f]);return {adaptive:true,lambdaHome:f.h,lambdaAway:f.a,rho:f.rho,gridMax:f.matrix.length-1,p:{...f.p,lambdaHome:f.h,lambdaAway:f.a,rho:f.rho},raw,matrix:f.matrix,meta,key,reason:selected+' · '+id+' + '+core.labels[r.method]+' V8.6.2 · '+(run.chronology==='SPORT'?'deportivo retrospectivo':'estricto')+' · matriz coherente.'};
  }catch(e){status.textContent='V7: '+e.message;return null;}}
- function history(){preference();const el=$('betagsCalHistoryV7');if(typeof isArea1Admin!=='function'||!isArea1Admin()){el.textContent='Inicia sesión como propietario para ver el seguimiento.';return;}const groups=new Map();for(const r of (Array.isArray(modelPredictionRecords)?modelPredictionRecords:[])){if(r.status!=='SETTLED'||r.actualHomeGoals===null||r.actualAwayGoals===null)continue;const h=Number(r.actualHomeGoals),a=Number(r.actualAwayGoals),p=r.probabilities;if(!Number.isInteger(h)||!Number.isInteger(a)||h<0||a<0||!p)continue;const ver=/^BETAGS_ENGINE_V3_M[1-5](?:_CAL_V7|_CAL_V86_(?:RANGES|PLATT|ISOTONIC))?$/.test(String(r.modelVersion))?String(r.modelVersion):'Original / otras versiones';const fields=['homeWin','draw','awayWin','over25','bttsYes'],y=[h>a?1:0,h===a?1:0,h<a?1:0,h+a>=3?1:0,h>0&&a>0?1:0];const calc=q=>fields.every(k=>typeof q?.[k]==='number'&&q[k]>=0&&q[k]<=1)?(fields.slice(0,3).reduce((s,k,i)=>s+(q[k]-y[i])**2,0)/3+(q.over25-y[3])**2+(q.bttsYes-y[4])**2)/3:null;const b=calc(p),raw=calc(p.original);if(b===null)continue;const g=groups.get(ver)||{n:0,b:0,pair:0,raw:0,paired:0};g.n++;g.b+=b;if(raw!==null){g.pair++;g.raw+=raw;g.paired+=b;}groups.set(ver,g);}
+ function history(){preference();const el=$('betagsCalHistoryV7');if(typeof isArea1Admin!=='function'||!isArea1Admin()){el.textContent='Inicia sesión como propietario para ver el seguimiento.';return;}const groups=new Map();for(const r of (Array.isArray(modelPredictionRecords)?modelPredictionRecords:[])){if(r.status!=='SETTLED'||r.actualHomeGoals===null||r.actualAwayGoals===null)continue;const h=Number(r.actualHomeGoals),a=Number(r.actualAwayGoals),p=r.probabilities;if(!Number.isInteger(h)||!Number.isInteger(a)||h<0||a<0||!p)continue;const ver=String(r.modelVersion)==='BETAGS_ENGINE_V3_CLASSIC_DC_DYNAMIC_V863'?'BETAGS_ENGINE_V3_CLASSIC_DC_DYNAMIC_V863':/^BETAGS_ENGINE_V3_M[1-5](?:_CAL_V7|_CAL_V86_(?:RANGES|PLATT|ISOTONIC))?$/.test(String(r.modelVersion))?String(r.modelVersion):'Original / otras versiones';const fields=['homeWin','draw','awayWin','over25','bttsYes'],y=[h>a?1:0,h===a?1:0,h<a?1:0,h+a>=3?1:0,h>0&&a>0?1:0];const calc=q=>fields.every(k=>typeof q?.[k]==='number'&&q[k]>=0&&q[k]<=1)?(fields.slice(0,3).reduce((s,k,i)=>s+(q[k]-y[i])**2,0)/3+(q.over25-y[3])**2+(q.bttsYes-y[4])**2)/3:null;const b=calc(p),raw=calc(p.original);if(b===null)continue;const g=groups.get(ver)||{n:0,b:0,pair:0,raw:0,paired:0};g.n++;g.b+=b;if(raw!==null){g.pair++;g.raw+=raw;g.paired+=b;}groups.set(ver,g);}
   el.textContent=groups.size?[...groups.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([k,g])=>`${k} · N ${g.n} · Brier guardado ${fmt(g.b/g.n)}${g.pair?' · comparación pareada (N '+g.pair+'): '+fmt(g.raw/g.pair)+' → '+fmt(g.paired/g.pair):''}`).join('\n'):'Aún no hay pronósticos liquidados con probabilidades guardadas.';
  }
  $('betagsCalHistoryBtnV7').addEventListener('click',history);
@@ -13011,14 +13014,18 @@ document.addEventListener('keydown', function(event) {
 (() => {
  'use strict';
  const math=window.BetagsAdaptiveMath, $=id=>document.getElementById(id), select=$('betagsEngineSelectV3'), status=$('betagsEngineStatusV3');
- const modes=['AUTO','LEGACY','M1','M2','M3','M4','M5'], fields=['homeWin','draw','awayWin','over25','under25','bttsYes','bttsNo'];
- const version='BETAGS_ENGINE_V3_', keyPrefix='betags_engine_v3_mode_';
+ const modes=['CLASSIC','AUTO','LEGACY','M1','M2','M3','M4','M5'], fields=['homeWin','draw','awayWin','over25','under25','bttsYes','bttsNo'];
+ const version='BETAGS_ENGINE_V3_', classicVersion=version+'CLASSIC_DC_DYNAMIC_V863', keyPrefix='betags_engine_v3_mode_v863_';
  let ownerLast=null, cache=null, previousManualRho=null;
  const stats={trainingRuns:0,cacheHits:0,failedRuns:0};
  const today=()=>{const d=new Date();return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);};
  const owner=()=>typeof currentUser!=='undefined'&&currentUser?.id?String(currentUser.id):'guest';
  const admin=()=>typeof isArea1Admin==='function'&&isArea1Admin();
- function mode(){const id=owner();if(id!==ownerLast){ownerLast=id;cache=null;let v='AUTO';try{v=BetagsStorageV8.getItem(keyPrefix+id)||'AUTO';}catch{}select.value=modes.includes(v)?v:'AUTO';}return select.value||'AUTO';}
+ function resetClassic(){rhoManualOverride=false;previousManualRho=null;poissonCalibrationEnabled=false;modelPredictionCalibrationEnabled=false;updatePoissonCalibrationModeUI();updateModelPredictionCalibrationModeUI();}
+ function mode(){const id=owner();if(id!==ownerLast){ownerLast=id;cache=null;let v='CLASSIC';try{v=BetagsStorageV8.getItem(keyPrefix+id)||'CLASSIC';}catch{}select.value=modes.includes(v)?v:'CLASSIC';if(select.value==='CLASSIC')resetClassic();}return select.value||'CLASSIC';}
+ function classicMeta(rho,manual=false){return {version:classicVersion,model:'CLASSIC',selection:'CLASSIC',rho,parameters:{lambda:'GEOMETRIC',rhoMethod:manual?'MANUAL':'DYNAMIC_ORIGINAL',gridMax:POISSON_MAX_GOALS}};}
+ function classicKey(h,a,rho){return JSON.stringify([classicVersion,h,a,rho]);}
+ function classicMatrix(h,a,rho,max){const hp=Array.from({length:max+1},(_,i)=>poissonProb(i,h)),ap=Array.from({length:max+1},(_,i)=>poissonProb(i,a));const m=hp.map((p,i)=>ap.map((q,j)=>p*q*(i===0&&j===0?1-h*a*rho:i===1&&j===0?1+a*rho:i===0&&j===1?1+h*rho:i===1&&j===1?1-rho:1)));const sum=m.reduce((s,row)=>s+row.reduce((a,b)=>a+b,0),0);return sum>0?m.map(row=>row.map(v=>v/sum)):null;}
  function legacy(reason){return {adaptive:false,reason};}
  function heuristic(h,a){const t=h+a,d=Math.abs(h-a);return t<2.2&&d<.4?-.12:t<=2.6&&d<=.8?-.06:t>3.2||d>1.2?0:-.03;}
  function legacyMetrics(rows){const totals={nll:0,brier1x2:0,brierOver:0,brierBtts:0};for(const row of rows){const m=math.base(),[h,a]=math.lambdas(row.x,m);const v=math.evaluate([row],{...m,rho:heuristic(h,a)});Object.keys(totals).forEach(k=>totals[k]+=v[k]);}Object.keys(totals).forEach(k=>totals[k]/=rows.length);return totals;}
@@ -13034,7 +13041,7 @@ document.addEventListener('keydown', function(event) {
   }catch(e){stats.failedRuns++;cache={cutoff,signature,error:String(e?.message||e)};throw e;}
  }
  const {matrixFor}=window.BetagsMatrixV4;
- function resolve(x,{matchDate=''}={}){const selected=mode();if(selected==='LEGACY')return legacy('Original seleccionado · comportamiento anterior.');
+ function resolve(x,{matchDate=''}={}){const selected=mode();if(selected==='CLASSIC')return {adaptive:false,classic:true,reason:'Original BETAGS · geométrico + Dixon-Coles dinámico (o manual si lo eliges) · sin calibración adicional.'};if(selected==='LEGACY')return legacy('Original seleccionado · comportamiento anterior.');
   if(!math||!Array.isArray(x)||x.length!==4||!x.every(v=>Number.isFinite(v)&&v>=0&&v<=20)||x.every(v=>v===0))return legacy('Datos incompletos o fuera del rango del nuevo motor.');
   if(matchDate&&matchDate<today())return legacy('Fecha pasada: no se recalcula con un modelo entrenado después del partido.');
   try{const calibrated=window.BetagsCalibrationV7?.resolve(x,selected,training);if(calibrated)return calibrated;let m,run=null;if(selected==='M1')m=math.base();else{run=training();if(selected==='AUTO'&&!run.autoConfirmed)return legacy(`AUTO: ${run.counts.reduce((a,b)=>a+b,0)} partidos · no se confirmó mejora frente al original. Se conserva original.`);m=run.models.find(m=>m.id===(selected==='AUTO'?run.winner:selected));if(!m)throw Error('Modelo no disponible');}
@@ -13044,17 +13051,17 @@ document.addEventListener('keydown', function(event) {
   }catch(e){return legacy(`${selected}: ${e.message} Respaldo original activo.`);}}
  function renderStatus(e){if(status)status.textContent=e?.reason||'Motor original disponible; calcula un partido o actualiza el modelo.';}
  function rhoUI(e,rho){const slider=$('dixonRhoRange'),display=$('rhoValueDisplay');if(!slider||!display)return;if(e?.adaptive){if(!slider.disabled)previousManualRho=Number(slider.value);slider.disabled=true;slider.title='Rho del modelo elegido; cambia a Original para ajuste manual.';slider.min=String(Math.min(-.15,rho));slider.max=String(Math.max(.15,rho));slider.value=String(rho);display.innerText=rho.toFixed(3);}else{slider.disabled=false;previousManualRho=null;slider.title='';slider.min='-0.15';slider.max='0';slider.value=String(rho);display.innerText=rho.toFixed(2);}}
- function applyNewA1(row){const x=[row.homeGF,row.homeGA,row.awayGF,row.awayGA];const e=resolve(x,{matchDate:row.matchDate});renderStatus(e);if(!e.adaptive)return row;const p=e.p,orig=Object.fromEntries(fields.map(k=>[k,p[k]]));row.lambdaHome=p.lambdaHome;row.lambdaAway=p.lambdaAway;row.modelVersion=e.meta.version;row.probabilities={...orig,original:e.raw?{...e.raw}:{...orig},rho:p.rho,engine:e.meta,calibrationActive:{oneXTwo:!!e.raw,overUnder:!!e.raw,btts:!!e.raw}};return row;}
+ function applyNewA1(row){const x=[row.homeGF,row.homeGA,row.awayGF,row.awayGA];const e=resolve(x,{matchDate:row.matchDate});renderStatus(e);if(e.classic){const p=calculateModelPredictionProbabilities(row,true);row.modelVersion=classicVersion;row.probabilities={...p,engine:classicMeta(p.rho)};return row;}if(!e.adaptive)return row;const p=e.p,orig=Object.fromEntries(fields.map(k=>[k,p[k]]));row.lambdaHome=p.lambdaHome;row.lambdaAway=p.lambdaAway;row.modelVersion=e.meta.version;row.probabilities={...orig,original:e.raw?{...e.raw}:{...orig},rho:p.rho,engine:e.meta,calibrationActive:{oneXTwo:!!e.raw,overUnder:!!e.raw,btts:!!e.raw}};return row;}
  function isNew(r){return String(r?.modelVersion||'').startsWith(version);}
- function frozenMarkets(r){const p=r.probabilities,meta=p?.engine;if(!meta||!fields.every(k=>typeof p[k]==='number'&&Number.isFinite(p[k])&&p[k]>=0&&p[k]<=1)||!Number.isFinite(Number(r.lambdas?.home))||!Number.isFinite(Number(r.lambdas?.away)))return null;const orig=Object.fromEntries(fields.map(k=>[k,p[k]])),raw=meta.calibrationV7&&fields.every(k=>Number.isFinite(p.original?.[k]))?p.original:orig,calibration={};for(const k of fields){calibration[k]={active:!!meta.calibrationV7,rawProbability:raw[k],calibratedProbability:orig[k],probability:orig[k],count:0,wins:0,losses:0,effectiveCount:0,allCount:0,windowLimit:0,halfLifeDays:0,a:null,b:null,brier:null,gap:null,reliability:{score:null,level:meta.calibrationV7?(meta.calibrationV7.method||'PLATT V7')+' · CONGELADO':'MODELO V3 · SIN PLATT ANTERIOR',tone:'slate',count:0,enough:false,bucketEnough:false}};}return {...orig,lambdaHome:Number(r.lambdas.home),lambdaAway:Number(r.lambdas.away),original:raw,calibration,engine:meta};}
- function frozenMatrix(r){const m=frozenMarkets(r);if(!m)return null;const rho=Number(m.engine.rho);if(!Number.isFinite(rho))return null;const f=m.engine.calibrationV7?.factors;const raw=matrixFor(m.lambdaHome,m.lambdaAway,rho);if(m.engine.calibrationV7&&(!Array.isArray(f)||f.length!==12||!f.every(v=>Number.isFinite(v)&&v>=0)))return null;return {matrix:f?window.BetagsCalibrationV7Core.reweight(raw,f):raw,lambdaHome:m.lambdaHome,lambdaAway:m.lambdaAway,rho,engineKey:JSON.stringify(f?[m.engine.version,math.inputs(r),m.engine.parameters,rho,f]:[m.engine.version,math.inputs(r),m.engine.parameters,rho])};}
+ function frozenMarkets(r){const p=r.probabilities,meta=p?.engine;if(!meta||!fields.every(k=>typeof p[k]==='number'&&Number.isFinite(p[k])&&p[k]>=0&&p[k]<=1)||!Number.isFinite(Number(r.lambdas?.home))||!Number.isFinite(Number(r.lambdas?.away)))return null;const orig=Object.fromEntries(fields.map(k=>[k,p[k]])),raw=meta.calibrationV7&&fields.every(k=>Number.isFinite(p.original?.[k]))?p.original:orig,calibration={};for(const k of fields){calibration[k]={active:!!meta.calibrationV7,rawProbability:raw[k],calibratedProbability:orig[k],probability:orig[k],count:0,wins:0,losses:0,effectiveCount:0,allCount:0,windowLimit:0,halfLifeDays:0,a:null,b:null,brier:null,gap:null,reliability:{score:null,level:meta.calibrationV7?(meta.calibrationV7.method||'PLATT V7')+' · CONGELADO':(meta.version===classicVersion?'ORIGINAL BETAGS · DIXON-COLES DINÁMICO CONGELADO':'MODELO V3 · SIN PLATT ANTERIOR'),tone:'slate',count:0,enough:false,bucketEnough:false}};}return {...orig,lambdaHome:Number(r.lambdas.home),lambdaAway:Number(r.lambdas.away),original:raw,calibration,engine:meta};}
+ function frozenMatrix(r){const m=frozenMarkets(r);if(!m)return null;const rho=Number(m.engine.rho);if(!Number.isFinite(rho))return null;if(m.engine.version===classicVersion){const max=Number(m.engine.parameters?.gridMax);if(!Number.isInteger(max)||max<0||max>100)return null;const matrix=classicMatrix(m.lambdaHome,m.lambdaAway,rho,max);return matrix?{matrix,lambdaHome:m.lambdaHome,lambdaAway:m.lambdaAway,rho,engineKey:classicKey(m.lambdaHome,m.lambdaAway,rho)}:null;}const f=m.engine.calibrationV7?.factors;const raw=matrixFor(m.lambdaHome,m.lambdaAway,rho);if(m.engine.calibrationV7&&(!Array.isArray(f)||f.length!==12||!f.every(v=>Number.isFinite(v)&&v>=0)))return null;return {matrix:f?window.BetagsCalibrationV7Core.reweight(raw,f):raw,lambdaHome:m.lambdaHome,lambdaAway:m.lambdaAway,rho,engineKey:JSON.stringify(f?[m.engine.version,math.inputs(r),m.engine.parameters,rho,f]:[m.engine.version,math.inputs(r),m.engine.parameters,rho])};}
  function parlayCompatible(match,info){const group=parlaySelections.filter(s=>s.match===match);if(!group.length)return true;const k=info?.engineKey,other=group.map(s=>s.engineMatrix?.engineKey);const adaptive=v=>typeof v==='string'&&v.startsWith('[');if((adaptive(k)||other.some(adaptive))&&other.some(v=>v!==k)){showToast('No mezcles modelos del mismo partido en el Parlay. Retira las selecciones anteriores de ese partido si deseas cambiar de modelo.');return false;}return true;}
- function refresh(force=false){mode();if(force){cache=null;window.BetagsCalibrationV7?.reset();}const v=mode();if(v!=='LEGACY'&&v!=='M1'){try{const r=training();renderStatus({reason:`Historial ${r.counts.join('/')} · candidato ${r.winner} · ${r.autoConfirmed?'mejora confirmada en test':'sin mejora confirmada; AUTO conserva original'}.`});}catch(e){renderStatus(legacy(e.message));}}else renderStatus(legacy(v==='LEGACY'?'Original seleccionado.':'M1 geométrico puro.'));
+ function refresh(force=false){mode();if(force){cache=null;window.BetagsCalibrationV7?.reset();}const v=mode();if(v!=='CLASSIC'&&v!=='LEGACY'&&v!=='M1'){try{const r=training();renderStatus({reason:`Historial ${r.counts.join('/')} · candidato ${r.winner} · ${r.autoConfirmed?'mejora confirmada en test':'sin mejora confirmada; AUTO conserva original'}.`});}catch(e){renderStatus(legacy(e.message));}}else renderStatus(legacy(v==='CLASSIC'?'Original BETAGS · geométrico + Dixon-Coles dinámico · sin calibración adicional.':v==='LEGACY'?'Original · compatibilidad seleccionado.':'M1 geométrico puro.'));
   const x=['homeGf','homeGc','awayGf','awayGc'].map(id=>Number($(id)?.value));if(x.some(v=>v>0)&&typeof calculatePoisson==='function')calculatePoisson();
   // Una vista previa anterior no debe guardarse con un modelo diferente sin revisarla.
   if(typeof modelPredictionPreviewRows!=='undefined'&&modelPredictionPreviewRows.length){modelPredictionPreviewRows=[];const save=$('saveModelPredictionBatchBtn'),preview=$('modelPredictionPreview'),st=$('modelPredictionParseStatus');if(save)save.disabled=true;if(preview)preview.classList.add('hidden');if(st)st.textContent='Modelo cambiado. Revisa nuevamente el lote antes de guardar.';}}
- window.BetagsEngineV3=Object.freeze({resolve,renderStatus,rhoUI,applyNewA1,isNew,frozenMarkets,frozenMatrix,parlayCompatible,training,matrixFor,legacyRho:()=>previousManualRho,diagnostics:()=>({trainingRuns:stats.trainingRuns,cacheHits:stats.cacheHits,failedRuns:stats.failedRuns,cacheState:cache?(cache.error?'respaldo':'entrenado'):'sin caché'})});
- mode();select.addEventListener('change',()=>{try{BetagsStorageV8.setItem(keyPrefix+owner(),select.value);}catch{}refresh();});$('betagsEngineRefreshV3').addEventListener('click',()=>refresh(true));
+ window.BetagsEngineV3=Object.freeze({resolve,renderStatus,rhoUI,applyNewA1,isNew,frozenMarkets,frozenMatrix,parlayCompatible,training,matrixFor,classicMeta,classicKey,isClassic:()=>mode()==='CLASSIC',legacyRho:()=>previousManualRho,diagnostics:()=>({trainingRuns:stats.trainingRuns,cacheHits:stats.cacheHits,failedRuns:stats.failedRuns,cacheState:cache?(cache.error?'respaldo':'entrenado'):'sin caché'})});
+ mode();select.addEventListener('change',()=>{if(select.value==='CLASSIC')resetClassic();try{BetagsStorageV8.setItem(keyPrefix+owner(),select.value);}catch{}refresh();});$('betagsEngineRefreshV3').addEventListener('click',()=>refresh(true));
  // Actualiza preferencia tras login/logout sin acceder a datos de otra cuenta.
  setInterval(()=>{if(owner()!==ownerLast){mode();renderStatus(legacy('Sesión actualizada. Calcula un partido o actualiza el modelo.'));}},1000);
 })();
