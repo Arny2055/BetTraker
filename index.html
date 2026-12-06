@@ -2020,6 +2020,7 @@ body > div[id$="Modal"] h3{font-size:15px;line-height:1.35;}
                     <div><label class="block text-[10px] font-bold text-slate-400 mb-1">Cuota Justa</label><input type="number" step="0.01" id="logFairOdds" readonly class="w-full bg-slate-900 border border-slate-800 rounded-xl px-2 py-1.5 text-xs text-gold-400 font-bold text-center"></div>
                     <div><label class="block text-[10px] font-bold text-slate-400 mb-1">Cuota Casa</label><input type="number" step="0.01" id="logBookieOdds" oninput="calculateLogEv(); scheduleBetModalInlineMc();" class="w-full bg-inputBg border border-slate-700 rounded-xl px-2 py-1.5 text-xs text-emerald-300 font-bold text-center"></div>
                 </div>
+                <p id="a1OddsTransferNote" class="hidden text-[9px] text-amber-200 leading-relaxed rounded-lg border border-amber-500/25 bg-amber-950/20 p-2" role="status"></p>
                 <div id="betModalConfidencePanel" class="bg-indigo-950/30 border border-indigo-500/35 rounded-xl p-2.5 space-y-1.5">
                     <div class="flex items-center justify-between gap-2">
                         <span class="text-[10px] font-black uppercase tracking-wide text-indigo-200"><i class="fa-solid fa-shield-halved mr-1 text-indigo-400"></i>Confianza de esta selección</span>
@@ -3332,7 +3333,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                     <div class="bg-slate-900/90 p-2 rounded-xl border border-slate-800 flex items-center justify-between text-xs">
                         <div class="truncate pr-2"><span class="text-[9px] text-slate-400 block">${item.match}</span><span class="font-bold text-white">${item.market}: <span class="text-gold-400">${item.selection}</span></span></div>
                         <div class="flex items-center gap-2 shrink-0">
-                            <span class="text-[10px] font-black text-emerald-400">@${item.fairOdds.toFixed(2)}</span>
+                            <div class="text-right"><span class="text-[10px] font-black text-emerald-400">@${item.fairOdds.toFixed(2)}</span>${item.source==='area1_pending'?`<span class="block text-[9px] text-amber-200">Casa: ${Number.isFinite(item.bookieOdds)&&item.bookieOdds>1?'@'+item.bookieOdds.toFixed(2):'—'}</span>`:''}</div>
                             <button onclick="removeFromparlay(${idx})" class="text-rose-400 hover:text-rose-300 px-1"><i class="fa-solid fa-xmark"></i></button>
                         </div>
                     </div>
@@ -3393,7 +3394,11 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             document.getElementById('logSelection').value = marketDescriptions.join(" / ");
             document.getElementById('logProb').value = (joint * 100).toFixed(2);
             document.getElementById('logFairOdds').value = jointFairOdds.toFixed(2);
-            document.getElementById('logBookieOdds').value = jointFairOdds.toFixed(2);
+            const transfer=getA1ParlayBookOddsInfo(parlaySelections);
+            pendingModelPreselectorOrigin = null;
+            betModalIsEditing = false;
+            document.getElementById('logBookieOdds').value = transfer.hasA1 ? (transfer.odds!==null?transfer.odds.toFixed(2):'') : jointFairOdds.toFixed(2);
+            setA1OddsTransferNote(transfer.note);
             document.getElementById('logClosingOdds').value = '';
             calculateClvDisplay();
 
@@ -4349,6 +4354,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         }
 
         function openLogBetModal(market = '', selection = '', prob = 0) {
+            setA1OddsTransferNote('');
             pendingModelPreselectorOrigin = null;
             betModalIsEditing = false;
             const homeName = document.getElementById('homeName').value.trim() || 'Local';
@@ -4388,6 +4394,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         }
 
         function editBetInLog(index) {
+            setA1OddsTransferNote('');
             betModalIsEditing = true;
             const item = betLogData[index];
             if (!item) return;
@@ -4422,6 +4429,12 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const prob = parseFloat(document.getElementById('logProb').value) / 100 || 0;
             const bookieOdds = parseFloat(document.getElementById('logBookieOdds').value) || 0;
             if (prob > 0) document.getElementById('logFairOdds').value = (1 / prob).toFixed(2);
+            if (document.getElementById('logBookieOdds').dataset.a1OddsTransfer==='1' && !(bookieOdds>1)) {
+                const evEl=document.getElementById('logEvDisplay');
+                evEl.innerText='—'; evEl.className='text-sm font-black text-slate-400 block';
+                document.getElementById('valueTrapWarning').classList.add('hidden');
+                calculateClvDisplay(); return;
+            }
             const ev = (prob * bookieOdds) - 1;
             const evPct = (ev * 100).toFixed(1);
             const evEl = document.getElementById('logEvDisplay');
@@ -4447,6 +4460,11 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         function scheduleBetModalInlineMc() {
             const panel = document.getElementById('betModalMcQuickPanel');
             if (!panel) return;
+            const oddsField=document.getElementById('logBookieOdds');
+            if(oddsField?.dataset.a1OddsTransfer==='1' && !(Number(oddsField.value)>1)){
+                if(betModalInlineMcTimeout)clearTimeout(betModalInlineMcTimeout);
+                panel.classList.add('hidden'); return;
+            }
             panel.classList.remove('hidden');
 
             const tbody = document.getElementById('betModalMcInlineTableBody');
@@ -4785,6 +4803,10 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             return betLogData.findIndex((existing, i) => i !== editingIndex && buildBetDuplicateKey(existing) === key);
         }
         function saveBetToLog() {
+            const oddsField=document.getElementById('logBookieOdds');
+            if(oddsField?.dataset.a1OddsTransfer==='1' && !(Number.isFinite(Number(oddsField.value))&&Number(oddsField.value)>1)){
+                showToast('Introduce una cuota real válida, superior a 1.00, antes de guardar.'); oddsField.focus(); return;
+            }
             if (betSaveInProgress) {
                 showToast('Guardado en proceso. Espera un momento para evitar duplicados.');
                 return;
@@ -6704,6 +6726,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             } else {
                 m.classList.add('hidden');
                 m.style.zIndex = '';
+                setA1OddsTransferNote('');
             }
         }
 
@@ -9101,6 +9124,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const league = String(record.league || 'Sin competición');
             const match = `${record.home || 'Local'} vs ${record.away || 'Visitante'}`;
             const fairOdds = 1 / pick.prob;
+            const transferredOdds = getA1SelectedBookOdds(record.id,marketKey);
             if (asParlay) {
                 const exists = parlaySelections.some(item => item.match === match && item.market === pick.market);
                 if (exists) { showToast(`Ya existe una selección de ${pick.market} para este partido en el Parlay.`); return; }
@@ -9110,10 +9134,10 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 parlaySelections.push({
                     ...(engineMatrix ? {engineMatrix} : {}), league, match, market:pick.market, selection:pick.selection,
                     prob:pick.prob, rawProbability:pick.rawProb, fairOdds, marketType:pick.marketType, side:pick.side,
-                    calibration:pick.calibration, source:'area1_pending', predictionId:record.id
+                    calibration:pick.calibration, source:'area1_pending', predictionId:record.id, bookieOdds:transferredOdds
                 });
                 renderParlayBuilder();
-                showToast(`${pick.selection} añadido al constructor de Parlay. Revisa y guarda el Parlay cuando esté listo.`);
+                showToast(`${pick.selection} añadido al Parlay${transferredOdds!==null?' · cuota casa @'+transferredOdds.toFixed(2):' · sin cuota de casa'}. Revisa el precio final antes de registrar.`);
                 return;
             }
 
@@ -9125,7 +9149,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             document.getElementById('logSelection').value = pick.selection;
             document.getElementById('logProb').value = (pick.prob * 100).toFixed(1);
             document.getElementById('logFairOdds').value = fairOdds.toFixed(2);
-            document.getElementById('logBookieOdds').value = '';
+            document.getElementById('logBookieOdds').value = transferredOdds!==null ? transferredOdds.toFixed(2) : '';
+            setA1OddsTransferNote(transferredOdds!==null?'Cuota de casa copiada de A1. Verifica que siga vigente.':'No hay una cuota válida para esta selección en A1. Introduce la cuota real.');
             document.getElementById('logClosingOdds').value = '';
             document.getElementById('logStatus').value = 'PENDING';
             if (/^\d{4}-\d{2}-\d{2}$/.test(String(record.matchDate || ''))) {
@@ -9158,7 +9183,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             checkSelectionHistoricalProfit();
             calculateLogEv();
             scheduleBetModalInlineMc();
-            showToast('Selección cargada en la bitácora. Completa cuota real y stake antes de guardar.');
+            showToast(transferredOdds!==null?'Cuota de casa @'+transferredOdds.toFixed(2)+' copiada de A1. Revisa los datos antes de guardar.':'Selección cargada. Introduce la cuota real antes de guardar.');
         }
 
         const A1_PENDING_PROB_FILTER_KEY = 'betags_a1_pending_probability_filters_v1';
@@ -9672,16 +9697,65 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const text = String(rawText || '').replace(/,/g, '.');
             const parsed = {homeWin:null,draw:null,awayWin:null,over25:null,under25:null,bttsYes:null,bttsNo:null};
             const patterns = [
-                ['homeWin',/(?:^|\s)1\s*[:=@-]?\s*(\d+(?:\.\d+)?)/i],
-                ['draw',/(?:^|\s)X\s*[:=@-]?\s*(\d+(?:\.\d+)?)/i],
-                ['awayWin',/(?:^|\s)2\s*[:=@-]?\s*(\d+(?:\.\d+)?)/i],
-                ['over25',/(?:\+\s*2\.?5|over\s*2\.?5)\s*[:=@-]?\s*(\d+(?:\.\d+)?)/i],
-                ['under25',/(?:-\s*2\.?5|under\s*2\.?5)\s*[:=@-]?\s*(\d+(?:\.\d+)?)/i],
-                ['bttsYes',/(?:si|sí|yes)\s*[:=@-]?\s*(\d+(?:\.\d+)?)/i],
-                ['bttsNo',/(?:no)\s*[:=@-]?\s*(\d+(?:\.\d+)?)/i]
+                ['homeWin',/(?:^|\s)1(?:\s+[:=@-]?\s*|\s*[:=@-]\s*)(\d+(?:\.\d+)?)(?![\d.])/gi],
+                ['draw',/(?:^|\s)X\s*[:=@-]?\s*(\d+(?:\.\d+)?)(?![\d.])/gi],
+                ['awayWin',/(?:^|\s)2(?:\s+[:=@-]?\s*|\s*[:=@-]\s*)(\d+(?:\.\d+)?)(?![\d.])/gi],
+                ['over25',/(?:\+\s*2\.?5|\bover\s*2\.?5)\s*[:=@-]?\s*(\d+(?:\.\d+)?)(?![\d.])/gi],
+                ['under25',/(?:-\s*2\.?5|\bunder\s*2\.?5)\s*[:=@-]?\s*(\d+(?:\.\d+)?)(?![\d.])/gi],
+                ['bttsYes',/(?:^|\s)(?:si|sí|yes)\s*[:=@-]?\s*(\d+(?:\.\d+)?)(?![\d.])/gi],
+                ['bttsNo',/(?:^|\s)no\s*[:=@-]?\s*(\d+(?:\.\d+)?)(?![\d.])/gi]
             ];
-            patterns.forEach(([key,re]) => { const match=text.match(re); if(match){const n=Number(match[1]);if(Number.isFinite(n)&&n>1)parsed[key]=n;} });
+            // Collect labelled tokens in source order. Do not interpret an integer price
+            // already consumed by another selection as a new 1/X/2 label.
+            const tokens=[];
+            patterns.forEach(([key,re]) => { let m; while((m=re.exec(text))!==null) {
+                const pos=m.index+(m[0].match(/^\s*/)?.[0].length||0);
+                tokens.push({key,pos,end:m.index+m[0].length,value:Number(m[1])});
+                re.lastIndex=m.index+1;
+            }});
+            tokens.sort((a,b)=>a.pos-b.pos||b.end-a.end);
+            let consumed=-1;
+            const seen=new Set(), ambiguous=new Set();
+            for(const token of tokens){
+                if(token.pos<consumed)continue;
+                consumed=token.end;
+                const value=Number.isFinite(token.value)&&token.value>1?token.value:null;
+                if(seen.has(token.key)&&parsed[token.key]!==value)ambiguous.add(token.key);
+                if(!seen.has(token.key))parsed[token.key]=value;
+                seen.add(token.key);
+            }
+            ambiguous.forEach(key=>{parsed[key]=null;});
             return parsed;
+        }
+
+        // A1 odds transfer: the live field is authoritative, including an empty edit.
+        // Read only the selected match and exact market key; never use fair odds.
+        function getA1SelectedBookOdds(matchId,marketKey) {
+            const id=String(matchId);
+            const field=document.getElementById('a1-book-odds-'+id);
+            const raw=field ? field.value : getA1PendingBookOddsStore()[id];
+            const odds=parseA1PendingBookOdds(raw)[marketKey];
+            return Number.isFinite(odds)&&odds>1?odds:null;
+        }
+        function getA1ParlayBookOddsInfo(selections) {
+            const items=Array.isArray(selections)?selections:[];
+            const hasA1=items.some(x=>x.source==='area1_pending');
+            if(!hasA1)return {hasA1:false,odds:null,note:''};
+            if(items.some(x=>!Number.isFinite(x.bookieOdds)||x.bookieOdds<=1))
+                return {hasA1:true,odds:null,note:'Falta una cuota individual. Introduce la cuota total ofrecida por la casa.'};
+            // Same-match combinations have their own bookmaker price, not the product.
+            const names=items.map(x=>String(x.match||'').trim().toLowerCase());
+            if(new Set(names).size!==items.length || names.some(x=>!x))
+                return {hasA1:true,odds:null,note:'Hay selecciones del mismo partido. Introduce la cuota combinada real de la casa.'};
+            const odds=items.reduce((product,x)=>product*x.bookieOdds,1);
+            if(!Number.isFinite(odds)||odds<=1)return {hasA1:true,odds:null,note:'Introduce la cuota total real de la casa.'};
+            return {hasA1:true,odds,note:items.length===1?'Cuota copiada de A1. Verifica que siga vigente.':'Cuota combinada estimada con las cuotas A1. Confirma el precio final de la casa.'};
+        }
+        function setA1OddsTransferNote(text) {
+            const field=document.getElementById('logBookieOdds');
+            const note=document.getElementById('a1OddsTransferNote');
+            if(field)field.dataset.a1OddsTransfer=text?'1':'';
+            if(note){note.textContent=text||'';note.classList.toggle('hidden',!text);}
         }
         function buildA1PendingOddsMarket(marketName, keys, labels, odds, modelProbabilities, originalProbabilities) {
             const available = keys.map((key,i)=>({
@@ -9869,7 +9943,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                             <details class="mb-2 rounded-lg border border-amber-500/30 bg-amber-950/10 overflow-hidden" open>
                                 <summary class="cursor-pointer list-none px-2.5 py-2 text-[8px] font-black text-amber-200 flex items-center justify-between gap-2"><span><i class="fa-solid fa-chart-line mr-1.5"></i>CUOTAS DE LA CASA · DETECTOR DE OVERROUND Y VALOR</span><i class="fa-solid fa-chevron-down"></i></summary>
                                 <div class="p-2 space-y-2 border-t border-amber-500/20">
-                                    <p class="text-[7px] leading-relaxed text-slate-400">Pega las cuotas con sus etiquetas. BETAGS las separa por mercado, calcula el overround de cada mercado, normaliza las probabilidades y compara el EV real con las probabilidades calibradas.</p>
+                                    <p class="text-[7px] leading-relaxed text-slate-400">Pega las cuotas con sus etiquetas. BETAGS las separa por mercado, calcula el overround de cada mercado, normaliza las probabilidades y compara el EV real con las probabilidades calibradas. Al pulsar Sencilla o Parlay se copia la cuota de la selección.</p>
                                     <textarea id="a1-book-odds-${matchId}" oninput="saveA1PendingBookOdds('${matchId}',this.value)" rows="5" placeholder="Cuotas:🎯 1X2&#10;1 2.55  X 3.75  2 2.45&#10;&#10;🎯 Número de goles&#10;+2.5 1.61  -2.5 2.25&#10;&#10;🎯 Ambos equipos marcan&#10;SI 1.57  NO 2.25" class="w-full min-h-[110px] resize-y rounded-lg border border-slate-700 bg-slate-950/90 text-[8px] text-slate-100 p-2 leading-relaxed">${esc(getA1PendingBookOddsStore()[record.id] || '')}</textarea>
                                     <div id="a1-book-odds-result-${matchId}" class="space-y-1"><p class="text-[7px] text-slate-500">Pega las cuotas para calcular los márgenes y el valor.</p></div>
                                 </div>
