@@ -460,6 +460,12 @@
                 <option value="AUTO" selected>AUTO · mejor candidato validado (predeterminado)</option><option value="LEGACY">Original BETAGS · comportamiento anterior</option><option value="M1">M1 · geométrico puro</option><option value="M2">M2 · factor K</option><option value="M3">M3 · ponderación GF/GC + K</option><option value="M4">M4 · adaptativo suavizado</option><option value="M5">M5 · adaptativo + Dixon-Coles entrenado</option>
             </select>
             <p id="betagsEngineStatusV3" role="status" class="text-[10px] text-teal-200">AUTO: espera historial A1 elegible; respaldo original disponible.</p>
+            <details class="rounded-lg border border-slate-700 bg-slate-950/40 p-2">
+              <summary class="cursor-pointer text-[10px] font-bold text-slate-300">Estado técnico · Arquitectura V4</summary>
+              <p class="text-[9px] text-slate-400 mt-2">Diagnóstico local, sin modificar registros ni realizar peticiones de red.</p>
+              <button type="button" id="betagsV4DiagnosticsBtn" class="mt-2 rounded-lg px-3 py-2 bg-slate-800 border border-slate-600 text-[10px] font-bold text-teal-200">Comprobar componentes</button>
+              <pre id="betagsV4Diagnostics" role="status" class="mt-2 whitespace-pre-wrap break-words text-[10px] text-slate-300">Pulsa comprobar.</pre>
+            </details>
             <p class="text-[9px] text-slate-400">Entrena con GF/GC y marcadores A1 anteriores a hoy, sin modificar registros. AUTO exige mejora en validación y test frente al original con Dixon-Coles; mínimo 70 partidos. M2–M5 manuales son experimentales. Platt anterior solo se aplica en modo original; los nuevos A1 conservan su versión. Historiales y backtesting general pueden incluir distintas versiones. Intervalos de confianza anteriores no se aplican al motor nuevo. La matriz visual conserva 0–10; los cálculos V3 incluyen la cola completa. La calibración de apuestas reales conserva el esquema remoto anterior, sin columna de versión.</p>
         </section>
 
@@ -12317,14 +12323,11 @@ document.addEventListener('keydown', function(event) {
   </div>
  </div>
 </div>
-<script id="betags-adaptive-engine-v2">
-(function () {
+<script id="betags-core-math-v4">
+/* Núcleo matemático independiente: sin DOM, almacenamiento ni red. */
+(function(root) {
  'use strict';
  const VERSION='BETAGS_ADAPTIVE_GFGA_2.0.0', MAX=20, EPS=1e-12;
- const MODELS=[['M1','Geométrico original'],['M2','Geométrico + K'],['M3','Ponderado + K'],['M4','Adaptativo suavizado'],['M5','Adaptativo + Dixon-Coles']];
- const $=id=>document.getElementById(id), pfx='bagAdaptive';
- const el=s=>$(pfx+s), text=(s,v)=>{el(s).textContent=v;};
- const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const num=v=>v===null||v===undefined||String(v).trim()===''?NaN:Number(v);
  const valid=x=>Number.isFinite(x)&&x>=0&&x<=MAX;
  const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
@@ -12348,9 +12351,24 @@ document.addEventListener('keydown', function(event) {
  function fit(rows){const models=[base()],alphas=Array.from({length:13},(_,i)=>(20+5*i)/100);function candidate(id,as,e){const h=fitSide(rows,0,as,e),a=fitSide(rows,1,as,e);return {id,alphaH:h.alpha,alphaA:a.alpha,kH:h.k,kA:a.k,epsilon:e,rho:0,loss:h.loss+a.loss};}models.push(candidate('M2',[.5],0));models.push(candidate('M3',alphas,0));let best=null;for(const e of [.01,.025,.05,.1,.2]){const m=candidate('M4',alphas,e);if(!best||m.loss<best.loss)best=m;}models.push(best);let dc={...best,id:'M5',rho:0},loss=jointLoss(rows,dc);for(let i=-15;i<=15;i++){const m={...best,id:'M5',rho:i/100},v=jointLoss(rows,m);if(v<loss-1e-9){loss=v;dc=m;}}models.push(dc);return models;}
  function jointLoss(rows,m){let loss=0;for(const r of rows){const [h,a]=lambdas(r.x,m),rho=safeRho(h,a,m.rho);loss+=nll(r.h,h)+nll(r.a,a)-Math.log(Math.max(EPS,tau(r.h,r.a,h,a,rho)));}return loss;}
  function distribution(l){const p=[Math.exp(-l)];let sum=p[0];for(let i=1;i<250;i++){p.push(p[i-1]*l/i);sum+=p[i];if(i>l&&1-sum<1e-13)break;}return p;}
- function predict(x,m){const [h,a]=lambdas(x,m),rho=safeRho(h,a,m.rho),hp=distribution(h),ap=distribution(a);let mass=0,home=0,draw=0,away=0,btts=0,over=[0,0,0,0,0],scores=[];for(let i=0;i<hp.length;i++)for(let j=0;j<ap.length;j++){const p=hp[i]*ap[j]*tau(i,j,h,a,rho);mass+=p;if(i>j)home+=p;else if(i===j)draw+=p;else away+=p;if(i&&j)btts+=p;for(let t=0;t<5;t++)if(i+j>t)over[t]+=p;if(i<=8&&j<=8)scores.push({h:i,a:j,p});}if(!(mass>0))throw Error('Matriz inválida');home/=mass;draw/=mass;away/=mass;btts/=mass;over=over.map(p=>clamp(p/mass,0,1));scores.sort((a,b)=>b.p-a.p);return {lambdaHome:h,lambdaAway:a,rho,homeWin:home,draw,awayWin:away,over25:over[2],under25:1-over[2],bttsYes:btts,bttsNo:1-btts,over,scores:scores.slice(0,5).map(s=>({...s,p:s.p/mass})),dnbHome:home+away>EPS?home/(home+away):null};}
- function evaluate(rows,m){let bs=0,bo=0,bb=0,ll=0,mae=0;for(const r of rows){const p=predict(r.x,m),actual=r.h>r.a?0:r.h===r.a?1:2;const ar=[p.homeWin,p.draw,p.awayWin];bs+=ar.reduce((s,x,i)=>s+(x-(actual===i?1:0))**2,0);bo+=(p.over25-(r.h+r.a>2?1:0))**2;bb+=(p.bttsYes-(r.h>0&&r.a>0?1:0))**2;ll+=-Math.log(Math.max(EPS,ar[actual]));mae+=Math.abs(r.h-p.lambdaHome)+Math.abs(r.a-p.lambdaAway);}const n=rows.length;return {n,nll:jointLoss(rows,m)/n,brier1x2:bs/n,brierOver:bo/n,brierBtts:bb/n,logLoss1x2:ll/n,mae:mae/(2*n)};}
+ function predict(x,m,detail=true){const [h,a]=lambdas(x,m),rho=safeRho(h,a,m.rho),hp=distribution(h),ap=distribution(a);let mass=0,home=0,draw=0,away=0,btts=0,over=[0,0,0,0,0],scores=[];for(let i=0;i<hp.length;i++)for(let j=0;j<ap.length;j++){const p=hp[i]*ap[j]*tau(i,j,h,a,rho);mass+=p;if(i>j)home+=p;else if(i===j)draw+=p;else away+=p;if(i&&j)btts+=p;if(detail){for(let t=0;t<5;t++)if(i+j>t)over[t]+=p;if(i<=8&&j<=8)scores.push({h:i,a:j,p});}else if(i+j>2)over[2]+=p;}if(!(mass>0))throw Error('Matriz inválida');home/=mass;draw/=mass;away/=mass;btts/=mass;over=over.map(p=>clamp(p/mass,0,1));if(detail)scores.sort((a,b)=>b.p-a.p);return {lambdaHome:h,lambdaAway:a,rho,homeWin:home,draw,awayWin:away,over25:over[2],under25:1-over[2],bttsYes:btts,bttsNo:1-btts,over,scores:scores.slice(0,5).map(s=>({...s,p:s.p/mass})),dnbHome:home+away>EPS?home/(home+away):null};}
+ function evaluate(rows,m){let bs=0,bo=0,bb=0,ll=0,mae=0;for(const r of rows){const p=predict(r.x,m,false),actual=r.h>r.a?0:r.h===r.a?1:2;const ar=[p.homeWin,p.draw,p.awayWin];bs+=ar.reduce((s,x,i)=>s+(x-(actual===i?1:0))**2,0);bo+=(p.over25-(r.h+r.a>2?1:0))**2;bb+=(p.bttsYes-(r.h>0&&r.a>0?1:0))**2;ll+=-Math.log(Math.max(EPS,ar[actual]));mae+=Math.abs(r.h-p.lambdaHome)+Math.abs(r.a-p.lambdaAway);}const n=rows.length;return {n,nll:jointLoss(rows,m)/n,brier1x2:bs/n,brierOver:bo/n,brierBtts:bb/n,logLoss1x2:ll/n,mae:mae/(2*n)};}
  function train(rows){const [a,b,c]=split(rows);if(rows.length<70||a.length<35||b.length<10||c.length<15)throw Error(`Muestra insuficiente: ${rows.length} válidos; ajuste ${a.length}, validación ${b.length}, test ${c.length}. Se conserva M1.`);const initial=fit(a),validation=initial.map(m=>({id:m.id,...evaluate(b,m)}));const winner=validation.reduce((best,x)=>x.nll<best.nll-1e-9?x:best).id;const models=fit(a.concat(b));const test=models.map(m=>({id:m.id,...evaluate(c,m)}));const orig=test[0],chosen=test.find(m=>m.id===winner);return {version:VERSION,winner,confirmed:winner!=='M1'&&chosen.nll<orig.nll,models,validation,test,counts:[a.length,b.length,c.length],ranges:[a,b,c].map(r=>[r[0].d,r[r.length-1].d]),trainedAt:new Date().toISOString()};}
+ const publicMath=Object.freeze({version:VERSION,base,inputs,recordRows,split,lambdas,predict:(x,m)=>predict(x,m,true),train,evaluate});
+ root.BetagsAdaptiveMath=publicMath;
+ root.BetagsCoreV4=Object.freeze({math:publicMath,utils:Object.freeze({num,valid,day,localDay})});
+})(typeof window!=='undefined'?window:globalThis);
+</script>
+<script id="betags-adaptive-engine-v2">
+(function () {
+ 'use strict';
+ const VERSION=window.BetagsAdaptiveMath.version;
+ const MODELS=[['M1','Geométrico original'],['M2','Geométrico + K'],['M3','Ponderado + K'],['M4','Adaptativo suavizado'],['M5','Adaptativo + Dixon-Coles']];
+ const $=id=>document.getElementById(id), pfx='bagAdaptive';
+ const el=s=>$(pfx+s), text=(s,v)=>{el(s).textContent=v;};
+ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const {num,valid,day,localDay}=window.BetagsCoreV4.utils;
+ const {base,inputs,recordRows,split,lambdas,predict,train,evaluate}=window.BetagsAdaptiveMath;
  let run=null, last=null, ownerAtOpen=null, poll=null;
  function owner(){return typeof isArea1Admin==='function'&&isArea1Admin()&&typeof currentUser!=='undefined'?String(currentUser.id):null;}
  function records(){return owner()&&typeof modelPredictionRecords!=='undefined'&&Array.isArray(modelPredictionRecords)?modelPredictionRecords:[];}
@@ -12380,11 +12398,18 @@ document.addEventListener('keydown', function(event) {
  ['HGF','HGA','AGF','AGA'].forEach(s=>el(s).addEventListener('input',clearPrediction));
  el('FromA2').addEventListener('click',()=>{const x=['homeGf','homeGc','awayGf','awayGc'].map(id=>num($(id)?.value));el('Target').value='';onTarget();if(x.every(valid)){fill(x);text('Match',`${$('homeName')?.value||'Local'} vs ${$('awayName')?.value||'Visitante'} · Copia A2`);}else text('Match','Los GF/GC de A2 no son válidos.');});
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!el('Modal').classList.contains('hidden'))close();});
- // La API matemática es independiente del DOM y no muta el historial.
- window.BetagsAdaptiveMath=Object.freeze({version:VERSION,base,inputs,recordRows,split,lambdas,predict,train,evaluate});
 })();
 </script>
 
+<script id="betags-core-matrix-v4">
+/* Matriz del motor operativo: conserva la precisión y tolerancias V3. */
+(function(root){
+ 'use strict';
+ function distribution(l){const a=[Math.exp(-l)];let sum=a[0];for(let i=1;i<250;i++){a.push(a[i-1]*l/i);sum+=a[i];if(i>=10&&i>l&&1-sum<1e-12)break;}return a;}
+ function matrixFor(h,a,rho){const hp=distribution(h),ap=distribution(a),n=Math.max(hp.length,ap.length),matrix=Array.from({length:n},()=>Array(n).fill(0));let total=0;for(let i=0;i<n;i++)for(let j=0;j<n;j++){let p=(hp[i]||0)*(ap[j]||0);if(i===0&&j===0)p*=1-h*a*rho;else if(i===1&&j===0)p*=1+a*rho;else if(i===0&&j===1)p*=1+h*rho;else if(i===1&&j===1)p*=1-rho;matrix[i][j]=Math.max(0,p);total+=matrix[i][j];}if(!(total>0))throw Error('Matriz inválida');for(const row of matrix)for(let j=0;j<n;j++)row[j]/=total;return matrix;}
+ root.BetagsMatrixV4=Object.freeze({matrixFor});
+})(typeof window!=='undefined'?window:globalThis);
+</script>
 <script id="betags-engine-v3">
 (() => {
  'use strict';
@@ -12392,6 +12417,7 @@ document.addEventListener('keydown', function(event) {
  const modes=['AUTO','LEGACY','M1','M2','M3','M4','M5'], fields=['homeWin','draw','awayWin','over25','under25','bttsYes','bttsNo'];
  const version='BETAGS_ENGINE_V3_', keyPrefix='betags_engine_v3_mode_';
  let ownerLast=null, cache=null, previousManualRho=null;
+ const stats={trainingRuns:0,cacheHits:0,failedRuns:0};
  const today=()=>{const d=new Date();return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);};
  const owner=()=>typeof currentUser!=='undefined'&&currentUser?.id?String(currentUser.id):'guest';
  const admin=()=>typeof isArea1Admin==='function'&&isArea1Admin();
@@ -12403,13 +12429,14 @@ document.addEventListener('keydown', function(event) {
  function training(){if(!admin())throw Error('A1 privado: inicia sesión como propietario para entrenar.');const cutoff=today();const rs=Array.isArray(modelPredictionRecords)?modelPredictionRecords:[];
   // Se usa exclusivamente información ya liquidada antes de la fecha de cálculo.
   const rows=math.recordRows(rs.filter(r=>!r.settledAt||String(r.settledAt).slice(0,10)<cutoff),cutoff,'');
-  const signature=JSON.stringify(rows);if(cache&&cache.cutoff===cutoff&&cache.signature===signature)return cache.run;
+  const signature=JSON.stringify(rows);if(cache&&cache.cutoff===cutoff&&cache.signature===signature){stats.cacheHits++;if(cache.error)throw Error(cache.error);return cache.run;}
+  stats.trainingRuns++;try{
   const run=math.train(rows);const [,validation,test]=math.split(rows),lv=legacyMetrics(validation),lt=legacyMetrics(test),v=run.validation.find(m=>m.id===run.winner),t=run.test.find(m=>m.id===run.winner);
   run.legacyValidation=lv;run.legacyTest=lt;run.autoConfirmed=!!(run.confirmed&&v.nll<lv.nll&&t.nll<lt.nll&&brier(t)<=brier(lt));
   cache={cutoff,signature,run};return run;
+  }catch(e){stats.failedRuns++;cache={cutoff,signature,error:String(e?.message||e)};throw e;}
  }
- function distribution(l){const a=[Math.exp(-l)];let sum=a[0];for(let i=1;i<250;i++){a.push(a[i-1]*l/i);sum+=a[i];if(i>=10&&i>l&&1-sum<1e-12)break;}return a;}
- function matrixFor(h,a,rho){const hp=distribution(h),ap=distribution(a),n=Math.max(hp.length,ap.length),matrix=Array.from({length:n},()=>Array(n).fill(0));let total=0;for(let i=0;i<n;i++)for(let j=0;j<n;j++){let p=(hp[i]||0)*(ap[j]||0);if(i===0&&j===0)p*=1-h*a*rho;else if(i===1&&j===0)p*=1+a*rho;else if(i===0&&j===1)p*=1+h*rho;else if(i===1&&j===1)p*=1-rho;matrix[i][j]=Math.max(0,p);total+=matrix[i][j];}if(!(total>0))throw Error('Matriz inválida');for(const row of matrix)for(let j=0;j<n;j++)row[j]/=total;return matrix;}
+ const {matrixFor}=window.BetagsMatrixV4;
  function resolve(x,{matchDate=''}={}){const selected=mode();if(selected==='LEGACY')return legacy('Original seleccionado · comportamiento anterior.');
   if(!math||!Array.isArray(x)||x.length!==4||!x.every(v=>Number.isFinite(v)&&v>=0&&v<=20)||x.every(v=>v===0))return legacy('Datos incompletos o fuera del rango del nuevo motor.');
   if(matchDate&&matchDate<today())return legacy('Fecha pasada: no se recalcula con un modelo entrenado después del partido.');
@@ -12429,12 +12456,32 @@ document.addEventListener('keydown', function(event) {
   const x=['homeGf','homeGc','awayGf','awayGc'].map(id=>Number($(id)?.value));if(x.some(v=>v>0)&&typeof calculatePoisson==='function')calculatePoisson();
   // Una vista previa anterior no debe guardarse con un modelo diferente sin revisarla.
   if(typeof modelPredictionPreviewRows!=='undefined'&&modelPredictionPreviewRows.length){modelPredictionPreviewRows=[];const save=$('saveModelPredictionBatchBtn'),preview=$('modelPredictionPreview'),st=$('modelPredictionParseStatus');if(save)save.disabled=true;if(preview)preview.classList.add('hidden');if(st)st.textContent='Modelo cambiado. Revisa nuevamente el lote antes de guardar.';}}
- window.BetagsEngineV3=Object.freeze({resolve,renderStatus,rhoUI,applyNewA1,isNew,frozenMarkets,frozenMatrix,parlayCompatible,training,matrixFor,legacyRho:()=>previousManualRho});
+ window.BetagsEngineV3=Object.freeze({resolve,renderStatus,rhoUI,applyNewA1,isNew,frozenMarkets,frozenMatrix,parlayCompatible,training,matrixFor,legacyRho:()=>previousManualRho,diagnostics:()=>({trainingRuns:stats.trainingRuns,cacheHits:stats.cacheHits,failedRuns:stats.failedRuns,cacheState:cache?(cache.error?'respaldo':'entrenado'):'sin caché'})});
  mode();select.addEventListener('change',()=>{try{localStorage.setItem(keyPrefix+owner(),select.value);}catch{}refresh();});$('betagsEngineRefreshV3').addEventListener('click',()=>refresh(true));
  // Actualiza preferencia tras login/logout sin acceder a datos de otra cuenta.
  setInterval(()=>{if(owner()!==ownerLast){mode();renderStatus(legacy('Sesión actualizada. Calcula un partido o actualiza el modelo.'));}},1000);
 })();
 
+</script>
+<script id="betags-diagnostics-v4">
+(function(){
+ 'use strict';
+ const button=document.getElementById('betagsV4DiagnosticsBtn'),output=document.getElementById('betagsV4Diagnostics');
+ if(!button||!output)return;
+ function check(){
+  const tests=[];const probe=(label,fn)=>{try{tests.push(label+': '+(fn()?'OK':'No disponible'));}catch(e){tests.push(label+': Error de comprobación');}};
+  probe('Núcleo matemático',()=>{const m=window.BetagsAdaptiveMath,p=m.predict([1.4,1.2,1.1,1.5],m.base());return Math.abs(p.homeWin+p.draw+p.awayWin-1)<1e-9&&Math.abs(p.over25+p.under25-1)<1e-9&&Math.abs(p.bttsYes+p.bttsNo-1)<1e-9;});
+  probe('Matriz de marcadores',()=>{const a=window.BetagsMatrixV4.matrixFor(1.4,1.2,-.05);return Math.abs(a.flat().reduce((s,p)=>s+p,0)-1)<1e-9&&a.flat().every(p=>p>=0);});
+  probe('Motor y laboratorio',()=>!!window.BetagsEngineV3&&!!window.BetagsAdaptiveLab);
+  probe('Chart.js',()=>typeof window.Chart==='function');
+  probe('SDK Supabase',()=>typeof window.supabase?.createClient==='function');
+  probe('Almacenamiento local (lectura)',()=>{localStorage.getItem('betags_v4_diagnostics_probe');return true;});
+  const d=window.BetagsEngineV3?.diagnostics?.();
+  if(d)tests.push('Caché del motor: '+d.cacheState,'Entrenamientos en esta sesión: '+d.trainingRuns,'Reutilizaciones: '+d.cacheHits,'Entrenamientos fallidos: '+d.failedRuns);
+  tests.push('No verifica la red, RLS ni la base de producción.');output.textContent=tests.join('\n');
+ }
+ button.addEventListener('click',check);
+})();
 </script>
 </body>
 </html>
