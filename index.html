@@ -7375,25 +7375,25 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const settled = (Array.isArray(modelPredictionRecords) ? modelPredictionRecords : [])
                 .filter(r => r && !String(r.modelVersion||'').startsWith('BETAGS_ENGINE_V3_') && r.status === 'SETTLED' &&
                     Number.isInteger(Number(r.actualHomeGoals)) && Number.isInteger(Number(r.actualAwayGoals)));
-            const add = (league, market, selection, probability, won) => {
+            const add = (record, league, market, selection, probability, won) => {
                 const p = Number(probability);
                 if (!String(league || '').trim() || !Number.isFinite(p) || p < 0 || p > 1) return;
                 const key = poissonSelectionModelKey(league, market, selection);
                 if (!key) return;
                 if (!groups[key]) groups[key] = { league: String(league).trim(), market, selection, rows: [] };
-                groups[key].rows.push({ prob: p * 100, status: won ? 'WON' : 'LOST', calibrationDate: r.matchDate || '', analyzedAt: r.analyzedAt || '' });
+                groups[key].rows.push({ prob: p * 100, status: won ? 'WON' : 'LOST', calibrationDate: record.matchDate || '', analyzedAt: record.analyzedAt || '' });
             };
             settled.forEach(r => {
                 const p = (r.probabilities && r.probabilities.original && typeof r.probabilities.original === 'object')
                     ? r.probabilities.original : r.probabilities || {};
                 const hg = Number(r.actualHomeGoals), ag = Number(r.actualAwayGoals);
-                add(r.league, 'Resultado Final (1X2)', 'Local', p.homeWin, hg > ag);
-                add(r.league, 'Resultado Final (1X2)', 'Empate (X)', p.draw, hg === ag);
-                add(r.league, 'Resultado Final (1X2)', 'Visitante', p.awayWin, hg < ag);
-                add(r.league, 'Over / Under Goles', 'Over 2.5', p.over25, hg + ag >= 3);
-                add(r.league, 'Over / Under Goles', 'Under 2.5', p.under25, hg + ag < 3);
-                add(r.league, 'Ambos Anotan', 'Ambos Anotan Si', p.bttsYes, hg > 0 && ag > 0);
-                add(r.league, 'Ambos Anotan', 'Ambos Anotan No', p.bttsNo, !(hg > 0 && ag > 0));
+                add(r, r.league, 'Resultado Final (1X2)', 'Local', p.homeWin, hg > ag);
+                add(r, r.league, 'Resultado Final (1X2)', 'Empate (X)', p.draw, hg === ag);
+                add(r, r.league, 'Resultado Final (1X2)', 'Visitante', p.awayWin, hg < ag);
+                add(r, r.league, 'Over / Under Goles', 'Over 2.5', p.over25, hg + ag >= 3);
+                add(r, r.league, 'Over / Under Goles', 'Under 2.5', p.under25, hg + ag < 3);
+                add(r, r.league, 'Ambos Anotan', 'Ambos Anotan Si', p.bttsYes, hg > 0 && ag > 0);
+                add(r, r.league, 'Ambos Anotan', 'Ambos Anotan No', p.bttsNo, !(hg > 0 && ag > 0));
             });
             const models = {};
             Object.entries(groups).forEach(([key, group]) => {
