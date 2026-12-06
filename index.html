@@ -1,5 +1,56 @@
 <html lang="es" class="dark">
 <head>
+<script id="betags-smart-storage-v8">
+(function(){
+'use strict';
+const native=()=>window.localStorage;
+const heavy=new Set(['poisson_vip_bankrolls','poisson_vip_betlog','poisson_vip_parallel_betlog','boxTransactionsLog','poisson_vip_box_transactions','betags_a1_ai_7_evaluations_v1','betags_a1_pending_book_odds_v1','betags_a1_match_context_v1','betags_odds_backtesting_a1_v1','betags_a1_league_market_profitability_v1','betags_a1_league_market_profitability_70_30_v1','betags_a1_pending_odds_targets_v1','betags_a1_pending_odds_targets_70_30_v1']);
+const light=new Set(['poisson_vip_active_bankroll','poisson_vip_stakepct','betags_vip_pro_model_predictions_v1','betags_a1_pending_rules_v1','betags_a1_pending_probability_filters_v1','betags_a1_pending_probability_filters_70_30_v1','betags_a1_pending_selected_leagues_v1','betags_a1_pending_league_gap_filter_v1','betags_a1_pending_league_name_filter_v1','betags_a1_backtesting_mode_v1','betags_a1_backtesting_min_probability_v1','betags_a1_backtesting_market_probability_ranges_v1']);
+const isHeavy=k=>heavy.has(k)||/^betags_adaptive_lab_v2_snapshots_[\w-]+$/.test(k);
+const isKnown=k=>isHeavy(k)||light.has(k)||/^betags_(?:engine_v3_mode|cal_v7)_[\w-]+$/.test(k);
+const DB='BETAGS_SMART_STORAGE_V8', STORE='collections';
+const mem=new Map(), committed=new Map(), pending=new Map();
+let db=null, phase='loading', error='', busy=null, migrationCount=0, freed=0, appDone=false, restoreBusy=false;
+const inerted=new Set();let lastEstimate=0;
+let appResolve;const appReady=new Promise(r=>appResolve=r);
+const $=id=>document.getElementById(id);
+function listNative(){const result=new Map();const s=native();for(let i=0;i<s.length;i++){const k=s.key(i);if(k!==null&&isKnown(k)){const v=s.getItem(k);if(v!==null)result.set(k,v);}}return result;}
+function bytes(s){return (String(s).length)*2;}
+function fmt(n){return n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KiB':(n/1048576).toFixed(2)+' MiB';}
+function requestDB(){return new Promise((resolve,reject)=>{let expired=false;const req=indexedDB.open(DB,1);const timer=setTimeout(()=>{expired=true;reject(Error('IndexedDB no respondió. Cierra otras pestañas y recarga.'));},10000);req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains(STORE))req.result.createObjectStore(STORE);};req.onsuccess=()=>{clearTimeout(timer);if(expired){req.result.close();return;}resolve(req.result);};req.onerror=req.onblocked=()=>{clearTimeout(timer);expired=true;reject(req.error||Error('IndexedDB bloqueada o no disponible.'));};});}
+function readAll(){return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,'readonly'),out=new Map(),req=tx.objectStore(STORE).openCursor();req.onsuccess=()=>{const c=req.result;if(c){if(isHeavy(c.key)){if(typeof c.value!=='string'){tx.abort();return;}out.set(c.key,c.value);}c.continue();}};tx.oncomplete=()=>resolve(out);tx.onabort=tx.onerror=()=>reject(tx.error||Error('No se pudo leer IndexedDB.'));});}
+// Escritura transaccional con comparación del valor anterior: impide que otra pestaña sobrescriba cambios.
+function writeBatch(changes,expected){return new Promise((resolve,reject)=>{if(!changes.size){resolve();return;}const tx=db.transaction(STORE,'readwrite'),store=tx.objectStore(STORE);let problem='';for(const [k,v] of changes){const req=store.get(k);req.onsuccess=()=>{const old=req.result===undefined?null:req.result;if(old!==(expected.get(k)??null)){problem='Conflicto de almacenamiento: '+k+'. Cierra otras pestañas y exporta el respaldo antes de recargar.';tx.abort();return;}if(v===null)store.delete(k);else store.put(v,k);};}tx.oncomplete=()=>resolve();tx.onabort=tx.onerror=()=>reject(Error(problem||tx.error?.message||'IndexedDB rechazó el guardado.'));});}
+function update(){const node=$('betagsStorageV8Status'),overlay=$('betagsStorageV8Gate'),msg=$('betagsStorageV8GateText');if(node){node.textContent=phase==='ready'?(pending.size||busy?'Guardado pendiente · no cierres la página':'Memoria local preparada · '+migrationCount+' claves migradas'):(phase==='error'?'ERROR DE MEMORIA · '+error:'Preparando almacenamiento…');node.style.color=phase==='error'?'#fda4af':pending.size||busy?'#fbbf24':'#6ee7b7';}if(overlay){overlay.hidden=!(phase==='error'||!appDone||restoreBusy);if(!overlay.hidden){for(const child of document.body.children){if(child!==overlay&&!child.inert&&child.tagName!=='SCRIPT'&&child.tagName!=='STYLE'){child.inert=true;inerted.add(child);}}}else{for(const child of inerted)child.inert=false;inerted.clear();}if(msg)msg.textContent=phase==='error'?error:restoreBusy?'Restaurando respaldo…':'Preparando memoria local. No cierres la página.';}const stat=$('betagsStorageV8Stats');if(stat){try{let total=0,own=0;const s=native();for(let i=0;i<s.length;i++){const k=s.key(i),n=bytes(k)+bytes(s.getItem(k)||'');total+=n;if(isKnown(k))own+=n;}let idb=0;for(const [k,v] of committed)idb+=bytes(k)+bytes(v);stat.textContent='localStorage del sitio: ≈ '+fmt(total)+' (BETAGS: '+fmt(own)+') · IndexedDB V8: ≈ '+fmt(idb)+' · Liberado en esta sesión: ≈ '+fmt(freed)+'. No incluye el tamaño interno de IndexedDB ni la base A1.';if(total>=4.5*1048576)stat.textContent+=' · Advertencia: uso estimado alto de localStorage.';}catch(e){stat.textContent='No se pudo medir localStorage.';}}if(Date.now()-lastEstimate>5000&&$('betagsStorageV8Estimate')){lastEstimate=Date.now();try{navigator.storage?.estimate?.().then(v=>{const el=$('betagsStorageV8Estimate');if(el&&Number.isFinite(v.usage)&&Number.isFinite(v.quota))el.textContent='Estimación del origen (todas las tecnologías): '+fmt(v.usage)+' / '+fmt(v.quota)+(v.quota>0&&v.usage/v.quota>=.85?' · Capacidad elevada':'');}).catch(()=>{});}catch(_){}}}
+function fail(e){phase='error';error=String(e?.message||e);if(!appDone)appResolve(false);update();console.error('[Storage V8]',e);}
+const ready=(async()=>{try{db=await requestDB();db.onversionchange=()=>{db.close();fail(Error('La base local cambió en otra pestaña. Exporta cambios pendientes y recarga.'));};const old=await readAll();for(const [k,v] of old){mem.set(k,v);committed.set(k,v);}const local=listNative(),changes=new Map();for(const [k,v] of local){if(!isHeavy(k))continue;if(old.has(k)&&old.get(k)!==v)throw Error('Se encontraron dos versiones distintas de '+k+'. No se borró ninguna. Exporta respaldo antes de resolver el conflicto.');if(!old.has(k))changes.set(k,v);}await writeBatch(changes,old);const verified=await readAll();for(const [k,v] of local){if(isHeavy(k)&&verified.get(k)!==v)throw Error('La copia no coincide: '+k);}mem.clear();committed.clear();for(const [k,v] of verified){mem.set(k,v);committed.set(k,v);}for(const [k,v] of local){if(!isHeavy(k))continue;if(native().getItem(k)===v){native().removeItem(k);freed+=bytes(k)+bytes(v);migrationCount++;}else if(native().getItem(k)!==null)throw Error('Otra pestaña modificó '+k+' durante la migración. Se conserva esa copia.');}phase='ready';update();return true;}catch(e){fail(e);return false;}})();
+function check(){if(phase!=='ready'||restoreBusy)throw Error(error||'La memoria V8 todavía no está preparada.');}
+function schedule(){if(!busy)busy=Promise.resolve().then(async()=>{while(pending.size&&phase==='ready'){const batch=new Map(pending),expected=new Map(committed);try{await writeBatch(batch,expected);bc?.postMessage('changed');for(const [k,v] of batch){if(v===null)committed.delete(k);else committed.set(k,v);if(pending.get(k)===v)pending.delete(k);}}catch(e){fail(e);break;}}}).finally(()=>{busy=null;update();});update();}
+function getItem(k){k=String(k);if(!isHeavy(k))return native().getItem(k);check();return mem.get(k)??null;}
+function setItem(k,v){k=String(k);v=String(v);if(!isHeavy(k)){try{native().setItem(k,v);}catch(e){fail(e);throw e;}return;}check();if(mem.get(k)===v)return;mem.set(k,v);pending.set(k,v);schedule();}
+function removeItem(k){k=String(k);if(!isHeavy(k)){native().removeItem(k);return;}check();if(!mem.has(k))return;mem.delete(k);pending.set(k,null);schedule();}
+async function flush(){if(busy)await busy;if(phase!=='ready'||pending.size)throw Error(error||'Hay cambios sin confirmar.');return true;}
+function finishApp(){appDone=true;appResolve(true);update();}
+async function startup(){if(!await ready||phase!=='ready')return false;return appReady;}
+window.addEventListener('beforeunload',e=>{if(pending.size||busy||restoreBusy){e.preventDefault();e.returnValue='';}});
+window.addEventListener('storage',e=>{if(e.key===null||isHeavy(String(e.key))){if(phase==='ready'&&e.newValue!==null)fail(Error('Otra versión de BETAGS escribió datos locales. Exporta respaldo y recarga tras cerrar las otras pestañas.'));}});
+const bc=typeof BroadcastChannel==='function'?new BroadcastChannel('betags-storage-v8'):null;
+// Las escrituras simultáneas se protegen también por comparación dentro de la transacción.
+if(bc)bc.onmessage=()=>{if(phase==='ready')fail(Error('Otra pestaña V8 modificó la base. Cierra las demás pestañas, exporta cambios pendientes y recarga.'));};
+async function exportBackup(){try{if(busy)await busy;const local=Object.fromEntries(listNative()),durable=Object.fromEntries(committed),unsaved=Object.fromEntries(pending);let a1=null,a1Error=null,collectionsError=null;try{if(db)Object.assign(durable,Object.fromEntries(await readAll()));else collectionsError='IndexedDB no disponible';}catch(e){collectionsError=String(e.message||e);console.warn(e);}try{if(typeof readModelPredictionsFromDb==='function')a1=await readModelPredictionsFromDb();else a1Error='Módulo A1 no inicializado';}catch(e){a1Error=String(e.message||e);}const payload={format:'BETAGS_STORAGE_V8',createdAt:new Date().toISOString(),local,collections:durable,pending:unsaved,area1:a1,area1Error:a1Error,collectionsError};const url=URL.createObjectURL(new Blob([JSON.stringify(payload)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='BETAGS_respaldo_'+new Date().toISOString().replace(/[:.]/g,'-')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);const out=$('betagsStorageV8Message');if(out)out.textContent=(a1Error||collectionsError)?'Respaldo parcial exportado: '+[a1Error,collectionsError].filter(Boolean).join(' · '):'Respaldo exportado. Incluye datos locales, no contraseñas ni sesión de Supabase.';}catch(e){const out=$('betagsStorageV8Message');if(out)out.textContent='No se pudo exportar: '+e.message;alert('No se pudo exportar: '+e.message);}}
+// Solo colecciones vacías y el bankroll de fábrica exacto pueden ser reemplazados como valores iniciales.
+function emptyDefault(k,v){if(!isHeavy(k))return false;if(v==='[]'||v==='{}'||v==='')return true;if(k==='poisson_vip_bankrolls'){try{const original=[{id:'default_bankroll',name:'Bankroll Principal',initial:1000,totalDeposited:0,totalWithdrawn:0,withdrawLog:[],boxTransactionsLog:[],seasonSummaries:{},leaguesData:{[DEFAULT_LEAGUE_NAME]:parseRawLeagueData(DEFAULT_RAW_DATA)}}];return JSON.stringify(JSON.parse(v))===JSON.stringify(original)&&['poisson_vip_betlog','poisson_vip_parallel_betlog','boxTransactionsLog','poisson_vip_box_transactions'].every(x=>{const a=getItem(x);return a===null||a==='[]';});}catch(_){return false;}}return false;}
+function validateRestore(k,v){if(k==='betags_odds_backtesting_a1_v1')return;const arrays=['poisson_vip_bankrolls','poisson_vip_betlog','poisson_vip_parallel_betlog','boxTransactionsLog','poisson_vip_box_transactions','betags_vip_pro_model_predictions_v1','betags_a1_pending_selected_leagues_v1'];if(arrays.includes(k)||k.startsWith('betags_adaptive_lab_v2_snapshots_')){if(!Array.isArray(JSON.parse(v)))throw Error('Colección inválida: '+k);}else if(isHeavy(k)){const obj=JSON.parse(v);if(!obj||typeof obj!=='object'||Array.isArray(obj))throw Error('Objeto inválido: '+k);}}
+async function restoreA1Empty(rows){const a=await openModelPredictionsDb();return new Promise((resolve,reject)=>{const tx=a.transaction(MODEL_PREDICTIONS_DB_STORE,'readwrite'),store=tx.objectStore(MODEL_PREDICTIONS_DB_STORE),r=store.get(MODEL_PREDICTIONS_DB_KEY);r.onsuccess=()=>{if(r.result!==undefined&&r.result!==null){tx.abort();return;}store.put({key:MODEL_PREDICTIONS_DB_KEY,value:rows,savedAt:new Date().toISOString()});};tx.oncomplete=()=>resolve();tx.onabort=tx.onerror=()=>reject(Error('A1 no estaba vacía o no pudo guardarse. No se sobrescribió.'));});}
+// Restauración aditiva: no sobreescribe datos distintos ni aplica cambios pendientes ambiguos.
+async function restore(file){const out=$('betagsStorageV8Message');if(!file)return;try{check();if(typeof currentUser!=='undefined'&&currentUser)throw Error('Cierra sesión antes de restaurar.');await flush();const p=JSON.parse(await file.text());if(p.format!=='BETAGS_STORAGE_V8'||!p.local||!p.collections)throw Error('Formato de respaldo no compatible.');if(Object.keys(p.pending||{}).length)throw Error('El respaldo contiene cambios sin confirmar. Consérvalo para recuperación manual; no se aplicará automáticamente.');const merged=new Map();for(const source of [p.local,p.collections]){for(const [k,v] of Object.entries(source)){if(!isKnown(k)||typeof v!=='string')throw Error('Clave o valor no permitido en respaldo.');if(merged.has(k)&&merged.get(k)!==v)throw Error('El respaldo contiene versiones distintas de '+k);validateRestore(k,v);merged.set(k,v);}}const conflicts=[],h=new Map(),l=new Map();for(const [k,v] of merged){const old=getItem(k);if(old===v)continue;if(old!==null&&!emptyDefault(k,old)){conflicts.push(k);continue;}if(isHeavy(k))h.set(k,v);else l.set(k,v);}let restoreA1=false;if(p.area1!==null&&p.area1!==undefined){if(!Array.isArray(p.area1)||p.area1.some(r=>!r||r.id===undefined)||new Set(p.area1.map(r=>String(r.id))).size!==p.area1.length)throw Error('A1 del respaldo no es válido.');const a=await readModelPredictionsFromDb();if(a===null&&!native().getItem('betags_vip_pro_model_predictions_v1')){restoreA1=true;if(l.has('betags_vip_pro_model_predictions_v1')){if(JSON.stringify(JSON.parse(l.get('betags_vip_pro_model_predictions_v1')))!==JSON.stringify(p.area1))throw Error('El respaldo contiene dos historiales A1 distintos. No se modificó nada.');l.delete('betags_vip_pro_model_predictions_v1');}}else if(JSON.stringify(a)!==JSON.stringify(p.area1))conflicts.push('Historial A1');}if(!confirm('Restaurar '+(h.size+l.size)+' claves ausentes o vacías/de fábrica'+(restoreA1?' y el historial A1':'')+'? Se conservarán '+conflicts.length+' datos existentes distintos.'))return;restoreBusy=true;update();try{await writeBatch(h,committed);for(const [k,v] of h){mem.set(k,v);committed.set(k,v);}if(h.size)bc?.postMessage('changed');for(const [k,v] of l){if(native().getItem(k)===null)native().setItem(k,v);else conflicts.push(k);}if(restoreA1){if(await readModelPredictionsFromDb()!==null||native().getItem('betags_vip_pro_model_predictions_v1'))throw Error('A1 cambió durante la restauración. No se sobrescribió.');await restoreA1Empty(p.area1);if(JSON.stringify(await readModelPredictionsFromDb())!==JSON.stringify(p.area1))throw Error('No se pudo verificar A1 restaurada.');}alert('Restauración aditiva terminada. Datos existentes distintos conservados: '+(conflicts.join(', ')||'ninguno')+'. Recarga para actualizar la aplicación.');location.reload();}catch(e){fail(Error('Restauración parcial: '+e.message+'. Los datos existentes no se reemplazaron. Exporta un nuevo respaldo antes de recargar.'));}finally{restoreBusy=false;update();}}catch(e){if(out)out.textContent=e.message;alert(e.message);}}
+async function requestPersist(){try{const granted=await navigator.storage?.persist?.();const out=$('betagsStorageV8Message');if(out)out.textContent=granted?'El navegador concedió almacenamiento persistente. Mantén respaldos.':'El navegador no concedió almacenamiento persistente o no lo admite.';}catch(e){$('betagsStorageV8Message').textContent=e.message;}}
+// Exportar cambios en RAM sigue disponible aun ante un fallo de IndexedDB.
+window.BetagsStorageV8=Object.freeze({getItem,setItem,removeItem,ready,startup,finishApp,flush,update,exportBackup,restore,requestPersist,fail,inspect:()=>({phase,error,pending:pending.size,migrationCount,freed,keys:[...committed.keys()]})});
+window.addEventListener('DOMContentLoaded',update);
+})();
+
+</script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Poisson Betting Pro VIP - Predictor & Bet Tracker</title>
@@ -598,6 +649,12 @@ body > div[id$="Modal"] h3{font-size:15px;line-height:1.35;}
             <p class="text-[9px] text-slate-400">Entrena con GF/GC y marcadores A1 anteriores a hoy, sin modificar registros. AUTO exige mejora en validación y test frente al original con Dixon-Coles; mínimo 70 partidos. M2–M5 manuales son experimentales. Platt anterior solo se aplica en modo original; V7 tiene calibradores independientes. Los nuevos A1 conservan su versión. Historiales y backtesting general pueden incluir distintas versiones. Intervalos de confianza anteriores no se aplican al motor nuevo. La matriz visual conserva 0–10; los cálculos V3 incluyen la cola completa. La calibración de apuestas reales conserva el esquema remoto anterior, sin columna de versión.</p>
         </section>
 
+
+<div id="betagsStorageV8Panel" class="rounded-xl border border-emerald-500/30 bg-slate-950/60 p-3 space-y-2" style="grid-column:1/-1">
+<p id="betagsStorageV8Status" role="status" class="text-[10px] font-bold mb-2">Preparando almacenamiento…</p><details><summary class="cursor-pointer text-xs font-black text-emerald-200"><i class="fa-solid fa-database mr-2"></i>MEMORIA Y RESPALDOS · V8</summary>
+<div class="mt-3 space-y-2"><p id="betagsStorageV8Stats" class="text-[10px] text-slate-300 break-words"></p><p id="betagsStorageV8Estimate" class="text-[10px] text-slate-400"></p>
+<div class="flex flex-wrap gap-2"><button type="button" onclick="BetagsStorageV8.exportBackup()" class="rounded-lg border border-emerald-400/40 bg-emerald-900/30 px-3 py-2 text-xs font-bold text-emerald-200">Exportar respaldo JSON</button><button type="button" onclick="document.getElementById('betagsStorageV8Import').click()" class="rounded-lg border border-indigo-400/40 bg-indigo-900/30 px-3 py-2 text-xs font-bold text-indigo-200">Restaurar respaldo (sin sobrescribir)</button><button type="button" onclick="BetagsStorageV8.requestPersist()" class="rounded-lg border border-slate-600 px-3 py-2 text-xs font-bold text-slate-200">Solicitar persistencia</button><button type="button" onclick="BetagsStorageV8.update()" class="rounded-lg border border-slate-600 px-3 py-2 text-xs font-bold text-slate-200">Actualizar estado</button></div>
+<input id="betagsStorageV8Import" type="file" accept=".json,application/json" hidden onchange="BetagsStorageV8.restore(this.files[0]);this.value='';"><p id="betagsStorageV8Message" class="text-[10px] text-slate-300" role="status"></p><p class="text-[10px] text-slate-400">Usa una sola pestaña de BETAGS. La restauración importa datos ausentes o vacíos/de fábrica y no reemplaza colecciones existentes distintas. El respaldo contiene los datos locales de este navegador; guárdalo en un lugar privado. No contiene tokens de sesión. IndexedDB no sustituye el respaldo externo.</p></div></details></div>
         <nav id="quickNav" class="sticky top-1 z-30 glass-card rounded-2xl p-1.5 border border-emerald-500/30 shadow-xl">
             <div class="flex items-center gap-1 overflow-x-auto no-scrollbar">
                 <button onclick="scrollToSection('sec-a1-pending-markets')" class="shrink-0 px-2 py-1.5 rounded-lg text-[10px] font-black text-amber-200 hover:bg-slate-800 hover:text-white flex items-center gap-1 transition-all active:scale-95">
@@ -1350,7 +1407,7 @@ body > div[id$="Modal"] h3{font-size:15px;line-height:1.35;}
                 </div>
             </div>
             <div class="p-3 bg-slate-900/90 border-t border-slate-800 flex items-center justify-between">
-                <span class="text-[10px] text-slate-400"><i class="fa-solid fa-lock text-emerald-400 mr-1"></i> Guardado seguro en localStorage</span>
+                <span class="text-[10px] text-slate-400"><i class="fa-solid fa-lock text-emerald-400 mr-1"></i> Guardado local · IndexedDB V8</span>
                 <button onclick="toggleBoxTransactionsModal(false)" class="bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs px-4 py-1.5 rounded-xl">Cerrar</button>
             </div>
         </div>
@@ -2178,7 +2235,7 @@ GP W D L GF GA GD Pts PPG
             <div class="p-4 space-y-3 overflow-y-auto" id="authLoggedOutPanel">
                 <div class="bg-sky-950/30 border border-sky-500/30 p-2.5 rounded-xl text-[11px] text-slate-300 space-y-1">
                     <p class="font-bold text-sky-300 flex items-center gap-1.5"><i class="fa-solid fa-circle-info"></i> Sincronización en la nube</p>
-                    <p class="text-slate-400">Inicia sesión o crea una cuenta para sincronizar tus cajas, apuestas y movimientos en todos tus dispositivos. Tus datos actuales de localStorage se subirán automáticamente al primer inicio de sesión.</p>
+                    <p class="text-slate-400">Inicia sesión o crea una cuenta para sincronizar tus cajas, apuestas y movimientos en todos tus dispositivos. Los datos locales compatibles con Supabase se sincronizarán al iniciar sesión.</p>
                 </div>
                 <div class="space-y-2">
                     <label class="block text-[10px] font-bold text-slate-400 mb-1">Correo electrónico</label>
@@ -2192,7 +2249,7 @@ GP W D L GF GA GD Pts PPG
                     <button onclick="signInUser()" class="py-2.5 bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-black text-xs rounded-xl shadow-md flex items-center justify-center gap-1.5"><i class="fa-solid fa-right-to-bracket"></i> Iniciar sesión</button>
                     <button onclick="signUpUser()" class="py-2.5 bg-slate-800 hover:bg-slate-700 text-white font-black text-xs rounded-xl border border-slate-700 flex items-center justify-center gap-1.5"><i class="fa-solid fa-user-plus"></i> Registrarse</button>
                 </div>
-                <p class="text-[9px] text-slate-500 italic text-center">Tus datos locales NUNCA se borran: siguen en localStorage como respaldo.</p>
+                <p class="text-[9px] text-slate-500 italic text-center">Tus datos locales se conservan en IndexedDB o localStorage según el tipo. Exporta respaldos periódicamente.</p>
             </div>
             <div class="p-4 space-y-3 overflow-y-auto hidden" id="authLoggedInPanel">
                 <div class="bg-emerald-950/30 border border-emerald-500/40 p-3 rounded-xl text-xs space-y-1">
@@ -2233,6 +2290,7 @@ GP W D L GF GA GD Pts PPG
         }
 
         async function updateArea1RoleUI() {
+            if (!await BetagsStorageV8.startup()) return;
             const admin = isArea1Admin();
             document.querySelectorAll('.area1-admin-only').forEach(el => {
                 el.classList.toggle('hidden', !admin);
@@ -2338,7 +2396,7 @@ GP W D L GF GA GD Pts PPG
                     synced: '✅ Sincronizado con Supabase.',
                     syncing: '⏳ Sincronizando...',
                     error: '⚠️ Error de sincronización. Se reintentará.',
-                    offline: '📴 Sin sesión. Datos solo en localStorage.'
+                    offline: '📴 Sin sesión. Datos en la memoria local.'
                 };
                 statusText.innerText = map[status] || '—';
             }
@@ -2397,7 +2455,7 @@ GP W D L GF GA GD Pts PPG
         async function signOutUser() {
             if (!supabaseClient) return;
             await supabaseClient.auth.signOut();
-            showToast('Sesión cerrada. Los datos siguen en localStorage.');
+            showToast('Sesión cerrada. Los datos siguen en la memoria local.');
         }
 
         function hasLocalMeaningfulData() {
@@ -2456,8 +2514,8 @@ GP W D L GF GA GD Pts PPG
                 await pullFromSupabase(true);
                 betLogData = betLogData.map(b => preserveLocalBetMetadata(b, localBetMetadata.get(String(b.id))));
                 parallelBetLogData = parallelBetLogData.map(b => preserveLocalBetMetadata(b, localParallelMetadata.get(String(b.id))));
-                localStorage.setItem('poisson_vip_betlog', JSON.stringify(betLogData));
-                localStorage.setItem('poisson_vip_parallel_betlog', JSON.stringify(parallelBetLogData));
+                BetagsStorageV8.setItem('poisson_vip_betlog', JSON.stringify(betLogData));
+                BetagsStorageV8.setItem('poisson_vip_parallel_betlog', JSON.stringify(parallelBetLogData));
                 updateTrackerMetrics();
                 updateParallelTrackerMetrics();
                 setSyncStatus('synced');
@@ -2597,6 +2655,8 @@ GP W D L GF GA GD Pts PPG
         }
 
         async function pushAllToSupabase() {
+            if (!await BetagsStorageV8.startup()) return;
+            await BetagsStorageV8.flush();
             if (!currentUser || !supabaseClient) return;
             setSyncStatus('syncing');
 
@@ -2733,11 +2793,11 @@ GP W D L GF GA GD Pts PPG
             }
 
             try {
-                localStorage.setItem('poisson_vip_bankrolls', JSON.stringify(bankrollsData));
-                localStorage.setItem('poisson_vip_betlog', JSON.stringify(betLogData));
-                localStorage.setItem('poisson_vip_parallel_betlog', JSON.stringify(parallelBetLogData));
-                localStorage.setItem('boxTransactionsLog', JSON.stringify(boxTransactionsLog));
-                localStorage.setItem('poisson_vip_box_transactions', JSON.stringify(boxTransactionsLog));
+                BetagsStorageV8.setItem('poisson_vip_bankrolls', JSON.stringify(bankrollsData));
+                BetagsStorageV8.setItem('poisson_vip_betlog', JSON.stringify(betLogData));
+                BetagsStorageV8.setItem('poisson_vip_parallel_betlog', JSON.stringify(parallelBetLogData));
+                BetagsStorageV8.setItem('boxTransactionsLog', JSON.stringify(boxTransactionsLog));
+                BetagsStorageV8.setItem('poisson_vip_box_transactions', JSON.stringify(boxTransactionsLog));
             } catch(e) {}
 
             // Tras cada descarga de Supabase, vuelve a cruzar los marcadores A1
@@ -2757,6 +2817,7 @@ GP W D L GF GA GD Pts PPG
         }
 
         async function initialSyncOnLogin() {
+            if (!await BetagsStorageV8.startup()) return;
             if (!currentUser || !supabaseClient || hasDoneInitialSync) return;
             hasDoneInitialSync = true;
             setSyncStatus('syncing');
@@ -2840,12 +2901,14 @@ GP W D L GF GA GD Pts PPG
         }
 
         async function runAutoSync() {
+            if (!await BetagsStorageV8.startup()) return;
             if (!currentUser || !supabaseClient) return;
             if (document.hidden) return;
             if (autoSyncInProgress) return;
             if (autoSyncPaused) return;
             autoSyncInProgress = true;
             try {
+                await BetagsStorageV8.flush();
                 if (bankrollsData.length) {
                     const { error } = await supabaseClient.from('bankrolls').upsert(bankrollsData.map(bankrollToRow), { onConflict: 'id' });
                     if (error) throw error;
@@ -3030,6 +3093,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         }
 
         window.onload = async function() {
+            if (!await BetagsStorageV8.ready) return;
+            try {
             loadBankrollsFromStorage();
             loadBoxTransactionsFromStorage();
             loadBetLogFromStorage();
@@ -3052,6 +3117,9 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             document.getElementById('homeName')?.addEventListener('input', updateNavMatchLabel);
             document.getElementById('awayName')?.addEventListener('input', updateNavMatchLabel);
             window.addEventListener('scroll', handleBackToTopScroll);
+            await BetagsStorageV8.flush();
+            BetagsStorageV8.finishApp();
+            } catch (e) { BetagsStorageV8.fail(e); }
         };
 
         function showToast(message) {
@@ -3613,7 +3681,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         }
 
         function loadBankrollsFromStorage() {
-            const stored = localStorage.getItem('poisson_vip_bankrolls');
+            const stored = BetagsStorageV8.getItem('poisson_vip_bankrolls');
             if (stored) {
                 try {
                     bankrollsData = JSON.parse(stored);
@@ -3643,13 +3711,13 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 }];
                 saveBankrollsToStorage();
             }
-            const storedActive = localStorage.getItem('poisson_vip_active_bankroll');
+            const storedActive = BetagsStorageV8.getItem('poisson_vip_active_bankroll');
             if (storedActive && bankrollsData.some(b => b.id === storedActive)) activeBankrollId = storedActive;
             else activeBankrollId = bankrollsData[0].id;
         }
 
         function loadBoxTransactionsFromStorage() {
-            const rawTx = localStorage.getItem('boxTransactionsLog') || localStorage.getItem('poisson_vip_box_transactions');
+            const rawTx = BetagsStorageV8.getItem('boxTransactionsLog') || BetagsStorageV8.getItem('poisson_vip_box_transactions');
             if (rawTx) { try { const p = JSON.parse(rawTx); if (Array.isArray(p)) boxTransactionsLog = p; } catch(e) { boxTransactionsLog = []; } }
             syncBankrollTotalsFromBoxTransactions();
             saveBoxTransactionsToStorage();
@@ -3673,19 +3741,19 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         function saveBoxTransactionsToStorage() {
             syncBankrollTotalsFromBoxTransactions();
             try {
-                localStorage.setItem('boxTransactionsLog', JSON.stringify(boxTransactionsLog));
-                localStorage.setItem('poisson_vip_box_transactions', JSON.stringify(boxTransactionsLog));
-                localStorage.setItem('poisson_vip_bankrolls', JSON.stringify(bankrollsData));
+                BetagsStorageV8.setItem('boxTransactionsLog', JSON.stringify(boxTransactionsLog));
+                BetagsStorageV8.setItem('poisson_vip_box_transactions', JSON.stringify(boxTransactionsLog));
+                BetagsStorageV8.setItem('poisson_vip_bankrolls', JSON.stringify(bankrollsData));
             } catch(e) {}
             if (typeof scheduleSupabaseSync === 'function') scheduleSupabaseSync();
         }
 
         function saveBankrollsToStorage() {
             syncBankrollTotalsFromBoxTransactions();
-            localStorage.setItem('poisson_vip_bankrolls', JSON.stringify(bankrollsData));
-            localStorage.setItem('poisson_vip_active_bankroll', activeBankrollId);
-            localStorage.setItem('boxTransactionsLog', JSON.stringify(boxTransactionsLog));
-            localStorage.setItem('poisson_vip_box_transactions', JSON.stringify(boxTransactionsLog));
+            BetagsStorageV8.setItem('poisson_vip_bankrolls', JSON.stringify(bankrollsData));
+            BetagsStorageV8.setItem('poisson_vip_active_bankroll', activeBankrollId);
+            BetagsStorageV8.setItem('boxTransactionsLog', JSON.stringify(boxTransactionsLog));
+            BetagsStorageV8.setItem('poisson_vip_box_transactions', JSON.stringify(boxTransactionsLog));
             if (typeof scheduleSupabaseSync === 'function') scheduleSupabaseSync();
         }
 
@@ -3733,7 +3801,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         }
 
         function loadBetLogFromStorage() {
-            const stored = localStorage.getItem('poisson_vip_betlog');
+            const stored = BetagsStorageV8.getItem('poisson_vip_betlog');
             if (stored) {
                 try {
                     betLogData = JSON.parse(stored);
@@ -3745,23 +3813,23 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                     });
                 } catch(e) { betLogData = []; }
             }
-            const storedStakePct = localStorage.getItem('poisson_vip_stakepct');
+            const storedStakePct = BetagsStorageV8.getItem('poisson_vip_stakepct');
             if (storedStakePct) document.getElementById('globalStakePct').value = storedStakePct;
         }
 
         function saveBetLogToStorage() {
-            localStorage.setItem('poisson_vip_betlog', JSON.stringify(betLogData));
-            localStorage.setItem('poisson_vip_stakepct', document.getElementById('globalStakePct').value);
+            BetagsStorageV8.setItem('poisson_vip_betlog', JSON.stringify(betLogData));
+            BetagsStorageV8.setItem('poisson_vip_stakepct', document.getElementById('globalStakePct').value);
             if (typeof scheduleSupabaseSync === 'function') scheduleSupabaseSync();
         }
 
         function loadParallelBetLogFromStorage() {
-            const stored = localStorage.getItem('poisson_vip_parallel_betlog');
+            const stored = BetagsStorageV8.getItem('poisson_vip_parallel_betlog');
             if (stored) { try { parallelBetLogData = JSON.parse(stored); } catch(e) { parallelBetLogData = []; } }
         }
 
         function saveParallelBetLogToStorage() {
-            localStorage.setItem('poisson_vip_parallel_betlog', JSON.stringify(parallelBetLogData));
+            BetagsStorageV8.setItem('poisson_vip_parallel_betlog', JSON.stringify(parallelBetLogData));
             if (typeof scheduleSupabaseSync === 'function') scheduleSupabaseSync();
         }
 
@@ -4998,8 +5066,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
 
                 betLogData = [];
                 parallelBetLogData = [];
-                localStorage.setItem('poisson_vip_betlog', '[]');
-                localStorage.setItem('poisson_vip_parallel_betlog', '[]');
+                BetagsStorageV8.setItem('poisson_vip_betlog', '[]');
+                BetagsStorageV8.setItem('poisson_vip_parallel_betlog', '[]');
                 updateMarketFilterDropdown();
                 updateTrackerMetrics();
                 updateParallelTrackerMetrics();
@@ -7698,7 +7766,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             if (records.some(r => { const saved=byId.get(String(r && r.id)); return !saved || saved.status!==r.status || saved.actualHomeGoals!==r.actualHomeGoals || saved.actualAwayGoals!==r.actualAwayGoals; }))
                 throw new Error('IndexedDB no confirmó estado y marcador de todos los registros.');
             // Solo tras verificación íntegra se libera la copia antigua que ocupaba localStorage.
-            try { localStorage.removeItem(MODEL_PREDICTIONS_STORAGE_KEY); } catch (_) {}
+            try { BetagsStorageV8.removeItem(MODEL_PREDICTIONS_STORAGE_KEY); } catch (_) {}
             return true;
         }
 
@@ -7708,7 +7776,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             modelPredictionsLoadPromise = (async () => {
                 const fromDb = await readModelPredictionsFromDb();
                 if (Array.isArray(fromDb)) return fromDb;
-                const raw = localStorage.getItem(MODEL_PREDICTIONS_STORAGE_KEY);
+                const raw = BetagsStorageV8.getItem(MODEL_PREDICTIONS_STORAGE_KEY);
                 if (raw === null) return [];
                 const legacy = JSON.parse(raw);
                 if (!Array.isArray(legacy)) throw new Error('La copia legacy existe, pero no contiene una lista válida; se dejó intacta.');
@@ -7740,7 +7808,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             } catch (e) {
                 console.error('[ModelPredictions] Error leyendo/migrando a IndexedDB:', e);
                 // Preserve legacy source; do not overwrite with an empty array on failure.
-                try { const raw=localStorage.getItem(MODEL_PREDICTIONS_STORAGE_KEY); const old=raw?JSON.parse(raw):null; if(Array.isArray(old)) modelPredictionRecords=old; } catch (_) {}
+                try { const raw=BetagsStorageV8.getItem(MODEL_PREDICTIONS_STORAGE_KEY); const old=raw?JSON.parse(raw):null; if(Array.isArray(old)) modelPredictionRecords=old; } catch (_) {}
                 showToast('No se pudo abrir la memoria persistente. Los datos antiguos se conservaron; revisa consola.');
             }
             renderModelPredictionLog();
@@ -8800,7 +8868,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
 
         function loadA1PendingRules() {
             try {
-                const saved = JSON.parse(localStorage.getItem(A1_PENDING_RULES_KEY) || 'null');
+                const saved = JSON.parse(BetagsStorageV8.getItem(A1_PENDING_RULES_KEY) || 'null');
                 if (saved && typeof saved === 'object') a1PendingRules = { ...A1_PENDING_RULES_DEFAULTS, ...saved };
             } catch (error) { console.warn('No se pudieron cargar las reglas A1:', error); }
             const ids = {
@@ -8829,7 +8897,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 requirePlatt: !!document.getElementById('a1RuleRequirePlatt')?.checked,
                 minAdjustmentPp, maxAdjustmentPp, minCount, minWins, minLosses
             };
-            try { localStorage.setItem(A1_PENDING_RULES_KEY, JSON.stringify(a1PendingRules)); }
+            try { BetagsStorageV8.setItem(A1_PENDING_RULES_KEY, JSON.stringify(a1PendingRules)); }
             catch (error) { console.warn('No se pudieron guardar las reglas A1:', error); showToast('No se pudieron guardar las reglas en este dispositivo.'); return; }
             showToast('Reglas de partidos pendientes A1 guardadas.');
             renderA1PendingMarkets();
@@ -8837,7 +8905,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
 
         function resetA1PendingRules() {
             a1PendingRules = { ...A1_PENDING_RULES_DEFAULTS };
-            try { localStorage.removeItem(A1_PENDING_RULES_KEY); } catch (error) { console.warn(error); }
+            try { BetagsStorageV8.removeItem(A1_PENDING_RULES_KEY); } catch (error) { console.warn(error); }
             loadA1PendingRules();
             showToast('Reglas A1 restablecidas a los valores originales.');
             renderA1PendingMarkets();
@@ -9196,7 +9264,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         // Se guardan aparte: no alteran cuotas reales, historial ni probabilidades del modelo.
         const A1_PENDING_ODDS_TARGETS_KEY = 'betags_a1_pending_odds_targets_v1';
         const A1_PENDING_ODDS_TARGETS_SPLIT_KEY = 'betags_a1_pending_odds_targets_70_30_v1';
-        function getA1BacktestMode() { try { return localStorage.getItem('betags_a1_backtesting_mode_v1') === 'split' ? 'split' : 'classic'; } catch (e) { return 'classic'; } }
+        function getA1BacktestMode() { try { return BetagsStorageV8.getItem('betags_a1_backtesting_mode_v1') === 'split' ? 'split' : 'classic'; } catch (e) { return 'classic'; } }
         function getA1PendingProbabilityFilterKey() { return getA1BacktestMode() === 'split' ? A1_PENDING_PROB_FILTER_SPLIT_KEY : A1_PENDING_PROB_FILTER_KEY; }
         function getA1PendingOddsTargetsKey() { return getA1BacktestMode() === 'split' ? A1_PENDING_ODDS_TARGETS_SPLIT_KEY : A1_PENDING_ODDS_TARGETS_KEY; }
         // Rentabilidad histórica por liga y mercado, calculada en Backtesting A1.
@@ -9209,9 +9277,9 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             try {
                 // El modo 70/30 consulta exclusivamente la rentabilidad confirmada
                 // fuera de muestra; el modo actual conserva su almacenamiento original.
-                const mode = localStorage.getItem(A1_BACKTEST_MODE_KEY) || 'classic';
+                const mode = BetagsStorageV8.getItem(A1_BACKTEST_MODE_KEY) || 'classic';
                 const key = mode === 'split' ? A1_LEAGUE_MARKET_PROFIT_SPLIT_KEY : A1_LEAGUE_MARKET_PROFIT_KEY;
-                const saved = JSON.parse(localStorage.getItem(key) || '{}');
+                const saved = JSON.parse(BetagsStorageV8.getItem(key) || '{}');
                 return saved && typeof saved === 'object' ? saved : {};
             } catch (e) { console.warn('No se pudo leer la rentabilidad histórica por liga A1:', e); return {}; }
         }
@@ -9258,7 +9326,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         }
         function loadA1PendingOddsTargets() {
             try {
-                const saved = JSON.parse(localStorage.getItem(getA1PendingOddsTargetsKey()) || '{}');
+                const saved = JSON.parse(BetagsStorageV8.getItem(getA1PendingOddsTargetsKey()) || '{}');
                 a1PendingOddsTargets = saved && typeof saved === 'object' ? saved : {};
             } catch (e) { a1PendingOddsTargets = {}; console.warn('No se pudieron cargar los rangos de probabilidad sugeridos A1:', e); }
         }
@@ -9268,7 +9336,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const nextTargets = {};
             valid.forEach(x => { nextTargets[x.key] = { pMin:x.pMin, pMax:x.pMax, count:x.count, averageProbabilityPct:x.averageProbabilityPct, hitRatePct:x.hitRatePct, gapPp:x.gapPp, validationCount:x.validationCount ?? null, validationAverageProbabilityPct:x.validationAverageProbabilityPct ?? null, validationHitRatePct:x.validationHitRatePct ?? null, validationGapPp:x.validationGapPp ?? null, mode:getA1BacktestMode() }; });
             a1PendingOddsTargets = nextTargets;
-            try { localStorage.setItem(getA1PendingOddsTargetsKey(), JSON.stringify(nextTargets)); }
+            try { BetagsStorageV8.setItem(getA1PendingOddsTargetsKey(), JSON.stringify(nextTargets)); }
             catch (e) { console.warn('No se pudieron guardar los rangos sugeridos A1:', e); }
             // El optimizador sustituye los filtros anteriores: solo conserva los rangos que cumplen el criterio; los demás mercados quedan sin rango habilitado.
             const nextFilters = { ...A1_PENDING_PROB_FILTERS_DEFAULTS };
@@ -9284,7 +9352,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             assign('bttsNo', valid.filter(x=>x.key==='bttsNo'));
             if (!valid.length) showToast('No se encontraron rangos que cumplan el criterio; Partidos pendientes A1 no habilitará mercados sin validación.');
             a1PendingProbabilityFilters = nextFilters;
-            try { localStorage.setItem(getA1PendingProbabilityFilterKey(), JSON.stringify(nextFilters)); }
+            try { BetagsStorageV8.setItem(getA1PendingProbabilityFilterKey(), JSON.stringify(nextFilters)); }
             catch (e) { console.warn('No se pudieron guardar los filtros de probabilidad A1:', e); }
             const ids = {oneXTwoMin:'a1Prob1x2Min',oneXTwoMax:'a1Prob1x2Max',overMin:'a1ProbOverMin',overMax:'a1ProbOverMax',underMin:'a1ProbUnderMin',underMax:'a1ProbUnderMax',bttsYesMin:'a1ProbBttsYesMin',bttsYesMax:'a1ProbBttsYesMax',bttsNoMin:'a1ProbBttsNoMin',bttsNoMax:'a1ProbBttsNoMax'};
             Object.entries(ids).forEach(([key,id])=>{ const el=document.getElementById(id); if(el) el.value=nextFilters[key] ?? ''; });
@@ -9292,7 +9360,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             return valid.length;
         }
         function loadA1PendingProbabilityFilters() {
-            try { const saved = JSON.parse(localStorage.getItem(getA1PendingProbabilityFilterKey()) || 'null'); if (saved && typeof saved === 'object') a1PendingProbabilityFilters = { ...A1_PENDING_PROB_FILTERS_DEFAULTS, ...saved }; } catch (e) { console.warn('No se pudieron cargar filtros de probabilidad A1:', e); }
+            try { const saved = JSON.parse(BetagsStorageV8.getItem(getA1PendingProbabilityFilterKey()) || 'null'); if (saved && typeof saved === 'object') a1PendingProbabilityFilters = { ...A1_PENDING_PROB_FILTERS_DEFAULTS, ...saved }; } catch (e) { console.warn('No se pudieron cargar filtros de probabilidad A1:', e); }
             const ids = {oneXTwoMin:'a1Prob1x2Min',oneXTwoMax:'a1Prob1x2Max',overMin:'a1ProbOverMin',overMax:'a1ProbOverMax',underMin:'a1ProbUnderMin',underMax:'a1ProbUnderMax',bttsYesMin:'a1ProbBttsYesMin',bttsYesMax:'a1ProbBttsYesMax',bttsNoMin:'a1ProbBttsNoMin',bttsNoMax:'a1ProbBttsNoMax'};
             Object.entries(ids).forEach(([key,id])=>{const el=document.getElementById(id);if(el)el.value=a1PendingProbabilityFilters[key] ?? '';});
         }
@@ -9300,9 +9368,9 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const ids = {oneXTwoMin:'a1Prob1x2Min',oneXTwoMax:'a1Prob1x2Max',overMin:'a1ProbOverMin',overMax:'a1ProbOverMax',underMin:'a1ProbUnderMin',underMax:'a1ProbUnderMax',bttsYesMin:'a1ProbBttsYesMin',bttsYesMax:'a1ProbBttsYesMax',bttsNoMin:'a1ProbBttsNoMin',bttsNoMax:'a1ProbBttsNoMax'};
             const next = {}; for (const [key,id] of Object.entries(ids)) { const raw=document.getElementById(id)?.value ?? ''; if(raw!=='' && (!Number.isFinite(Number(raw)) || Number(raw)<0 || Number(raw)>100)){showToast('Las probabilidades deben estar entre 0 y 100%.');return;} next[key]=raw; }
             for (const prefix of ['oneXTwo','over','under','bttsYes','bttsNo']) { const lo=next[prefix+'Min']===''?-Infinity:Number(next[prefix+'Min']); const hi=next[prefix+'Max']===''?Infinity:Number(next[prefix+'Max']); if(lo>hi){showToast('El mínimo de probabilidad no puede superar al máximo.');return;} }
-            a1PendingProbabilityFilters=next; try{localStorage.setItem(getA1PendingProbabilityFilterKey(),JSON.stringify(next));}catch(e){console.warn(e);showToast('No se pudieron guardar los filtros.');return;} showToast('Filtros de probabilidad A1 aplicados.'); renderA1PendingMarkets();
+            a1PendingProbabilityFilters=next; try{BetagsStorageV8.setItem(getA1PendingProbabilityFilterKey(),JSON.stringify(next));}catch(e){console.warn(e);showToast('No se pudieron guardar los filtros.');return;} showToast('Filtros de probabilidad A1 aplicados.'); renderA1PendingMarkets();
         }
-        function resetA1PendingProbabilityFilters(){a1PendingProbabilityFilters={...A1_PENDING_PROB_FILTERS_DEFAULTS};try{localStorage.removeItem(getA1PendingProbabilityFilterKey());}catch(e){console.warn(e);}loadA1PendingProbabilityFilters();showToast('Filtros de probabilidad A1 limpiados.');renderA1PendingMarkets();}
+        function resetA1PendingProbabilityFilters(){a1PendingProbabilityFilters={...A1_PENDING_PROB_FILTERS_DEFAULTS};try{BetagsStorageV8.removeItem(getA1PendingProbabilityFilterKey());}catch(e){console.warn(e);}loadA1PendingProbabilityFilters();showToast('Filtros de probabilidad A1 limpiados.');renderA1PendingMarkets();}
         function a1PendingProbabilityInRange(prob, minKey, maxKey) { const f=a1PendingProbabilityFilters||A1_PENDING_PROB_FILTERS_DEFAULTS; const value=Number(prob)*100; if(!Number.isFinite(value))return false; const min=f[minKey]===''||f[minKey]===undefined?0:Number(f[minKey]); const max=f[maxKey]===''||f[maxKey]===undefined?100:Number(f[maxKey]); return value+1e-9>=min && value-1e-9<=max; }
 
         // Ligas europeas prioritarias: se muestran aunque su historial por mercado
@@ -9344,13 +9412,13 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         function loadA1PendingSelectedLeagues() {
             if (Array.isArray(a1PendingSelectedLeagues)) return a1PendingSelectedLeagues;
             try {
-                const saved = JSON.parse(localStorage.getItem(A1_PENDING_SELECTED_LEAGUES_KEY) || 'null');
+                const saved = JSON.parse(BetagsStorageV8.getItem(A1_PENDING_SELECTED_LEAGUES_KEY) || 'null');
                 a1PendingSelectedLeagues = Array.isArray(saved) ? saved.map(normalizeA1BacktestLeague) : null;
             } catch (e) { a1PendingSelectedLeagues = null; }
             return a1PendingSelectedLeagues;
         }
         function saveA1PendingSelectedLeagues() {
-            try { localStorage.setItem(A1_PENDING_SELECTED_LEAGUES_KEY, JSON.stringify(a1PendingSelectedLeagues || [])); }
+            try { BetagsStorageV8.setItem(A1_PENDING_SELECTED_LEAGUES_KEY, JSON.stringify(a1PendingSelectedLeagues || [])); }
             catch (e) { console.warn('No se pudo guardar la selección de ligas A1:', e); }
         }
         // Nombre de liga exclusivamente visual para la sección Partidos pendientes de A1.
@@ -9464,14 +9532,14 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                     // Verifica además que la copia que se acaba de persistir localmente
                     // contenga el estado resuelto y sus resultados antes de borrar.
                     let persisted = [];
-                    try { persisted = JSON.parse(localStorage.getItem(MODEL_PREDICTIONS_STORAGE_KEY) || '[]'); }
+                    try { persisted = JSON.parse(BetagsStorageV8.getItem(MODEL_PREDICTIONS_STORAGE_KEY) || '[]'); }
                     catch (_) { return; }
                     const saved = Array.isArray(persisted) ? persisted.find(item => String(item && item.id) === String(matchId)) : null;
                     if (!isA1PredictionConfirmedSettled(saved)) return;
                     delete all[matchId];
                     removed++;
                 });
-                if (removed) localStorage.setItem(A1_AI_7_STORAGE_KEY, JSON.stringify(all));
+                if (removed) BetagsStorageV8.setItem(A1_AI_7_STORAGE_KEY, JSON.stringify(all));
                 if (options.notify && removed) showToast('Se liberaron ' + removed + ' evaluaciones IA de partidos resueltos.');
                 return removed;
             } catch (e) {
@@ -9496,7 +9564,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         ];
         function getA1AIEvaluations() {
             try {
-                const value = JSON.parse(localStorage.getItem(A1_AI_7_STORAGE_KEY) || '{}');
+                const value = JSON.parse(BetagsStorageV8.getItem(A1_AI_7_STORAGE_KEY) || '{}');
                 return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
             } catch (e) { console.warn('No se pudieron leer las evaluaciones IA A1:', e); return {}; }
         }
@@ -9636,7 +9704,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 };
                 const all = getA1AIEvaluations();
                 all[String(matchId)] = evaluation;
-                localStorage.setItem(A1_AI_7_STORAGE_KEY, JSON.stringify(all));
+                BetagsStorageV8.setItem(A1_AI_7_STORAGE_KEY, JSON.stringify(all));
                 cleanupLegacySettledA1AIEvaluations();
                 renderA1AIEvaluation(matchId, evaluation);
                 if (status) status.textContent = 'Evaluación validada y guardada en este dispositivo para este partido.';
@@ -9649,13 +9717,13 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
 
         const A1_PENDING_LEAGUE_GAP_FILTER_KEY = 'betags_a1_pending_league_gap_filter_v1';
         const A1_PENDING_LEAGUE_NAME_FILTER_KEY = 'betags_a1_pending_league_name_filter_v1';
-        function getA1PendingLeagueNameFilter() { try { return localStorage.getItem(A1_PENDING_LEAGUE_NAME_FILTER_KEY) || ''; } catch(e) { return ''; } }
+        function getA1PendingLeagueNameFilter() { try { return BetagsStorageV8.getItem(A1_PENDING_LEAGUE_NAME_FILTER_KEY) || ''; } catch(e) { return ''; } }
         function normalizeA1PendingLeagueSearch(value) {
             return String(value || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ');
         }
         function setA1PendingLeagueNameFilter(value) {
             const query = String(value || '').slice(0, 120);
-            try { if (query.trim()) localStorage.setItem(A1_PENDING_LEAGUE_NAME_FILTER_KEY, query); else localStorage.removeItem(A1_PENDING_LEAGUE_NAME_FILTER_KEY); } catch(e) { console.warn('No se pudo guardar la búsqueda de liga:', e); }
+            try { if (query.trim()) BetagsStorageV8.setItem(A1_PENDING_LEAGUE_NAME_FILTER_KEY, query); else BetagsStorageV8.removeItem(A1_PENDING_LEAGUE_NAME_FILTER_KEY); } catch(e) { console.warn('No se pudo guardar la búsqueda de liga:', e); }
             renderA1PendingMarkets();
         }
         function clearA1PendingLeagueNameFilter() {
@@ -9663,11 +9731,11 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             if (input) input.value = '';
             setA1PendingLeagueNameFilter('');
         }
-        function getA1PendingLeagueGapFilter() { try { return localStorage.getItem(A1_PENDING_LEAGUE_GAP_FILTER_KEY) || 'all'; } catch(e) { return 'all'; } }
+        function getA1PendingLeagueGapFilter() { try { return BetagsStorageV8.getItem(A1_PENDING_LEAGUE_GAP_FILTER_KEY) || 'all'; } catch(e) { return 'all'; } }
         function setA1PendingLeagueGapFilter(value) {
             const allowed = ['all','green','yellow','green_yellow','red'];
             const mode = allowed.includes(value) ? value : 'all';
-            try { localStorage.setItem(A1_PENDING_LEAGUE_GAP_FILTER_KEY, mode); } catch(e) { console.warn(e); }
+            try { BetagsStorageV8.setItem(A1_PENDING_LEAGUE_GAP_FILTER_KEY, mode); } catch(e) { console.warn(e); }
             renderA1PendingMarkets();
         }
         function a1LeagueGapMatchesFilter(league, profitability, filter) {
@@ -9682,14 +9750,14 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         // Cuotas de casa por partido: almacenamiento local independiente del historial A1.
         const A1_PENDING_BOOK_ODDS_KEY = 'betags_a1_pending_book_odds_v1';
         function getA1PendingBookOddsStore() {
-            try { const value = JSON.parse(localStorage.getItem(A1_PENDING_BOOK_ODDS_KEY) || '{}'); return value && typeof value === 'object' && !Array.isArray(value) ? value : {}; }
+            try { const value = JSON.parse(BetagsStorageV8.getItem(A1_PENDING_BOOK_ODDS_KEY) || '{}'); return value && typeof value === 'object' && !Array.isArray(value) ? value : {}; }
             catch (e) { return {}; }
         }
         function saveA1PendingBookOdds(matchId, rawText) {
             const store = getA1PendingBookOddsStore();
             if (String(rawText || '').trim()) store[String(matchId)] = String(rawText);
             else delete store[String(matchId)];
-            try { localStorage.setItem(A1_PENDING_BOOK_ODDS_KEY, JSON.stringify(store)); }
+            try { BetagsStorageV8.setItem(A1_PENDING_BOOK_ODDS_KEY, JSON.stringify(store)); }
             catch (e) { console.warn('No se pudieron guardar las cuotas A1:', e); }
             renderA1PendingOddsAnalysis(matchId);
         }
@@ -10009,14 +10077,14 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         // cualitativa de confianza. Nunca escribe sobre probabilidades ni snapshots Poisson.
         const A1_MATCH_CONTEXT_STORAGE_KEY = 'betags_a1_match_context_v1';
         function getA1MatchContexts() {
-            try { const value=JSON.parse(localStorage.getItem(A1_MATCH_CONTEXT_STORAGE_KEY)||'{}'); return value&&typeof value==='object'?value:{}; }
+            try { const value=JSON.parse(BetagsStorageV8.getItem(A1_MATCH_CONTEXT_STORAGE_KEY)||'{}'); return value&&typeof value==='object'?value:{}; }
             catch(e){ console.warn('No se pudo leer el contexto A1:',e); return {}; }
         }
         function saveA1MatchContext(matchId) {
             const id=String(matchId||''); const field=document.getElementById('a1-context-'+id);
             if(!id||!field)return;
             const all=getA1MatchContexts(); all[id]=field.value;
-            try { localStorage.setItem(A1_MATCH_CONTEXT_STORAGE_KEY,JSON.stringify(all)); }
+            try { BetagsStorageV8.setItem(A1_MATCH_CONTEXT_STORAGE_KEY,JSON.stringify(all)); }
             catch(e){ showToast('No se pudo guardar el contexto en este dispositivo.'); }
         }
         function analyzeA1MatchContext(matchId) {
@@ -10643,7 +10711,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         function readModelPredictionLocalSnapshot() {
             let raw = null, parsed = null, parseError = null;
             try {
-                raw = localStorage.getItem(MODEL_PREDICTIONS_STORAGE_KEY);
+                raw = BetagsStorageV8.getItem(MODEL_PREDICTIONS_STORAGE_KEY);
                 parsed = raw ? JSON.parse(raw) : [];
                 if (!Array.isArray(parsed)) throw new Error('El contenido local no es un arreglo JSON.');
             } catch (error) {
@@ -12175,7 +12243,7 @@ document.addEventListener('keydown', function(event) {
             </div>
         </div>
     </div>
-<script>window.addEventListener('DOMContentLoaded', () => { loadA1PendingRules(); renderA1PendingMarkets(); });</script>
+<script>window.addEventListener('DOMContentLoaded', async () => { if (!await BetagsStorageV8.startup()) return; loadA1PendingRules(); renderA1PendingMarkets(); });</script>
 
 <script>
 // Backtesting A1 independiente: no escribe ni modifica modelPredictionRecords.
@@ -12188,43 +12256,43 @@ document.addEventListener('keydown', function(event) {
     const SPLIT_PROFIT_KEY='betags_a1_league_market_profitability_70_30_v1';
     function defaultMarketRanges(min=50){const out={};MARKET_RANGE_KEYS.forEach(k=>out[k]={min:Math.max(0,Math.min(100,Number(min)||0)),max:100});return out;}
     function getOddsBacktestMarketRanges(){
-        let saved={};try{saved=JSON.parse(localStorage.getItem(MARKET_RANGES_KEY)||'{}')||{};}catch(e){}
+        let saved={};try{saved=JSON.parse(BetagsStorageV8.getItem(MARKET_RANGES_KEY)||'{}')||{};}catch(e){}
         const out={};MARKET_RANGE_KEYS.forEach(k=>{const v=saved[k]||{};let min=Number(v.min),max=Number(v.max);if(!Number.isFinite(min))min=getOddsBacktestMinProbability();if(!Number.isFinite(max))max=100;min=Math.max(0,Math.min(100,min));max=Math.max(0,Math.min(100,max));if(max<min)max=min;out[k]={min,max};});return out;
     }
-    function saveOddsBacktestMarketRanges(ranges){try{localStorage.setItem(MARKET_RANGES_KEY,JSON.stringify(ranges));}catch(e){console.warn('No se pudieron guardar los rangos por mercado:',e);}}
+    function saveOddsBacktestMarketRanges(ranges){try{BetagsStorageV8.setItem(MARKET_RANGES_KEY,JSON.stringify(ranges));}catch(e){console.warn('No se pudieron guardar los rangos por mercado:',e);}}
     function syncOddsBacktestMarketRangeInputs(ranges){MARKET_RANGE_KEYS.forEach(k=>{const r=ranges[k];const a=document.getElementById(`oddsRange_${k}_min`),b=document.getElementById(`oddsRange_${k}_max`);if(a)a.value=String(r.min);if(b)b.value=String(r.max);});}
     function marketRangeFor(key){return getOddsBacktestMarketRanges()[key]||{min:0,max:100};}
     function marketProbabilityAllowed(key,prob){const r=marketRangeFor(key),v=Number(prob)*100;return Number.isFinite(v)&&v>=r.min-1e-9&&v<=r.max+1e-9;}
-    function initializeOddsBacktestMarketRanges(){let saved=null;try{saved=localStorage.getItem(MARKET_RANGES_KEY);}catch(e){}if(!saved){saveOddsBacktestMarketRanges(defaultMarketRanges(getOddsBacktestMinProbability()));}syncOddsBacktestMarketRangeInputs(getOddsBacktestMarketRanges());}
+    function initializeOddsBacktestMarketRanges(){let saved=null;try{saved=BetagsStorageV8.getItem(MARKET_RANGES_KEY);}catch(e){}if(!saved){saveOddsBacktestMarketRanges(defaultMarketRanges(getOddsBacktestMinProbability()));}syncOddsBacktestMarketRangeInputs(getOddsBacktestMarketRanges());}
     window.setOddsBacktestMarketRange=function(key){if(!MARKET_RANGE_KEYS.includes(key))return;const ranges=getOddsBacktestMarketRanges();const minInput=document.getElementById(`oddsRange_${key}_min`),maxInput=document.getElementById(`oddsRange_${key}_max`);let min=Number(minInput?.value),max=Number(maxInput?.value);if(!Number.isFinite(min))min=0;if(!Number.isFinite(max))max=100;min=Math.max(0,Math.min(100,min));max=Math.max(0,Math.min(100,max));if(max<min){max=min;if(maxInput)maxInput.value=String(max);}if(minInput)minInput.value=String(min);if(maxInput)maxInput.value=String(max);ranges[key]={min,max};saveOddsBacktestMarketRanges(ranges);const note=document.getElementById('oddsBacktestMarketRangeStatus');if(note)note.textContent=`${key}: ${min}%–${max}%. Resultados recalculados; pulsa “Buscar mejores rangos” para actualizar el optimizador.`;if(lastOddsOptimizationData&&typeof window.runOddsBacktest==='function')window.runOddsBacktest();};
     window.resetOddsBacktestMarketRanges=function(){const ranges={};MARKET_RANGE_KEYS.forEach(k=>ranges[k]={min:0,max:100});saveOddsBacktestMarketRanges(ranges);syncOddsBacktestMarketRangeInputs(ranges);const note=document.getElementById('oddsBacktestMarketRangeStatus');if(note)note.textContent='Los 7 mercados se restablecieron a 0%–100%.';if(lastOddsOptimizationData&&typeof window.runOddsBacktest==='function')window.runOddsBacktest();};
     function getOddsBacktestMinProbability(){
         const input=document.getElementById('oddsBacktestMinProbability');
         let value=50;
-        try{const saved=localStorage.getItem(MIN_PROBABILITY_KEY);if(saved!==null&&saved!=='')value=Number(saved);}catch(e){}
+        try{const saved=BetagsStorageV8.getItem(MIN_PROBABILITY_KEY);if(saved!==null&&saved!=='')value=Number(saved);}catch(e){}
         if(input&&input.value!==''&&Number.isFinite(Number(input.value)))value=Number(input.value);
         return Math.max(0,Math.min(100,Number.isFinite(value)?value:50));
     }
     window.setOddsBacktestMinProbability=function(value){
         const parsed=Number(value),safeValue=Math.max(0,Math.min(100,Number.isFinite(parsed)?parsed:50));
         const input=document.getElementById('oddsBacktestMinProbability');if(input)input.value=String(safeValue);
-        try{localStorage.setItem(MIN_PROBABILITY_KEY,String(safeValue));}catch(e){console.warn('No se pudo guardar la probabilidad mínima del Backtesting A1:',e);}
+        try{BetagsStorageV8.setItem(MIN_PROBABILITY_KEY,String(safeValue));}catch(e){console.warn('No se pudo guardar la probabilidad mínima del Backtesting A1:',e);}
         const ranges={};MARKET_RANGE_KEYS.forEach(k=>ranges[k]={min:safeValue,max:100});saveOddsBacktestMarketRanges(ranges);syncOddsBacktestMarketRangeInputs(ranges);
         if(lastOddsOptimizationData&&typeof window.runOddsBacktest==='function')window.runOddsBacktest();
         const status=document.getElementById('oddsBacktestOptimizerStatus');if(status){status.classList.remove('hidden');status.textContent=`Mínimo general configurado en ${safeValue}% para los 7 mercados. Puedes personalizar después cada mínimo y máximo.`;}
     };
     let lastOddsBacktest=null;
     let lastOddsOptimizationData=null;
-    function getOddsBacktestMode(){try{return localStorage.getItem(MODE_KEY)==='split'?'split':'classic';}catch(e){return 'classic';}}
+    function getOddsBacktestMode(){try{return BetagsStorageV8.getItem(MODE_KEY)==='split'?'split':'classic';}catch(e){return 'classic';}}
     function updateOddsBacktestModeDescription(){const el=document.getElementById('oddsBacktestModeDescription');if(!el)return;el.textContent=getOddsBacktestMode()==='split'?'Partidos de fechas más antiguas para encontrar rangos y fechas más recientes para validarlos sin reajustarlos; no divide partidos de una misma fecha entre ambos bloques. Los pendientes A1 exigirán que el acierto real iguale o supere la probabilidad media por liga y mercado en ambos periodos.':'Modo actual: busca rangos con todos los datos. Se exige que el acierto real iguale o supere la probabilidad media por liga y mercado.';}
-    window.setOddsBacktestMode=function(mode){const next=mode==='split'?'split':'classic';try{localStorage.setItem(MODE_KEY,next);}catch(e){console.warn('No se pudo guardar el modo de Backtesting A1:',e);}updateOddsBacktestModeDescription();if(typeof loadA1PendingProbabilityFilters==='function')loadA1PendingProbabilityFilters();if(typeof loadA1PendingOddsTargets==='function')loadA1PendingOddsTargets();if(typeof renderA1PendingMarkets==='function')renderA1PendingMarkets();const status=document.getElementById('oddsBacktestOptimizerStatus');if(status){status.classList.remove('hidden');status.textContent=next==='split'?'Modo 70/30 activado. Carga el historial de Área 1 y busca rangos para entrenar y validar.':'Modo actual activado. El Backtesting utiliza todos los datos liquidados de Área 1.';}};
+    window.setOddsBacktestMode=function(mode){const next=mode==='split'?'split':'classic';try{BetagsStorageV8.setItem(MODE_KEY,next);}catch(e){console.warn('No se pudo guardar el modo de Backtesting A1:',e);}updateOddsBacktestModeDescription();if(typeof loadA1PendingProbabilityFilters==='function')loadA1PendingProbabilityFilters();if(typeof loadA1PendingOddsTargets==='function')loadA1PendingOddsTargets();if(typeof renderA1PendingMarkets==='function')renderA1PendingMarkets();const status=document.getElementById('oddsBacktestOptimizerStatus');if(status){status.classList.remove('hidden');status.textContent=next==='split'?'Modo 70/30 activado. Carga el historial de Área 1 y busca rangos para entrenar y validar.':'Modo actual activado. El Backtesting utiliza todos los datos liquidados de Área 1.';}};
     const $=id=>document.getElementById(id);
     const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const norm=v=>String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().replace(/\s+/g,' ');
     const money=v=>'$'+Number(v||0).toLocaleString('es-MX',{minimumFractionDigits:2,maximumFractionDigits:2});
     const pct=v=>Number(v||0).toFixed(2)+'%';
-    function load(){try{return localStorage.getItem(STORAGE_KEY)||'';}catch(e){return '';}}
-    function store(v){try{localStorage.setItem(STORAGE_KEY,v);}catch(e){console.warn('No se pudo guardar el lote de cuotas',e);}}
+    function load(){try{return BetagsStorageV8.getItem(STORAGE_KEY)||'';}catch(e){return '';}}
+    function store(v){try{BetagsStorageV8.setItem(STORAGE_KEY,v);}catch(e){console.warn('No se pudo guardar el lote de cuotas',e);}}
     window.toggleOddsBacktestModal=function(show){const m=$('oddsBacktestModal');if(!m)return;m.classList.toggle('hidden',!show);if(show){if($('oddsBacktestPaste')){if(!$('oddsBacktestPaste').value)$('oddsBacktestPaste').value=load();updateBadge();}else{const badge=$('oddsBacktestStoredBadge');if(badge)badge.textContent='Historial de Área 1';}}};
     function updateBadge(){const el=$('oddsBacktestStoredBadge');if(el){const input=$('oddsBacktestPaste');const n=input?(input.value||'').trim().split(/\r?\n/).filter(Boolean).length:0;el.textContent=input?(n?`${Math.max(0,n-1)} filas pegadas`:'Sin datos cargados'):'Historial de Área 1';}}
     $('oddsBacktestPaste')?.addEventListener('input',()=>{store($('oddsBacktestPaste').value);updateBadge();});
@@ -12262,9 +12330,8 @@ document.addEventListener('keydown', function(event) {
     function outcomeFor(key,h,a){if(key==='homeWin')return h>a;if(key==='draw')return h===a;if(key==='awayWin')return h<a;if(key==='over25')return h+a>=3;if(key==='under25')return h+a<=2;if(key==='bttsYes')return h>0&&a>0;if(key==='bttsNo')return h===0||a===0;return false;}
     const markets=[['Local','homeWin',0],['Empate','draw',1],['Visitante','awayWin',2],['Over 2.5','over25',3],['Under 2.5','under25',4],['BTTs Yes','bttsYes',5],['BTTs No','bttsNo',6]];
     const modeSelector=$('oddsBacktestMode');if(modeSelector)modeSelector.value=getOddsBacktestMode();
-    const minProbabilityInput=$('oddsBacktestMinProbability');if(minProbabilityInput){let savedMin=50;try{const saved=localStorage.getItem(MIN_PROBABILITY_KEY);if(saved!==null&&saved!=='')savedMin=Number(saved);}catch(e){}minProbabilityInput.value=String(Math.max(0,Math.min(100,Number.isFinite(savedMin)?savedMin:50)));}
-    initializeOddsBacktestMarketRanges();
-    updateOddsBacktestModeDescription();
+    const minProbabilityInput=$('oddsBacktestMinProbability');if(minProbabilityInput){let savedMin=50;try{const saved=BetagsStorageV8.getItem(MIN_PROBABILITY_KEY);if(saved!==null&&saved!=='')savedMin=Number(saved);}catch(e){}minProbabilityInput.value=String(Math.max(0,Math.min(100,Number.isFinite(savedMin)?savedMin:50)));}
+    BetagsStorageV8.ready.then(ok=>{if(ok){try{initializeOddsBacktestMarketRanges();updateOddsBacktestModeDescription();}catch(e){BetagsStorageV8.fail(e);}}});
     function simulate(picks,bank,pctStake){let balance=bank,peak=bank,maxDD=0,staked=0,wins=0,losses=0;const results=[];for(const p of picks){const stake=Math.max(0,balance*pctStake);const pnl=p.won?stake*(p.odds-1):-stake;balance+=pnl;staked+=stake;if(p.won)wins++;else losses++;peak=Math.max(peak,balance);const dd=peak>0?(peak-balance)/peak*100:0;maxDD=Math.max(maxDD,dd);results.push({...p,stake,pnl,balance,maxDD:dd});}return {balance,profit:balance-bank,roi:bank>0?(balance-bank)/bank*100:0,yield:staked>0?(balance-bank)/staked*100:0,staked,wins,losses,maxDD,results};}
     function stakeForDD(picks,bank,target){if(!picks.length)return 0;let lo=0,hi=.20;for(let i=0;i<55;i++){const mid=(lo+hi)/2;const sim=simulate(picks,bank,mid);if(sim.maxDD<=target+1e-8)lo=mid;else hi=mid;}return lo;}
     window.runOddsBacktest=function(){
@@ -12432,10 +12499,10 @@ document.addEventListener('keydown', function(event) {
                 });
             });
             if(mode==='classic'){
-                try{localStorage.setItem('betags_a1_league_market_profitability_v1',JSON.stringify(leagueProfitability));}catch(e){console.warn('No se pudo guardar el análisis por liga/mercado:',e);}
+                try{BetagsStorageV8.setItem('betags_a1_league_market_profitability_v1',JSON.stringify(leagueProfitability));}catch(e){console.warn('No se pudo guardar el análisis por liga/mercado:',e);}
             }else{
                 rows.forEach(x=>{if(!x.insufficient)x.validatedLeagueCount=splitLeagueRows.filter(y=>y.key===x.key&&y.validated).length;});
-                try{localStorage.setItem(SPLIT_PROFIT_KEY,JSON.stringify(splitProfitability));}catch(e){console.warn('No se pudo guardar la validación 70/30:',e);}
+                try{BetagsStorageV8.setItem(SPLIT_PROFIT_KEY,JSON.stringify(splitProfitability));}catch(e){console.warn('No se pudo guardar la validación 70/30:',e);}
                 if(validationBody)validationBody.innerHTML=splitLeagueRows.map(x=>`<tr><td class="p-1 text-white">${esc(x.league)}</td><td class="p-1">${esc(x.label)}</td><td class="p-1 text-center">${x.trainCount}</td><td class="p-1 text-center">${x.trainAverageProbability==null?'—':x.trainAverageProbability.toFixed(1)+'% / '+x.trainHitRate.toFixed(1)+'% ('+(x.trainGap>=0?'+':'')+x.trainGap.toFixed(1)+' pp)'}</td><td class="p-1 text-center">${x.validCount}</td><td class="p-1 text-center">${x.validAverageProbability==null?'—':x.validAverageProbability.toFixed(1)+'% / '+x.validHitRate.toFixed(1)+'% ('+(x.validGap>=0?'+':'')+x.validGap.toFixed(1)+' pp)'}</td><td class="p-1 text-center ${x.validated?'text-emerald-300':'text-amber-300'} font-bold">${x.validated?'CONFIRMADA':(x.trainCount<minSample||x.validCount<minSample?'MUESTRA INSUFICIENTE':'NO CONFIRMADA')}</td></tr>`).join('')||'<tr><td colspan="7" class="p-2 text-center text-slate-500">No hay combinaciones liga/mercado que cumplan el criterio.</td></tr>';
                 if(validationPanel)validationPanel.classList.remove('hidden');
                 if(splitInfo){splitInfo.classList.remove('hidden');splitInfo.innerHTML=`<b>Separación cronológica:</b> ${fixtureSplit.train} partidos antiguos para entrenamiento (${(fixtureSplit.train/fixtureSplit.total*100).toFixed(1)}%) · ${fixtureSplit.validation} recientes para validación (${(fixtureSplit.validation/fixtureSplit.total*100).toFixed(1)}%). <b>Inicio de validación:</b> ${esc(fixtureSplit.cutoff||'—')}. Partidos sin fecha válida excluidos: ${fixtureSplit.undated}. Muestra mínima por rango y liga/mercado: ${minSample}. Criterio: acierto real ≥ probabilidad media original.`;
@@ -12456,7 +12523,7 @@ document.addEventListener('keydown', function(event) {
             status.innerHTML=`<b class="text-emerald-300">Análisis por probabilidades terminado.</b> ${rows.filter(x=>!x.insufficient).length}/${labels.length} mercados encontraron rangos con acierto real igual o superior a la probabilidad media. ${totalQualified} combinaciones liga/mercado cumplieron la muestra mínima. Se actualizaron ${updated} rangos para Partidos pendientes A1. Criterios: rangos mínimo/máximo individuales por mercado; no se utilizan cuotas.`;
         }catch(e){status.textContent=String(e.message||e);body.innerHTML='<tr><td colspan="9" class="p-3 text-center text-rose-300">No se pudo completar la búsqueda.</td></tr>';if(splitInfo)splitInfo.classList.add('hidden');if(validationPanel)validationPanel.classList.add('hidden');}
     };
-    window.clearOddsBacktestData=function(){if(!confirm('¿Borrar todas las cuotas pegadas y los resultados de este Backtesting A1? No se borrará ningún otro dato de BETAGS.'))return;try{localStorage.removeItem(STORAGE_KEY);localStorage.removeItem('betags_a1_league_market_profitability_v1');localStorage.removeItem('betags_a1_league_market_profitability_70_30_v1');}catch(e){}if($('oddsBacktestPaste'))$('oddsBacktestPaste').value='';$('oddsBacktestStatus').classList.add('hidden');$('oddsBacktestSummary').classList.add('hidden');$('oddsBacktestKpis').innerHTML='';$('oddsBacktestEvRangesBody').innerHTML='';$('oddsBacktestLeaguesBody').innerHTML='';if($('oddsBacktestLeagueFilter'))$('oddsBacktestLeagueFilter').innerHTML='<option value="all">Todas las ligas</option>'; $('oddsBacktestPicksBody').innerHTML='';$('oddsBacktestMatchesBody').innerHTML='';$('oddsBacktestOptimizerBody').innerHTML='<tr><td colspan="9" class="p-3 text-center text-slate-500">Ejecuta primero el backtesting.</td></tr>';if($('oddsBacktestOptimizerStatus'))$('oddsBacktestOptimizerStatus').classList.add('hidden');lastOddsBacktest=null;lastOddsOptimizationData=null;updateBadge();if(typeof showToast==='function')showToast('Datos del Backtesting A1 eliminados.');};
+    window.clearOddsBacktestData=function(){if(!confirm('¿Borrar todas las cuotas pegadas y los resultados de este Backtesting A1? No se borrará ningún otro dato de BETAGS.'))return;try{BetagsStorageV8.removeItem(STORAGE_KEY);BetagsStorageV8.removeItem('betags_a1_league_market_profitability_v1');BetagsStorageV8.removeItem('betags_a1_league_market_profitability_70_30_v1');}catch(e){}if($('oddsBacktestPaste'))$('oddsBacktestPaste').value='';$('oddsBacktestStatus').classList.add('hidden');$('oddsBacktestSummary').classList.add('hidden');$('oddsBacktestKpis').innerHTML='';$('oddsBacktestEvRangesBody').innerHTML='';$('oddsBacktestLeaguesBody').innerHTML='';if($('oddsBacktestLeagueFilter'))$('oddsBacktestLeagueFilter').innerHTML='<option value="all">Todas las ligas</option>'; $('oddsBacktestPicksBody').innerHTML='';$('oddsBacktestMatchesBody').innerHTML='';$('oddsBacktestOptimizerBody').innerHTML='<tr><td colspan="9" class="p-3 text-center text-slate-500">Ejecuta primero el backtesting.</td></tr>';if($('oddsBacktestOptimizerStatus'))$('oddsBacktestOptimizerStatus').classList.add('hidden');lastOddsBacktest=null;lastOddsOptimizationData=null;updateBadge();if(typeof showToast==='function')showToast('Datos del Backtesting A1 eliminados.');};
 })();
 </script>
 
@@ -12581,7 +12648,7 @@ document.addEventListener('keydown', function(event) {
  function records(){return owner()&&typeof modelPredictionRecords!=='undefined'&&Array.isArray(modelPredictionRecords)?modelPredictionRecords:[];}
  function pending(){return records().filter(r=>r.status==='PENDING'&&inputs(r)&&day(r.matchDate));}
  function storageKey(){const id=owner();if(!id)throw Error('Inicia sesión como administrador.');return 'betags_adaptive_lab_v2_snapshots_'+id;}
- function ledger(){if(!owner())return [];const raw=localStorage.getItem(storageKey());if(!raw)return [];const a=JSON.parse(raw);if(!Array.isArray(a))throw Error('Copia experimental inválida; no se sobrescribirá.');return a;}
+ function ledger(){if(!owner())return [];const raw=BetagsStorageV8.getItem(storageKey());if(!raw)return [];const a=JSON.parse(raw);if(!Array.isArray(a))throw Error('Copia experimental inválida; no se sobrescribirá.');return a;}
  function clearPrediction(){last=null;el('Freeze').disabled=true;el('Prediction').innerHTML='';text('FreezeStatus','');}
  function invalidate(msg){run=null;clearPrediction();el('Metrics').innerHTML='';el('Details').innerHTML='';text('Status',msg||'Entrena el modelo para comparar. M1 está disponible sin entrenamiento.');}
  function populate(){const ls=[...new Set(records().map(r=>r.league).filter(Boolean))].sort();el('League').replaceChildren(new Option('Todas las ligas',''),...ls.map(l=>new Option(l,l)));el('Target').replaceChildren(new Option('Introducción manual',''),...pending().map(r=>new Option(`${r.matchDate} · ${r.league} · ${r.home} vs ${r.away}`,String(r.id))));el('Cutoff').value=localDay();el('Cutoff').max=localDay();el('Train').disabled=!owner();el('Export').disabled=!owner();text('Match','');invalidate(owner()?`${records().length} registros A1 cargados. El filtro de liga es opcional; no es una variable del modelo.`:'Sin sesión de administrador: puedes calcular M1. Entrenamiento A1 no disponible.');renderLedger();}
@@ -12598,7 +12665,7 @@ document.addEventListener('keydown', function(event) {
  function open(){ownerAtOpen=owner();el('Modal').classList.remove('hidden');populate();if(poll)clearInterval(poll);poll=setInterval(()=>{if(ownerAtOpen!==owner()){close();}},500);el('Close').focus();}
  function close(){el('Modal').classList.add('hidden');if(poll)clearInterval(poll);poll=null;run=null;last=null;['Metrics','Details','Prediction','Ledger','Status','Match','FreezeStatus'].forEach(s=>text(s,''));el('Target').replaceChildren(new Option('Introducción manual',''));el('League').replaceChildren(new Option('Todas las ligas',''));}
  function doTrain(){invalidate('');try{if(!owner())throw Error('Acceso A1 reservado al administrador.');const cutoff=day(el('Cutoff').value),target=selected(),league=el('League').value;if(!cutoff||cutoff>localDay()||target&&cutoff>target.matchDate)throw Error('La fecha límite debe ser válida y no posterior al partido ni a hoy.');const rows=recordRows(records(),cutoff,league);run={...train(rows),cutoff,league};text('Status',`${rows.length} válidos · ${run.counts.join(' / ')} · Selección por validación: ${run.winner}. ${run.confirmed?'Mejora NLL en test frente a M1; requiere seguimiento prospectivo.':'Sin mejora confirmada; conservar original.'}`);renderRun();}catch(e){invalidate(e.message);}}
- function freeze(){try{const target=selected();if(!owner()||!run||!last||!target||last.targetId!==String(target.id)||target.matchDate<=localDay()||run.cutoff>target.matchDate||JSON.stringify(inputs(target))!==JSON.stringify(readX())||JSON.stringify(last.x)!==JSON.stringify(readX()))throw Error('Solo se guardan partidos futuros de A1 con datos intactos y entrenamiento vigente.');const rows=ledger();if(rows.some(r=>r.matchId===String(target.id)&&r.version===VERSION))throw Error('Ya existe una copia para este partido y versión; no se sobrescribe.');const s={version:VERSION,matchId:String(target.id),date:target.matchDate,match:`${target.home} vs ${target.away}`,league:target.league,savedAt:new Date().toISOString(),winner:run.winner,confirmed:run.confirmed,cutoff:run.cutoff,trainingLeague:run.league,trainingCounts:run.counts,inputs:last.x,models:run.models,predictions:last.all};localStorage.setItem(storageKey(),JSON.stringify([...rows,s]));text('FreezeStatus','Copia guardada de los cinco modelos. No se alteró A1.');el('Freeze').disabled=true;renderLedger();}catch(e){text('FreezeStatus',e.message);}}
+ function freeze(){try{const target=selected();if(!owner()||!run||!last||!target||last.targetId!==String(target.id)||target.matchDate<=localDay()||run.cutoff>target.matchDate||JSON.stringify(inputs(target))!==JSON.stringify(readX())||JSON.stringify(last.x)!==JSON.stringify(readX()))throw Error('Solo se guardan partidos futuros de A1 con datos intactos y entrenamiento vigente.');const rows=ledger();if(rows.some(r=>r.matchId===String(target.id)&&r.version===VERSION))throw Error('Ya existe una copia para este partido y versión; no se sobrescribe.');const s={version:VERSION,matchId:String(target.id),date:target.matchDate,match:`${target.home} vs ${target.away}`,league:target.league,savedAt:new Date().toISOString(),winner:run.winner,confirmed:run.confirmed,cutoff:run.cutoff,trainingLeague:run.league,trainingCounts:run.counts,inputs:last.x,models:run.models,predictions:last.all};BetagsStorageV8.setItem(storageKey(),JSON.stringify([...rows,s]));text('FreezeStatus','Copia guardada de los cinco modelos. No se alteró A1.');el('Freeze').disabled=true;renderLedger();}catch(e){text('FreezeStatus',e.message);}}
  function exportData(){try{if(!owner())throw Error('Inicia sesión como administrador.');const blob=new Blob([JSON.stringify({version:VERSION,run,snapshots:ledger()},null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='betags_adaptive_research.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(e){text('FreezeStatus',e.message);}}
  window.BetagsAdaptiveLab=Object.freeze({open,close});
  el('Close').addEventListener('click',close);el('Train').addEventListener('click',doTrain);el('Target').addEventListener('change',onTarget);el('Cutoff').addEventListener('change',()=>invalidate('Fecha modificada. Entrena de nuevo.'));el('League').addEventListener('change',()=>invalidate('Liga modificada. Entrena de nuevo.'));el('Predict').addEventListener('click',predictUI);el('Mode').addEventListener('change',predictUI);el('Freeze').addEventListener('click',freeze);el('Export').addEventListener('click',exportData);
@@ -12662,7 +12729,7 @@ document.addEventListener('keydown', function(event) {
  'use strict';
  const core=root.BetagsCalibrationV7Core,math=root.BetagsAdaptiveMath,$=id=>document.getElementById(id),choice=$('betagsCalModeV7'),status=$('betagsCalStatusV7'),report=$('betagsCalReportV7');
  let cache=null,lastOwner=null;const owner=()=>String(typeof currentUser!=='undefined'&&currentUser?.id||'guest'),today=()=>{const d=new Date();return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);};
- function preference(){const o=owner();if(o!==lastOwner){lastOwner=o;cache=null;report.textContent='';$('betagsCalHistoryV7').textContent='';status.textContent='V7: historial de la sesión actual pendiente de evaluación.';try{choice.value=localStorage.getItem('betags_cal_v7_'+o)==='OFF'?'OFF':'AUTO';}catch{choice.value='AUTO';}}return choice.value;}
+ function preference(){const o=owner();if(o!==lastOwner){lastOwner=o;cache=null;report.textContent='';$('betagsCalHistoryV7').textContent='';status.textContent='V7: historial de la sesión actual pendiente de evaluación.';try{choice.value=BetagsStorageV8.getItem('betags_cal_v7_'+o)==='OFF'?'OFF':'AUTO';}catch{choice.value='AUTO';}}return choice.value;}
  function fmt(x){return Number.isFinite(x)?x.toFixed(4):'—';}
  function render(r){const table=(headers,rows)=>'<div class="overflow-x-auto"><table class="w-full text-[10px] text-left"><thead><tr>'+headers.map(h=>'<th class="p-1 text-slate-400">'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.map(a=>'<tr class="border-t border-slate-800">'+a.map(x=>'<td class="p-1 whitespace-nowrap">'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
   status.textContent='Bloques ajuste / calibración OOF / validación / test: '+r.counts.join(' / ')+'. Candidato: '+(r.candidate||'ninguno')+'. '+(r.autoConfirmed?'Candidato V7 supera controles internos; AUTO comprueba también el respaldo V5.':'Sin confirmación AUTO; se conserva V5.');
@@ -12686,7 +12753,7 @@ document.addEventListener('keydown', function(event) {
  $('betagsCalHistoryBtnV7').addEventListener('click',history);
  // Clear account-specific report and in-memory training on session changes.
  setInterval(()=>{if(owner()!==lastOwner)preference();},1000);
- choice.addEventListener('change',()=>{try{localStorage.setItem('betags_cal_v7_'+owner(),choice.value);}catch{}$('betagsEngineRefreshV3').click();});$('betagsCalTrainV7').addEventListener('click',()=>{cache=null;report.textContent='';status.textContent='Evaluando historial…';setTimeout(()=>{try{$('betagsEngineRefreshV3').click();get();}catch(e){status.textContent=e.message;}},20);});
+ choice.addEventListener('change',()=>{try{BetagsStorageV8.setItem('betags_cal_v7_'+owner(),choice.value);}catch{}$('betagsEngineRefreshV3').click();});$('betagsCalTrainV7').addEventListener('click',()=>{cache=null;report.textContent='';status.textContent='Evaluando historial…';setTimeout(()=>{try{$('betagsEngineRefreshV3').click();get();}catch(e){status.textContent=e.message;}},20);});
  root.BetagsCalibrationV7=Object.freeze({resolve,reset:()=>{cache=null;},get,preference});preference();
 })(window);
 
@@ -12702,7 +12769,7 @@ document.addEventListener('keydown', function(event) {
  const today=()=>{const d=new Date();return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);};
  const owner=()=>typeof currentUser!=='undefined'&&currentUser?.id?String(currentUser.id):'guest';
  const admin=()=>typeof isArea1Admin==='function'&&isArea1Admin();
- function mode(){const id=owner();if(id!==ownerLast){ownerLast=id;cache=null;let v='AUTO';try{v=localStorage.getItem(keyPrefix+id)||'AUTO';}catch{}select.value=modes.includes(v)?v:'AUTO';}return select.value||'AUTO';}
+ function mode(){const id=owner();if(id!==ownerLast){ownerLast=id;cache=null;let v='AUTO';try{v=BetagsStorageV8.getItem(keyPrefix+id)||'AUTO';}catch{}select.value=modes.includes(v)?v:'AUTO';}return select.value||'AUTO';}
  function legacy(reason){return {adaptive:false,reason};}
  function heuristic(h,a){const t=h+a,d=Math.abs(h-a);return t<2.2&&d<.4?-.12:t<=2.6&&d<=.8?-.06:t>3.2||d>1.2?0:-.03;}
  function legacyMetrics(rows){const totals={nll:0,brier1x2:0,brierOver:0,brierBtts:0};for(const row of rows){const m=math.base(),[h,a]=math.lambdas(row.x,m);const v=math.evaluate([row],{...m,rho:heuristic(h,a)});Object.keys(totals).forEach(k=>totals[k]+=v[k]);}Object.keys(totals).forEach(k=>totals[k]/=rows.length);return totals;}
@@ -12738,7 +12805,7 @@ document.addEventListener('keydown', function(event) {
   // Una vista previa anterior no debe guardarse con un modelo diferente sin revisarla.
   if(typeof modelPredictionPreviewRows!=='undefined'&&modelPredictionPreviewRows.length){modelPredictionPreviewRows=[];const save=$('saveModelPredictionBatchBtn'),preview=$('modelPredictionPreview'),st=$('modelPredictionParseStatus');if(save)save.disabled=true;if(preview)preview.classList.add('hidden');if(st)st.textContent='Modelo cambiado. Revisa nuevamente el lote antes de guardar.';}}
  window.BetagsEngineV3=Object.freeze({resolve,renderStatus,rhoUI,applyNewA1,isNew,frozenMarkets,frozenMatrix,parlayCompatible,training,matrixFor,legacyRho:()=>previousManualRho,diagnostics:()=>({trainingRuns:stats.trainingRuns,cacheHits:stats.cacheHits,failedRuns:stats.failedRuns,cacheState:cache?(cache.error?'respaldo':'entrenado'):'sin caché'})});
- mode();select.addEventListener('change',()=>{try{localStorage.setItem(keyPrefix+owner(),select.value);}catch{}refresh();});$('betagsEngineRefreshV3').addEventListener('click',()=>refresh(true));
+ mode();select.addEventListener('change',()=>{try{BetagsStorageV8.setItem(keyPrefix+owner(),select.value);}catch{}refresh();});$('betagsEngineRefreshV3').addEventListener('click',()=>refresh(true));
  // Actualiza preferencia tras login/logout sin acceder a datos de otra cuenta.
  setInterval(()=>{if(owner()!==ownerLast){mode();renderStatus(legacy('Sesión actualizada. Calcula un partido o actualiza el modelo.'));}},1000);
 })();
@@ -12756,7 +12823,7 @@ document.addEventListener('keydown', function(event) {
   probe('Motor y laboratorio',()=>!!window.BetagsEngineV3&&!!window.BetagsAdaptiveLab);
   probe('Chart.js',()=>typeof window.Chart==='function');
   probe('SDK Supabase',()=>typeof window.supabase?.createClient==='function');
-  probe('Almacenamiento local (lectura)',()=>{localStorage.getItem('betags_v4_diagnostics_probe');return true;});
+  probe('Almacenamiento local (lectura)',()=>{BetagsStorageV8.getItem('betags_v4_diagnostics_probe');return true;});
   const d=window.BetagsEngineV3?.diagnostics?.();
   if(d)tests.push('Caché del motor: '+d.cacheState,'Entrenamientos en esta sesión: '+d.trainingRuns,'Reutilizaciones: '+d.cacheHits,'Entrenamientos fallidos: '+d.failedRuns);
   tests.push('No verifica la red, RLS ni la base de producción.');output.textContent=tests.join('\n');
@@ -12772,5 +12839,6 @@ document.addEventListener('keydown', function(event) {
       <button type="button" onclick="document.querySelector('#sec-results > details').open=true;scrollToSection('sec-results')"><i class="fa-solid fa-chart-column" aria-hidden="true"></i><span>Mercados</span></button>
       <button type="button" onclick="toggleTrackerModal(true)"><i class="fa-solid fa-book-open" aria-hidden="true"></i><span>Bitácora</span></button>
     </nav>
+<div id="betagsStorageV8Gate" hidden style="position:fixed;inset:0;z-index:99999;background:#080e19f5;color:#e2e8f0;padding:24px;overflow:auto"><div style="max-width:480px;margin:12vh auto;border:1px solid #334155;border-radius:20px;padding:24px;background:#121826"><h2 style="font-weight:900;color:#6ee7b7;font-size:18px">BETAGS · Protección de memoria</h2><p id="betagsStorageV8GateText" role="alert" style="margin:16px 0;overflow-wrap:anywhere">Preparando memoria local…</p><p style="font-size:13px;margin-bottom:16px">Si hay un error, exporta una copia de tus datos antes de recargar. No borres los datos de Safari. Cierra otras pestañas de BETAGS.</p><button type="button" onclick="BetagsStorageV8.exportBackup()" style="background:#065f46;padding:12px;border-radius:10px;margin:4px">Exportar respaldo</button><button type="button" onclick="location.reload()" style="background:#334155;padding:12px;border-radius:10px;margin:4px">Recargar</button></div></div>
 </body>
 </html>
