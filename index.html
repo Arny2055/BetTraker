@@ -9498,6 +9498,63 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             if (filter === 'red') return label === 'Poor';
             return true;
         }
+        // Cuotas de casa por partido: almacenamiento local independiente del historial A1.
+        const A1_PENDING_BOOK_ODDS_KEY = 'betags_a1_pending_book_odds_v1';
+        function getA1PendingBookOddsStore() {
+            try { const value = JSON.parse(localStorage.getItem(A1_PENDING_BOOK_ODDS_KEY) || '{}'); return value && typeof value === 'object' && !Array.isArray(value) ? value : {}; }
+            catch (e) { return {}; }
+        }
+        function saveA1PendingBookOdds(matchId, rawText) {
+            const store = getA1PendingBookOddsStore();
+            if (String(rawText || '').trim()) store[String(matchId)] = String(rawText);
+            else delete store[String(matchId)];
+            try { localStorage.setItem(A1_PENDING_BOOK_ODDS_KEY, JSON.stringify(store)); }
+            catch (e) { console.warn('No se pudieron guardar las cuotas A1:', e); }
+            renderA1PendingOddsAnalysis(matchId);
+        }
+        function parseA1PendingBookOdds(rawText) {
+            const text = String(rawText || '').replace(/,/g, '.');
+            const parsed = {homeWin:null,draw:null,awayWin:null,over25:null,under25:null,bttsYes:null,bttsNo:null};
+            const patterns = [
+                ['homeWin',/(?:^|\s)1\s*[:=@-]?\s*(\d+(?:\.\d+)?)/i],
+                ['draw',/(?:^|\s)X\s*[:=@-]?\s*(\d+(?:\.\d+)?)/i],
+                ['awayWin',/(?:^|\s)2\s*[:=@-]?\s*(\d+(?:\.\d+)?)/i],
+                ['over25',/(?:\+\s*2\.?5|over\s*2\.?5)\s*[:=@-]?\s*(\d+(?:\.\d+)?)/i],
+                ['under25',/(?:-\s*2\.?5|under\s*2\.?5)\s*[:=@-]?\s*(\d+(?:\.\d+)?)/i],
+                ['bttsYes',/(?:si|sí|yes)\s*[:=@-]?\s*(\d+(?:\.\d+)?)/i],
+                ['bttsNo',/(?:no)\s*[:=@-]?\s*(\d+(?:\.\d+)?)/i]
+            ];
+            patterns.forEach(([key,re]) => { const match=text.match(re); if(match){const n=Number(match[1]);if(Number.isFinite(n)&&n>1)parsed[key]=n;} });
+            return parsed;
+        }
+        function buildA1PendingOddsMarket(marketName, keys, labels, odds, modelProbabilities) {
+            const available = keys.map((key,i)=>({key,label:labels[i],odds:odds[key],model:modelProbabilities[key]})).filter(x=>Number.isFinite(x.odds)&&x.odds>1);
+            if (available.length !== keys.length) return `<div class="mt-2 rounded-lg border border-slate-800 bg-slate-950/60 p-2"><b class="text-[8px] text-slate-300">${marketName}</b><p class="text-[7px] text-slate-500 mt-1">Completa todas las cuotas de este mercado para calcular el overround.</p></div>`;
+            const raw = available.map(x=>1/x.odds), sum=raw.reduce((a,b)=>a+b,0), overround=(sum-1)*100;
+            const rows=available.map((x,i)=>{
+                const normalized=raw[i]/sum, normalizedOdds=1/normalized, model=Number(x.model), ev=(model*x.odds-1)*100, normalizedGap=(normalized-model)*100;
+                const value=ev>0.000001;
+                return `<div class="grid grid-cols-5 gap-1 items-center border-t border-slate-800/80 py-1.5 text-[7px]"><b class="text-slate-200">${x.label}</b><span class="text-center text-slate-300">${x.odds.toFixed(2)}</span><span class="text-center text-cyan-200">${(normalized*100).toFixed(2)}%</span><span class="text-center ${normalizedGap>=0?'text-rose-300':'text-emerald-300'}">${normalizedGap>=0?'+':''}${normalizedGap.toFixed(2)} pp</span><span class="text-center font-black ${value?'text-emerald-300':'text-rose-300'}">${ev>=0?'+':''}${ev.toFixed(2)}% ${value?'VALOR':'SIN VALOR'}</span></div><div class="text-[6px] text-slate-500 -mt-1 mb-1">BETAGS ${Number.isFinite(model)?(model*100).toFixed(2)+'%':'—'} · Cuota normalizada ${normalizedOdds.toFixed(2)} · Margen retirado ${(raw[i]-normalized)*100>=0?'+':''}${((raw[i]-normalized)*100).toFixed(2)} pp</div>`;
+            }).join('');
+            return `<div class="mt-2 rounded-lg border border-slate-800 bg-slate-950/60 p-2"><div class="flex items-center justify-between gap-2"><b class="text-[8px] text-slate-200">${marketName}</b><span class="text-[8px] font-black ${overround>0?'text-amber-300':'text-emerald-300'}">OVERROUND ${overround>=0?'+':''}${overround.toFixed(2)}%</span></div><div class="grid grid-cols-5 gap-1 text-[6px] text-slate-500 mt-2 pb-1"><span>Selección</span><span class="text-center">Cuota</span><span class="text-center">Normalizada</span><span class="text-center">Vs BETAGS</span><span class="text-center">EV real</span></div>${rows}<p class="text-[6px] text-slate-500 mt-1">Normalización proporcional del margen. EV real = probabilidad calibrada BETAGS × cuota ofrecida − 1.</p></div>`;
+        }
+        function renderA1PendingOddsAnalysis(matchId) {
+            const output=document.getElementById('a1-book-odds-result-'+String(matchId));
+            const input=document.getElementById('a1-book-odds-'+String(matchId));
+            if(!output||!input)return;
+            const parsed=parseA1PendingBookOdds(input.value);
+            const record=(Array.isArray(modelPredictionRecords)?modelPredictionRecords:[]).find(x=>String(x.id)===String(matchId));
+            if(!record){output.innerHTML='';return;}
+            const history=getA1PendingReliabilityHistoryCache();
+            const markets=getA1PendingGeometricMarkets(record,history);
+            if(!markets||!markets.calibration){output.innerHTML='<p class="text-[7px] text-rose-300">No se pudieron obtener las probabilidades calibradas de BETAGS.</p>';return;}
+            const model={}; Object.keys(parsed).forEach(key=>{const c=markets.calibration[key];model[key]=c&&Number.isFinite(Number(c.probability))?Number(c.probability):c&&Number.isFinite(Number(c.calibratedProbability))?Number(c.calibratedProbability):Number(markets[key]);});
+            output.innerHTML=[
+                buildA1PendingOddsMarket('🎯 1X2',['homeWin','draw','awayWin'],['1 Local','X Empate','2 Visitante'],parsed,model),
+                buildA1PendingOddsMarket('🎯 NÚMERO DE GOLES',['over25','under25'],['+2.5 Over','-2.5 Under'],parsed,model),
+                buildA1PendingOddsMarket('🎯 AMBOS MARCAN',['bttsYes','bttsNo'],['Sí','No'],parsed,model)
+            ].join('');
+        }
         function renderA1PendingMarkets() {
             loadA1PendingOddsTargets();
             const gapFilterEl = document.getElementById('a1PendingLeagueGapFilter');
@@ -9637,6 +9694,14 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                             <summary class="cursor-pointer list-none flex items-center justify-between gap-2 px-3 py-3 bg-slate-900/70"><span class="min-w-0"><b class="block text-[10px] text-white break-words">${matchName}</b><span class="block text-[8px] text-slate-500">${dateLine} · λ ${m.lambdaHome.toFixed(2)} / ${m.lambdaAway.toFixed(2)}</span><span class="inline-block mt-1">${matchLeagueGapBadge.html}</span><span class="block text-[8px] text-cyan-200 mt-1">PULSAR PARA DESPLEGAR MERCADOS</span></span><i class="fa-solid fa-chevron-down text-cyan-200"></i></summary>
                             <div class="p-2.5"><article class="rounded-xl border border-slate-700/70 bg-slate-950/55 p-2.5">
                             <div class="flex items-start justify-between gap-2 mb-2"><div class="min-w-0"><b class="block text-[10px] text-white break-words">${matchName}</b><span class="text-[8px] text-slate-500">${dateLine}</span></div><span class="shrink-0 text-[8px] font-black text-cyan-200">λ ${m.lambdaHome.toFixed(2)} / ${m.lambdaAway.toFixed(2)}</span></div>
+                            <details class="mb-2 rounded-lg border border-amber-500/30 bg-amber-950/10 overflow-hidden" open>
+                                <summary class="cursor-pointer list-none px-2.5 py-2 text-[8px] font-black text-amber-200 flex items-center justify-between gap-2"><span><i class="fa-solid fa-chart-line mr-1.5"></i>CUOTAS DE LA CASA · DETECTOR DE OVERROUND Y VALOR</span><i class="fa-solid fa-chevron-down"></i></summary>
+                                <div class="p-2 space-y-2 border-t border-amber-500/20">
+                                    <p class="text-[7px] leading-relaxed text-slate-400">Pega las cuotas con sus etiquetas. BETAGS las separa por mercado, calcula el overround de cada mercado, normaliza las probabilidades y compara el EV real con las probabilidades calibradas.</p>
+                                    <textarea id="a1-book-odds-${matchId}" oninput="saveA1PendingBookOdds('${matchId}',this.value)" rows="5" placeholder="Cuotas:🎯 1X2&#10;1 2.55  X 3.75  2 2.45&#10;&#10;🎯 Número de goles&#10;+2.5 1.61  -2.5 2.25&#10;&#10;🎯 Ambos equipos marcan&#10;SI 1.57  NO 2.25" class="w-full min-h-[110px] resize-y rounded-lg border border-slate-700 bg-slate-950/90 text-[8px] text-slate-100 p-2 leading-relaxed">${esc(getA1PendingBookOddsStore()[record.id] || '')}</textarea>
+                                    <div id="a1-book-odds-result-${matchId}" class="space-y-1"><p class="text-[7px] text-slate-500">Pega las cuotas para calcular los márgenes y el valor.</p></div>
+                                </div>
+                            </details>
                             <div class="mb-2 rounded-lg border border-slate-800 bg-slate-900/50 p-2"><div class="text-[8px] uppercase tracking-wide text-cyan-200 font-black mb-1.5"><i class="fa-solid fa-fire mr-1"></i>RACHAS RECIENTES · BITÁCORA A1</div><div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">${streakLine(record.home,homeStreak)}${streakLine(record.away,awayStreak)}</div></div>
                             <details class="mb-2 rounded-lg border border-indigo-500/30 bg-indigo-950/15 overflow-hidden">
                                 <summary class="cursor-pointer list-none px-2.5 py-2 text-[8px] font-black text-indigo-200 flex items-center justify-between gap-2"><span><i class="fa-solid fa-file-lines mr-1.5"></i>CONTEXTO ESTADÍSTICO · ${esc(record.home || 'Local')} / ${esc(record.away || 'Visitante')}</span><i class="fa-solid fa-chevron-down"></i></summary>
@@ -9669,6 +9734,10 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                     }).join('')}</div>
                 </details>`;
             }).join('');
+            root.querySelectorAll('textarea[id^="a1-book-odds-"]').forEach(field => {
+                const matchId = field.id.slice('a1-book-odds-'.length);
+                if (field.value.trim()) renderA1PendingOddsAnalysis(matchId);
+            });
             // Comportamiento acordeón por liga: al abrir un partido, cierra los demás
             // partidos de esa misma liga. No afecta a otras ligas ni a los subpaneles.
             root.querySelectorAll('details.a1-pending-match').forEach(matchDetails => {
