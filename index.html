@@ -9527,16 +9527,31 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             patterns.forEach(([key,re]) => { const match=text.match(re); if(match){const n=Number(match[1]);if(Number.isFinite(n)&&n>1)parsed[key]=n;} });
             return parsed;
         }
-        function buildA1PendingOddsMarket(marketName, keys, labels, odds, modelProbabilities) {
-            const available = keys.map((key,i)=>({key,label:labels[i],odds:odds[key],model:modelProbabilities[key]})).filter(x=>Number.isFinite(x.odds)&&x.odds>1);
+        function buildA1PendingOddsMarket(marketName, keys, labels, odds, modelProbabilities, originalProbabilities) {
+            const available = keys.map((key,i)=>({
+                key,label:labels[i],odds:odds[key],
+                model:modelProbabilities[key],
+                original:originalProbabilities[key]
+            })).filter(x=>Number.isFinite(x.odds)&&x.odds>1);
             if (available.length !== keys.length) return `<div class="mt-2 rounded-lg border border-slate-800 bg-slate-950/60 p-2"><b class="text-[8px] text-slate-300">${marketName}</b><p class="text-[7px] text-slate-500 mt-1">Completa todas las cuotas de este mercado para calcular el overround.</p></div>`;
             const raw = available.map(x=>1/x.odds), sum=raw.reduce((a,b)=>a+b,0), overround=(sum-1)*100;
             const rows=available.map((x,i)=>{
-                const normalized=raw[i]/sum, normalizedOdds=1/normalized, model=Number(x.model), ev=(model*x.odds-1)*100, normalizedGap=(normalized-model)*100;
-                const value=ev>0.000001;
-                return `<div class="grid grid-cols-5 gap-1 items-center border-t border-slate-800/80 py-1.5 text-[7px]"><b class="text-slate-200">${x.label}</b><span class="text-center text-slate-300">${x.odds.toFixed(2)}</span><span class="text-center text-cyan-200">${(normalized*100).toFixed(2)}%</span><span class="text-center ${normalizedGap>=0?'text-rose-300':'text-emerald-300'}">${normalizedGap>=0?'+':''}${normalizedGap.toFixed(2)} pp</span><span class="text-center font-black ${value?'text-emerald-300':'text-rose-300'}">${ev>=0?'+':''}${ev.toFixed(2)}% ${value?'VALOR':'SIN VALOR'}</span></div><div class="text-[6px] text-slate-500 -mt-1 mb-1">BETAGS ${Number.isFinite(model)?(model*100).toFixed(2)+'%':'—'} · Cuota normalizada ${normalizedOdds.toFixed(2)} · Margen retirado ${(raw[i]-normalized)*100>=0?'+':''}${((raw[i]-normalized)*100).toFixed(2)} pp</div>`;
+                const normalized=raw[i]/sum, normalizedOdds=1/normalized, model=Number(x.model);
+                // EV actual: conserva el cálculo previo con probabilidad calibrada.
+                const ev=(model*x.odds-1)*100;
+                // Indicadores comparativos antes y después de calibrar.
+                const originalProbability=Number(x.original);
+                const evOriginal=Number.isFinite(originalProbability)?(originalProbability*x.odds-1)*100:null;
+                const evCalibrated=(model*x.odds-1)*100;
+                const normalizedGap=(normalized-model)*100;
+                const value=ev>=0;
+                const evOriginalHtml=evOriginal===null
+                    ? '<span class="text-center text-slate-500">—</span>'
+                    : `<span class="text-center font-black ${evOriginal>=0?'text-emerald-300':'text-rose-300'}">${evOriginal>=0?'+':''}${evOriginal.toFixed(2)}%</span>`;
+                const evCalibratedHtml=`<span class="text-center font-black ${evCalibrated>=0?'text-emerald-300':'text-rose-300'}">${evCalibrated>=0?'+':''}${evCalibrated.toFixed(2)}%</span>`;
+                return `<div class="grid grid-cols-7 gap-1 items-center border-t border-slate-800/80 py-1.5 text-[7px]"><b class="text-slate-200">${x.label}</b><span class="text-center text-slate-300">${x.odds.toFixed(2)}</span><span class="text-center text-cyan-200">${(normalized*100).toFixed(2)}%</span><span class="text-center ${normalizedGap>=0?'text-rose-300':'text-emerald-300'}">${normalizedGap>=0?'+':''}${normalizedGap.toFixed(2)} pp</span><span class="text-center font-black ${value?'text-emerald-300':'text-rose-300'}">${ev>=0?'+':''}${ev.toFixed(2)}% ${value?'VALOR':'SIN VALOR'}</span>${evOriginalHtml}${evCalibratedHtml}</div><div class="text-[6px] text-slate-500 -mt-1 mb-1">BETAGS calibrada ${Number.isFinite(model)?(model*100).toFixed(2)+'%':'—'} · Original ${Number.isFinite(originalProbability)?(originalProbability*100).toFixed(2)+'%':'—'} · Cuota normalizada ${normalizedOdds.toFixed(2)} · Margen retirado ${(raw[i]-normalized)*100>=0?'+':''}${((raw[i]-normalized)*100).toFixed(2)} pp</div>`;
             }).join('');
-            return `<div class="mt-2 rounded-lg border border-slate-800 bg-slate-950/60 p-2"><div class="flex items-center justify-between gap-2"><b class="text-[8px] text-slate-200">${marketName}</b><span class="text-[8px] font-black ${overround>0?'text-amber-300':'text-emerald-300'}">OVERROUND ${overround>=0?'+':''}${overround.toFixed(2)}%</span></div><div class="grid grid-cols-5 gap-1 text-[6px] text-slate-500 mt-2 pb-1"><span>Selección</span><span class="text-center">Cuota</span><span class="text-center">Normalizada</span><span class="text-center">Vs BETAGS</span><span class="text-center">EV real</span></div>${rows}<p class="text-[6px] text-slate-500 mt-1">Normalización proporcional del margen. EV real = probabilidad calibrada BETAGS × cuota ofrecida − 1.</p></div>`;
+            return `<div class="mt-2 rounded-lg border border-slate-800 bg-slate-950/60 p-2"><div class="flex items-center justify-between gap-2"><b class="text-[8px] text-slate-200">${marketName}</b><span class="text-[8px] font-black ${overround>0?'text-amber-300':'text-emerald-300'}">OVERROUND ${overround>=0?'+':''}${overround.toFixed(2)}%</span></div><div class="grid grid-cols-7 gap-1 text-[6px] text-slate-500 mt-2 pb-1"><span>Selección</span><span class="text-center">Cuota</span><span class="text-center">Normalizada</span><span class="text-center">Vs BETAGS</span><span class="text-center">EV actual</span><span class="text-center">EV original</span><span class="text-center">EV calibrado</span></div>${rows}<p class="text-[6px] text-slate-500 mt-1">Normalización proporcional del margen. EV actual se conserva; EV original = probabilidad original BETAGS × cuota ofrecida − 1; EV calibrado = probabilidad calibrada BETAGS × cuota ofrecida − 1.</p></div>`;
         }
         function renderA1PendingOddsAnalysis(matchId) {
             const output=document.getElementById('a1-book-odds-result-'+String(matchId));
@@ -9549,10 +9564,11 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const markets=getA1PendingGeometricMarkets(record,history);
             if(!markets||!markets.calibration){output.innerHTML='<p class="text-[7px] text-rose-300">No se pudieron obtener las probabilidades calibradas de BETAGS.</p>';return;}
             const model={}; Object.keys(parsed).forEach(key=>{const c=markets.calibration[key];model[key]=c&&Number.isFinite(Number(c.probability))?Number(c.probability):c&&Number.isFinite(Number(c.calibratedProbability))?Number(c.calibratedProbability):Number(markets[key]);});
+            const originalProbabilities = markets.original && typeof markets.original === 'object' ? markets.original : markets;
             output.innerHTML=[
-                buildA1PendingOddsMarket('🎯 1X2',['homeWin','draw','awayWin'],['1 Local','X Empate','2 Visitante'],parsed,model),
-                buildA1PendingOddsMarket('🎯 NÚMERO DE GOLES',['over25','under25'],['+2.5 Over','-2.5 Under'],parsed,model),
-                buildA1PendingOddsMarket('🎯 AMBOS MARCAN',['bttsYes','bttsNo'],['Sí','No'],parsed,model)
+                buildA1PendingOddsMarket('🎯 1X2',['homeWin','draw','awayWin'],['1 Local','X Empate','2 Visitante'],parsed,model,originalProbabilities),
+                buildA1PendingOddsMarket('🎯 NÚMERO DE GOLES',['over25','under25'],['+2.5 Over','-2.5 Under'],parsed,model,originalProbabilities),
+                buildA1PendingOddsMarket('🎯 AMBOS MARCAN',['bttsYes','bttsNo'],['Sí','No'],parsed,model,originalProbabilities)
             ].join('');
         }
         function renderA1PendingMarkets() {
