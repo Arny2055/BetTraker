@@ -2455,7 +2455,7 @@ GP W D L GF GA GD Pts PPG
                 const result = await response.json();
                 if (!sameUser()) { message('La sesión cambió. Vuelve a realizar la prueba.', 'error'); return; }
                 if (result?.ok === true && result.version === '1.1' && result.authenticated === true && result.authorized === true && result.api_key_configured === true && result.mode === 'diagnostic' && result.paid_requests_enabled === false) {
-                    message('HTTP 200 · Usuario autorizado · Clave configurada · Modo diagnóstico · Consultas de pago desactivadas. Aún no se ha validado la clave ante OpenAI.', 'ok');
+                    message('HTTP 200 · Usuario autorizado · Clave configurada · ' + (result.pilot_available === true ? 'Motor piloto disponible: ' + String(result.model || '') + '. Este diagnóstico no consume saldo.' : result.openai_verified === true ? 'OpenAI verificado · Consultas de pago desactivadas.' : 'Modo diagnóstico · Consultas de pago desactivadas. Aún no se ha validado la clave ante OpenAI.'), 'ok');
                 } else {
                     message('Respuesta inesperada. Comprueba que desplegaste el código de diagnóstico 1.1. No se interpretará como autorización confirmada.', 'error');
                 }
@@ -9511,6 +9511,50 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 'ESQUEMA JSON (rellena, conserva identidad exacta):',JSON.stringify(schema,null,2)
             ].join('\n\n');
         }
+        // API pilot · uses the same local card validator; never changes Poisson or registers a bet.
+        let betagsAiResearchBusy = false;
+        async function researchA1AIWithApi(matchId) {
+            const id=String(matchId), status=()=>document.getElementById('a1-ai-status-'+id);
+            const show=(text)=>{const el=status();if(el)el.textContent=text;};
+            if(betagsAiResearchBusy){show('Ya hay una investigación en curso.');return;}
+            if(!supabaseClient||!currentUser||!isArea1Admin()){show('Inicia sesión con la cuenta propietaria.');return;}
+            const owner=String(currentUser.id), sameUser=()=>!!currentUser&&String(currentUser.id)===owner&&isArea1Admin();
+            let data,ref;
+            try{
+                const record=modelPredictionRecords.find(x=>String(x.id)===id);
+                if(!record||record.status==='SETTLED')throw Error('El partido no está pendiente.');
+                data=getA1AIPartidoData(id);ref=a1AIReference(data,id);
+                if(!/^\d{4}-\d{2}-\d{2}$/.test(data.fecha)||!String(data.hora||'').trim())throw Error('Hace falta la fecha y hora de inicio.');
+                if(!data.selecciones.some(x=>Number.isFinite(x.cuota_casa)&&x.cuota_casa>1))throw Error('Introduce al menos una cuota real en A1.');
+            }catch(e){show(e.message||'Datos A1 incompletos.');return;}
+            if(!window.confirm('¿Investigar '+data.partido+' con GPT-6.2 Sol y búsqueda web? Esta consulta puede consumir saldo OpenAI aunque no devuelva selección o falle. Se enviarán datos del partido y su contexto, no tus apuestas ni el bankroll. Límite piloto: 5/día, 30/mes.'))return;
+            betagsAiResearchBusy=true;
+            const button=()=>document.getElementById('a1-ai-api-'+id);
+            if(button())button().disabled=true;
+            show('Investigando con GPT-6.2 Sol… No cierres la página ni repitas la consulta.');
+            const aborter=new AbortController(), timer=setTimeout(()=>aborter.abort(),135000);
+            try{
+                const {data:auth,error}=await supabaseClient.auth.getSession(), session=auth?.session;
+                if(!sameUser()||error||!session?.access_token||String(session.user?.id)!==owner)throw Error('Sesión no disponible o modificada.');
+                const response=await fetch(SUPABASE_URL+'/functions/v1/betags-intelligence',{
+                    method:'POST',headers:{'Authorization':'Bearer '+session.access_token,'apikey':SUPABASE_KEY,'Content-Type':'application/json'},
+                    body:JSON.stringify({action:'research',confirm_paid:true,reference:ref,data}),signal:aborter.signal,cache:'no-store',redirect:'error'
+                });
+                if(!sameUser())return;
+                const result=await response.json();if(!sameUser())return;
+                const cost=result?.usage?.estimated_usd;
+                const suffix=typeof cost==='number'&&Number.isFinite(cost)?' · Costo estimado: $'+cost.toFixed(4)+' USD.':'';
+                if(!response.ok||result?.ok!==true||!result.card)throw Error((result?.error||'El servidor aún no tiene el motor piloto activo (HTTP '+response.status+').')+suffix);
+                const record=modelPredictionRecords.find(x=>String(x.id)===id);
+                if(!record||record.status==='SETTLED'||a1AIReference(getA1AIPartidoData(id),id)!==ref)throw Error('El partido o sus cuotas cambiaron. No se guardó la respuesta.'+suffix);
+                validateA1AIPick(id,result.card);
+                const field=document.getElementById('a1-ai-json-'+id);
+                if(!field)throw Error('El panel cambió. No se guardó la respuesta.'+suffix);
+                field.value=JSON.stringify(result.card,null,2);
+                show('JSON recibido y validado. Revisa las fuentes y pulsa VALIDAR Y GUARDAR TARJETA IA.'+suffix+(result.usage_saved===false?' No se confirmó el registro del consumo.':''));
+            }catch(e){if(sameUser())show(e?.name==='AbortError'?'Tiempo de espera agotado. Puede haber consumo. No se reintentó automáticamente.':String(e?.message||'Error de investigación. Puede haber consumo.'));}
+            finally{clearTimeout(timer);betagsAiResearchBusy=false;if(button())button().disabled=false;}
+        }
         function generateA1AIPrompt(matchId) {
             try {
                 const field = document.getElementById('a1-ai-prompt-' + String(matchId));
@@ -10037,6 +10081,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                                         <button type="button" onclick="generateA1AIPrompt('${matchId}')" class="rounded-lg border border-violet-400/40 bg-violet-500/15 text-violet-100 text-[8px] font-black py-2">GENERAR PROMPT</button>
                                         <button type="button" onclick="copyA1AIPrompt('${matchId}')" class="rounded-lg border border-slate-600 bg-slate-800/70 text-slate-100 text-[8px] font-black py-2">COPIAR PROMPT</button>
                                     </div>
+                                    <button type="button" id="a1-ai-api-${matchId}" onclick="researchA1AIWithApi('${matchId}')" class="w-full rounded-lg border border-violet-400/50 bg-violet-600/30 text-violet-100 text-[9px] font-black py-3 disabled:opacity-40"><i class="fa-solid fa-brain mr-1"></i>INVESTIGAR CON IA · GPT-6.2 SOL</button>
+                                    <p class="text-[8px] text-slate-400">API de pago · confirmación obligatoria · consulta web · revisa el JSON antes de guardar. El método manual permanece disponible.</p>
                                     <label class="block text-[7px] text-slate-400 font-bold">PROMPT PARA LA IA</label>
                                     <textarea id="a1-ai-prompt-${matchId}" rows="5" readonly placeholder="Pulsa Generar prompt..." class="w-full min-h-[90px] resize-y rounded-lg border border-slate-700 bg-slate-950/90 text-[8px] text-slate-200 p-2 leading-relaxed"></textarea>
                                     <label class="block text-[7px] text-slate-400 font-bold">RESPUESTA JSON DE LA IA</label>
