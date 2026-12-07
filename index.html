@@ -9531,7 +9531,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         function renderA1PendingLeagueSelector(availableLeagues) {
             const selector = document.getElementById('a1PendingLeagueSelector');
             if (!selector) return;
-            const leagues = Array.from(new Set((availableLeagues || []).map(x => String(x || 'Sin competición')))).sort((a,b)=>a.localeCompare(b));
+            const leagues = Array.from(new Set((availableLeagues || []).map(x => String(x || 'Sin competición')))).sort((a,b)=>getA1PendingLeagueDisplayName(a).localeCompare(getA1PendingLeagueDisplayName(b), 'es') || a.localeCompare(b));
             let selected = loadA1PendingSelectedLeagues();
             // Primera visita: todas las ligas detectadas quedan seleccionadas.
             if (selected === null) {
@@ -9547,9 +9547,10 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             selector.innerHTML = leagues.map(league => {
                 const key = normalizeA1BacktestLeague(league);
                 const checked = selected.includes(key);
+                const displayName = getA1PendingLeagueDisplayName(league);
                 return `<label class="flex items-center gap-2 rounded-lg border ${checked ? 'border-amber-500/35 bg-amber-500/10' : 'border-slate-800 bg-slate-900/60'} px-2.5 py-2 cursor-pointer">
                     <input type="checkbox" class="accent-amber-400 w-4 h-4 shrink-0" data-a1-league="${esc(league)}" ${checked ? 'checked' : ''} onchange="toggleA1PendingLeague(this)">
-                    <span class="text-[9px] font-bold ${checked ? 'text-amber-100' : 'text-slate-400'} break-words">${esc(league)}</span>
+                    <span class="text-[9px] font-bold ${checked ? 'text-amber-100' : 'text-slate-400'} break-words" title="${esc(league)}">${esc(displayName)}</span>
                 </label>`;
             }).join('');
         }
@@ -10130,7 +10131,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const activeGapFilter = getA1PendingLeagueGapFilter();
             Array.from(groups.keys()).forEach(league => {
                 const matchesGap = a1LeagueGapMatchesFilter(league, leagueProfitabilityForFilter, activeGapFilter);
-                const matchesName = !normalizedLeagueQuery || normalizeA1PendingLeagueSearch(league).includes(normalizedLeagueQuery);
+                const matchesName = !normalizedLeagueQuery || normalizeA1PendingLeagueSearch(league).includes(normalizedLeagueQuery) || normalizeA1PendingLeagueSearch(getA1PendingLeagueDisplayName(league)).includes(normalizedLeagueQuery);
                 if (!matchesGap || !matchesName) groups.delete(league);
             });
             const visibleEligibleCount = Array.from(groups.values()).reduce((sum, items) => sum + items.length, 0);
