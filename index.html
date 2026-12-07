@@ -9524,13 +9524,32 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         // Metadata is attached only to the exact server response, not to pasted or edited JSON.
         const betagsAiPendingReportV881=new Map();
         const betagsAiReasonsV881=Object.freeze({candidate_valid:'Candidata experimental disponible',candidate_base:'Candidata experimental · base BETAGS conservada',no_candidate:'La IA no encontró candidata con evidencia y valor suficientes',evidence_insufficient:'Evidencia web insuficiente: dos dominios, una página inspeccionada y una fecha declarada son necesarios',model_unverified:'La IA no confirmó suficientemente el encuentro o la evidencia',cutoff:'La investigación terminó después del inicio registrado',candidate_invalid:'La candidata no superó los controles de probabilidad, cuota, EV o confianza'});
+        // Diagnostic-only snapshot. Limit size and render as escaped text, never as active HTML.
+        function betagsGeminiDiagnosticV886(value){
+            if(!value||typeof value!=='object'||Array.isArray(value)||value.diagnostic_version!==1)return null;
+            try{const text=JSON.stringify(value);return text.length<=30000?JSON.parse(text):null;}catch(_){return null;}
+        }
+        function betagsGeminiDiagnosticHtmlV886(d,safe){
+            d=betagsGeminiDiagnosticV886(d);
+            if(!d)return '<p class="text-[10px]">Diagnóstico ampliado no disponible para esta consulta anterior. No se puede recuperar retroactivamente.</p>';
+            const c=Array.isArray(d.candidates)?d.candidates[0]:null;
+            const n=v=>typeof v==='number'&&Number.isFinite(v)?String(v):'No informado';
+            const flag=v=>v===true?'Sí':v===false?'No':'No informado';
+            const rows=[['Revisión servidor',d.server_revision],['Etapa',d.stage],['HTTP Google',n(d.http_status)],['Finalización',c?.finish_reason||'No informada'],['Metadatos Google Search',flag(c?.grounding_present)],['Consultas crudas',n(c?.queries)],['Fuentes crudas',n(c?.chunks)],['Referencias crudas',n(c?.supports)],['Metadatos URL Context',flag(c?.url_context_present)],['URL recuperadas correctamente',n(c?.url_context_success)],['Tokens de herramientas',n(d.usage?.tool_prompt_tokens)],['Búsquedas tras normalizar',n(d.normalized?.searches)],['Fuentes tras normalizar',n(d.normalized?.source_urls)],['Dominios aceptados',n(d.filter?.domains)]];
+            return `<details class="mt-3 border border-slate-300 rounded-lg p-2 text-[10px]"><summary class="cursor-pointer font-black">GEMINI · DIAGNÓSTICO AVANZADO</summary><div class="mt-2 space-y-1">${rows.map(([a,b])=>`<div class="flex justify-between gap-2"><span>${safe(a)}</span><b class="break-all">${safe(b??'No informado')}</b></div>`).join('')}<p class="mt-2">Ausente no significa cero búsquedas facturadas. Metadatos estructurales, sin claves ni texto original del modelo.</p><textarea readonly rows="5" class="w-full rounded border border-slate-300 bg-white text-slate-900 p-2 font-mono text-[10px]" aria-label="JSON del diagnóstico Gemini">${safe(JSON.stringify(d,null,2))}</textarea><button type="button" onclick="copyBetagsGeminiDiagnosticV886(this)" class="w-full rounded bg-blue-800 text-white font-bold p-2">COPIAR DIAGNÓSTICO TÉCNICO</button></div></details>`;
+        }
+        async function copyBetagsGeminiDiagnosticV886(btn){
+            const field=btn.parentElement?.querySelector('textarea');if(!field)return;
+            try{if(navigator.clipboard&&window.isSecureContext)await navigator.clipboard.writeText(field.value);else{field.focus();field.select();field.setSelectionRange(0,field.value.length);if(!document.execCommand('copy'))throw Error('copy');}btn.textContent='DIAGNÓSTICO COPIADO';}
+            catch(_){field.focus();field.select();field.setSelectionRange(0,field.value.length);btn.textContent='SELECCIONA Y COPIA EL JSON';}
+        }
         function betagsAiReportV881(result){
             const r=result?.report,u=result?.usage;if(!r||!['1.2','1.3'].includes(r.revision)||!u)return null;
             const num=x=>typeof x==='number'&&Number.isFinite(x)&&x>=0?x:null;
             const evidence=(Array.isArray(r.evidence)?r.evidence:[]).slice(0,12).filter(x=>x&&['inspected','cited','retrieved'].includes(x.level)).map(x=>({url:String(x.url||'').slice(0,1500),level:x.level}));
             return {revision:r.revision,profile:String(r.profile||''),model:String(result.model||''),reason:Object.prototype.hasOwnProperty.call(betagsAiReasonsV881,r.reason)?r.reason:'no_candidate',
                 domains:num(r.domains),inspected_domains:num(r.inspected_domains),searches:num(r.searches),opened:num(r.opened),found:num(r.found),retrieved:num(r.retrieved),cited:num(r.cited),web_actions:num(r.web_actions),
-                input_tokens:num(u.input_tokens),output_tokens:num(u.output_tokens),cached_tokens:num(u.cached_tokens),estimated_usd:num(u.estimated_usd),elapsed_ms:num(u.elapsed_ms),usage_saved:result.usage_saved===true,evidence,provider:r.provider==='gemini'?'gemini':'openai',cost_scope:u.cost_scope==='tokens_only'?'tokens_only':'estimate',visible_search_extra_usd:num(u.visible_search_extra_usd),search_queries:Array.isArray(r.search_queries)?r.search_queries.filter(x=>typeof x==='string').slice(0,40).map(x=>x.slice(0,500)):[],search_widget:typeof r.search_widget==='string'?r.search_widget.slice(0,40000):''};
+                input_tokens:num(u.input_tokens),output_tokens:num(u.output_tokens),cached_tokens:num(u.cached_tokens),estimated_usd:num(u.estimated_usd),elapsed_ms:num(u.elapsed_ms),usage_saved:result.usage_saved===true,evidence,provider:r.provider==='gemini'?'gemini':'openai',cost_scope:u.cost_scope==='tokens_only'?'tokens_only':'estimate',visible_search_extra_usd:num(u.visible_search_extra_usd),search_queries:Array.isArray(r.search_queries)?r.search_queries.filter(x=>typeof x==='string').slice(0,40).map(x=>x.slice(0,500)):[],search_widget:typeof r.search_widget==='string'?r.search_widget.slice(0,40000):'',...(r.provider==='gemini'?{gemini_diagnostic:betagsGeminiDiagnosticV886(r.gemini_diagnostic)}:{})};
         }
         function betagsAiReportTextV881(r){if(!r)return '';const n=v=>typeof v==='number'&&Number.isFinite(v)?String(v):'—';return ' · '+(betagsAiReasonsV881[r.reason]||'Resultado IA')+' · Búsquedas: '+n(r.searches)+' · Páginas abiertas: '+n(r.opened)+' · Dominios aceptados: '+n(r.domains)+' · Tokens entrada/salida: '+n(r.input_tokens)+'/'+n(r.output_tokens)+(r.cost_scope==='tokens_only'?' · Costo estimado de tokens (búsquedas aparte): ':' · Costo estimado: ')+(typeof r.estimated_usd==='number'?'$'+r.estimated_usd.toFixed(4)+' USD':'no disponible')+(r.usage_saved?'':' · Registro de consumo no confirmado');}
         function betagsGeminiSearchWidgetV885(r,safe){
@@ -9542,7 +9561,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const doc=`<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src https://www.google.com data:; base-uri 'none'; form-action 'none'"><base target="_blank"></head><body>${widget}</body></html>`;
             return `<div class="mt-2"><b>Búsqueda de Google</b>${widget?`<iframe title="Sugerencias de búsqueda de Google" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" class="w-full h-32 border-0" srcdoc="${safe(doc)}"></iframe>`:''}${links}</div>`;
         }
-        function betagsAiReportHtmlV881(r,safe){if(!r||!['1.2','1.3'].includes(r.revision))return '';const n=v=>typeof v==='number'&&Number.isFinite(v)?String(v):'—';const row=(a,b)=>`<div class="flex justify-between gap-2"><span>${safe(a)}</span><b>${safe(b)}</b></div>`;return `<div class="mt-3 p-3 rounded-xl bg-slate-100 text-slate-700 text-[11px] space-y-1"><b>DIAGNÓSTICO API · ${safe(r.model)}</b><p>${safe(betagsAiReasonsV881[r.reason]||'Resultado IA')}</p>${row('Búsquedas / acciones web',n(r.searches)+' / '+n(r.web_actions))}${row('Abiertas / búsqueda dentro de página',n(r.opened)+' / '+n(r.found))}${row('Recuperadas / citadas',n(r.retrieved)+' / '+n(r.cited))}${row('Dominios aceptados / inspeccionados',n(r.domains)+' / '+n(r.inspected_domains))}${row('Tokens entrada / salida',n(r.input_tokens)+' / '+n(r.output_tokens))}${row('Tokens de caché',n(r.cached_tokens))}${row('Tiempo',typeof r.elapsed_ms==='number'?(r.elapsed_ms/1000).toFixed(1)+' s':'—')}${row(r.cost_scope==='tokens_only'?'Costo estimado de tokens':'Costo estimado',typeof r.estimated_usd==='number'&&Number.isFinite(r.estimated_usd)?'$'+r.estimated_usd.toFixed(4)+' USD':'—')}${r.provider==='gemini'?`<p class="text-[10px]">Búsquedas visibles: ${safe(n(r.searches))}. Cargo adicional si se agotó la franquicia: estimación visible ${typeof r.visible_search_extra_usd==='number'?'$'+r.visible_search_extra_usd.toFixed(4)+' USD':'—'}. Google puede facturar más búsquedas que las visibles. Consulta la facturación real.</p>${betagsGeminiSearchWidgetV885(r,safe)}`:''}<p class="text-[10px]">Trazabilidad técnica, no comprobación independiente de hechos ni fechas. ${r.usage_saved?'Consumo registrado.':'Registro de consumo no confirmado.'}</p></div>`;}
+        function betagsAiReportHtmlV881(r,safe){if(!r||!['1.2','1.3'].includes(r.revision))return '';const n=v=>typeof v==='number'&&Number.isFinite(v)?String(v):'—';const row=(a,b)=>`<div class="flex justify-between gap-2"><span>${safe(a)}</span><b>${safe(b)}</b></div>`;return `<div class="mt-3 p-3 rounded-xl bg-slate-100 text-slate-700 text-[11px] space-y-1"><b>DIAGNÓSTICO API · ${safe(r.model)}</b><p>${safe(betagsAiReasonsV881[r.reason]||'Resultado IA')}</p>${row('Búsquedas / acciones web',n(r.searches)+' / '+n(r.web_actions))}${row('Abiertas / búsqueda dentro de página',n(r.opened)+' / '+n(r.found))}${row('Recuperadas / citadas',n(r.retrieved)+' / '+n(r.cited))}${row('Dominios aceptados / inspeccionados',n(r.domains)+' / '+n(r.inspected_domains))}${row('Tokens entrada / salida',n(r.input_tokens)+' / '+n(r.output_tokens))}${row('Tokens de caché',n(r.cached_tokens))}${row('Tiempo',typeof r.elapsed_ms==='number'?(r.elapsed_ms/1000).toFixed(1)+' s':'—')}${row(r.cost_scope==='tokens_only'?'Costo estimado de tokens':'Costo estimado',typeof r.estimated_usd==='number'&&Number.isFinite(r.estimated_usd)?'$'+r.estimated_usd.toFixed(4)+' USD':'—')}${r.provider==='gemini'?`<p class="text-[10px]">Búsquedas visibles: ${safe(n(r.searches))}. Cargo adicional si se agotó la franquicia: estimación visible ${typeof r.visible_search_extra_usd==='number'?'$'+r.visible_search_extra_usd.toFixed(4)+' USD':'—'}. Google puede facturar más búsquedas que las visibles. Consulta la facturación real.</p>${betagsGeminiSearchWidgetV885(r,safe)}${betagsGeminiDiagnosticHtmlV886(r.gemini_diagnostic,safe)}`:''}<p class="text-[10px]">Trazabilidad técnica, no comprobación independiente de hechos ni fechas. ${r.usage_saved?'Consumo registrado.':'Registro de consumo no confirmado.'}</p></div>`;}
 
         function a1AIFeasibilityV882(selections) {
     const rows=[];
@@ -9653,10 +9672,11 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const styles={blocked:'border-amber-500/50 bg-amber-950/40 text-amber-100',error:'border-rose-500/50 bg-rose-950/40 text-rose-100',progress:'border-violet-400/50 bg-violet-950/40 text-violet-100',done:'border-emerald-500/50 bg-emerald-950/40 text-emerald-100'};
             el.className='rounded-lg border p-3 text-[10px] leading-relaxed font-medium break-words whitespace-pre-line '+styles[item.kind];
             el.textContent=item.title+'\n'+item.detail+(item.note?'\n'+item.note:'');
+            if(item.geminiDiagnostic){const box=document.createElement('div');box.className='mt-2 bg-slate-100 text-slate-700 rounded-lg p-2';box.innerHTML=betagsGeminiDiagnosticHtmlV886(item.geminiDiagnostic,v=>escapeModelPredictionHtml(String(v??'')));el.appendChild(box);}
         }
-        function setBetagsAiAttemptV884(id,kind,title,detail,note=''){
+        function setBetagsAiAttemptV884(id,kind,title,detail,note='',geminiDiagnostic=null){
             id=String(id);const key=betagsAiAttemptKeyV884(id);
-            if(key){if(!betagsAiAttemptsV884.has(id)&&betagsAiAttemptsV884.size>=100)betagsAiAttemptsV884.delete(betagsAiAttemptsV884.keys().next().value);betagsAiAttemptsV884.set(id,{key,kind,title,detail,note});paintBetagsAiAttemptV884(id);}
+            if(key){if(!betagsAiAttemptsV884.has(id)&&betagsAiAttemptsV884.size>=100)betagsAiAttemptsV884.delete(betagsAiAttemptsV884.keys().next().value);betagsAiAttemptsV884.set(id,{key,kind,title,detail,note,geminiDiagnostic:betagsGeminiDiagnosticV886(geminiDiagnostic)});paintBetagsAiAttemptV884(id);}
             else {const el=document.getElementById('a1-ai-attempt-'+id);if(el){el.hidden=false;el.className='rounded-lg border border-amber-500/50 bg-amber-950/40 text-amber-100 p-3 text-[10px] leading-relaxed whitespace-pre-line';el.textContent=title+'\n'+detail+(note?'\n'+note:'');}}
         }
         function betagsAiServerErrorV884(status,result){
@@ -9692,7 +9712,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             if(!window.confirm('¿Investigar '+data.partido+' con '+betagsAiProfilesV881[profile]+' y búsqueda web? Esta consulta puede generar cargos de '+provider+' aunque no devuelva selección o falle. Se enviarán datos del partido y su contexto, no tus apuestas ni el bankroll. Límites configurados: 100/día y 10,000/mes (UTC), compartidos entre proveedores. '+a1AIFeasibilityTextV882(feasibility))){block('Cancelaste la confirmación de consumo.');return;}
             betagsAiResearchBusy=true;
             betagsAiActiveMatchV883=id;
-            let paidSent=false;
+            let paidSent=false, geminiDiagnostic=null;
             const button=()=>document.getElementById('a1-ai-api-'+id);
             if(button())button().disabled=true;
             show('Comprobando versión del servidor e investigando con '+betagsAiProfilesV881[profile]+'… No cierres la página ni repitas la consulta.');
@@ -9708,7 +9728,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 if(!check.ok)throw Error(betagsAiServerErrorV884(check.status,diag).detail);
                 if(diag?.ai_revision!=='1.3'||!Array.isArray(diag.profiles)||!diag.profiles.includes(profile))throw Error('Actualiza primero la Edge Function a la revisión 1.3. No se envió una investigación de pago.');
                 if(isGemini){
-                    if(!['1.4','1.4.1'].includes(diag.multi_revision))throw Error('Revisión Multi IA incompatible: '+String(diag.multi_revision??'no informada')+'. Instala la revisión 1.4.1 de Supabase. No se envió una investigación de pago.');
+                    if(!['1.4','1.4.1','1.4.2'].includes(diag.multi_revision))throw Error('Revisión Multi IA incompatible: '+String(diag.multi_revision??'no informada')+'. Instala la revisión 1.4.2 de Supabase. No se envió una investigación de pago.');
                     if(diag.gemini_research_configured!==true)throw Error('Clave Gemini no configurada en Supabase. No se envió una investigación de pago.');
                 }
                 const cooldown=await refreshBetagsAiCooldownV883(id,true);
@@ -9725,6 +9745,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 });
                 if(!sameUser())return;
                 const result=await response.json();if(!sameUser())return;
+                if(isGemini)geminiDiagnostic=betagsGeminiDiagnosticV886(result?.report?.gemini_diagnostic||result?.gemini_diagnostic);
                 const cost=result?.usage?.estimated_usd;
                 const suffix=typeof cost==='number'&&Number.isFinite(cost)?' · Costo estimado '+(isGemini?'de tokens (búsquedas aparte)':'')+': $'+cost.toFixed(4)+' USD.':'';
                 if(!response.ok||result?.ok!==true||!result.card){
@@ -9742,11 +9763,11 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 if(report){if(betagsAiPendingReportV881.size>=30)betagsAiPendingReportV881.delete(betagsAiPendingReportV881.keys().next().value);betagsAiPendingReportV881.set(id,{owner,card:JSON.stringify(result.card),report});}
                 else betagsAiPendingReportV881.delete(id);
                 show('JSON recibido y validado. Revisa las fuentes y pulsa VALIDAR Y GUARDAR TARJETA IA.'+(report?betagsAiReportTextV881(report):suffix));
-                setBetagsAiAttemptV884(id,'done',result.card.recomendacion?'INVESTIGACIÓN COMPLETADA':'INVESTIGACIÓN COMPLETADA · SIN SELECCIÓN', (report?betagsAiReasonsV881[report.reason]:'JSON recibido y validado.')+' Revisa y guarda la tarjeta.',suffix.trim()||'Consulta de pago realizada; revisa el consumo.');
+                setBetagsAiAttemptV884(id,'done',result.card.recomendacion?'INVESTIGACIÓN COMPLETADA':'INVESTIGACIÓN COMPLETADA · SIN SELECCIÓN', (report?betagsAiReasonsV881[report.reason]:'JSON recibido y validado.')+' Revisa y guarda la tarjeta.',suffix.trim()||'Consulta de pago realizada; revisa el consumo.',geminiDiagnostic);
             }catch(e){if(sameUser()){
                 const detail=e?.name==='AbortError'?'Tiempo de espera agotado.':String(e?.message||'Error de investigación.');
                 if(!paidSent)block(detail);
-                else {show(detail+' Puede haber consumo. No se reintentó automáticamente.');setBetagsAiAttemptV884(id,'error','INVESTIGACIÓN SIN RESPUESTA UTILIZABLE',detail,'Puede haber consumo de '+provider+'. Revisa el registro antes de repetir.');}
+                else {show(detail+' Puede haber consumo. No se reintentó automáticamente.');setBetagsAiAttemptV884(id,'error','INVESTIGACIÓN SIN RESPUESTA UTILIZABLE',detail,'Puede haber consumo de '+provider+'. Revisa el registro antes de repetir.',geminiDiagnostic);}
             }}
             finally{clearTimeout(timer);betagsAiResearchBusy=false;betagsAiActiveMatchV883=null;if(paidSent&&sameUser()){betagsAiCooldownsV883.delete(id);await refreshBetagsAiCooldownV883(id,true);}paintBetagsAiCooldownV883(id);}
         }
