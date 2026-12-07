@@ -9707,7 +9707,10 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 if(!sameUser())return;
                 if(!check.ok)throw Error(betagsAiServerErrorV884(check.status,diag).detail);
                 if(diag?.ai_revision!=='1.3'||!Array.isArray(diag.profiles)||!diag.profiles.includes(profile))throw Error('Actualiza primero la Edge Function a la revisión 1.3. No se envió una investigación de pago.');
-                if(isGemini&&(diag.multi_revision!=='1.4'||diag.gemini_research_configured!==true))throw Error('Gemini no está configurado o requiere actualizar Supabase. No se envió una investigación de pago.');
+                if(isGemini){
+                    if(!['1.4','1.4.1'].includes(diag.multi_revision))throw Error('Revisión Multi IA incompatible: '+String(diag.multi_revision??'no informada')+'. Instala la revisión 1.4.1 de Supabase. No se envió una investigación de pago.');
+                    if(diag.gemini_research_configured!==true)throw Error('Clave Gemini no configurada en Supabase. No se envió una investigación de pago.');
+                }
                 const cooldown=await refreshBetagsAiCooldownV883(id,true);
                 if(!sameUser())return;
                 if(!cooldown)throw Error((betagsAiCooldownsV883.get(id)?.errorDetail||'No se pudo comprobar el temporizador. Actualiza Supabase o revisa la conexión.')+' No se envió una investigación de pago.');
