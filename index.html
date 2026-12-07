@@ -2296,6 +2296,12 @@ GP W D L GF GA GD Pts PPG
                     <p class="font-bold text-slate-300">Estado de sincronización:</p>
                     <p id="authSyncStatusText">— Todo sincronizado.</p>
                 </div>
+                <!-- BETAGS AI · diagnóstico sin solicitudes de pago -->
+                <div class="bg-violet-950/25 border border-violet-500/40 p-3 rounded-xl space-y-2">
+                    <p class="font-black text-violet-200 text-xs"><i class="fa-solid fa-brain mr-1"></i> BETAGS INTELLIGENCE · API</p>
+                    <button id="betagsAiDiagnosticButton" type="button" onclick="betagsAiDiagnosticV1()" class="w-full py-2.5 rounded-lg border border-violet-400/40 bg-violet-500/20 text-violet-100 font-black text-[10px] disabled:opacity-50">PROBAR CONEXIÓN IA · SIN COSTO OPENAI</button>
+                    <p id="betagsAiDiagnosticStatus" role="status" aria-live="polite" class="text-[10px] text-slate-300 break-words">Pendiente de prueba. No se enviarán partidos ni se realizarán consultas de pago.</p>
+                </div>
                 <p class="text-[9px] text-slate-500 italic text-center">"Subir" hace merge (seguro). "Descargar" reemplaza local con la nube (usa esto en un navegador nuevo).</p>
             </div>
             <div class="p-3 bg-slate-900/90 border-t border-slate-800 flex justify-end"><button onclick="toggleAuthModal(false)" class="bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs px-4 py-1.5 rounded-xl">Cerrar</button></div>
@@ -2403,6 +2409,63 @@ GP W D L GF GA GD Pts PPG
             }
         } catch(e) {
             console.warn('Supabase init error:', e);
+        }
+
+        // BETAGS AI · diagnóstico local; no altera datos ni inicia investigaciones.
+        let betagsAiDiagBusy = false;
+        async function betagsAiDiagnosticV1() {
+            const button = document.getElementById('betagsAiDiagnosticButton');
+            const status = document.getElementById('betagsAiDiagnosticStatus');
+            if (!button || !status || betagsAiDiagBusy) return;
+            const message = (text, type = '') => {
+                status.textContent = text;
+                status.className = 'text-[10px] break-words ' + (type === 'ok' ? 'text-emerald-300' : type === 'error' ? 'text-rose-300' : 'text-slate-300');
+            };
+            if (!supabaseClient || !currentUser || !isArea1Admin()) {
+                message('Inicia sesión con tu cuenta propietaria de BETAGS.', 'error');
+                return;
+            }
+            const owner = String(currentUser.id);
+            const sameUser = () => !!currentUser && String(currentUser.id) === owner && isArea1Admin();
+            betagsAiDiagBusy = true;
+            button.disabled = true;
+            message('Comprobando sesión y función de diagnóstico…');
+            const aborter = new AbortController();
+            const timeout = setTimeout(() => aborter.abort(), 20000);
+            try {
+                const {data, error} = await supabaseClient.auth.getSession();
+                const session = data?.session;
+                if (!sameUser()) { message('La sesión cambió. Vuelve a realizar la prueba.', 'error'); return; }
+                if (error || !session?.access_token || String(session.user?.id) !== owner) {
+                    message('Sesión no disponible. Verifica tu acceso a BETAGS.', 'error'); return;
+                }
+                const response = await fetch(SUPABASE_URL + '/functions/v1/betags-intelligence', {
+                    method: 'POST',
+                    headers: {'Authorization': 'Bearer ' + session.access_token, 'apikey': SUPABASE_KEY, 'Content-Type': 'application/json'},
+                    body: JSON.stringify({action:'diagnostic'}),
+                    signal: aborter.signal,
+                    cache: 'no-store',
+                    redirect: 'error'
+                });
+                if (!sameUser()) { message('La sesión cambió. Vuelve a realizar la prueba.', 'error'); return; }
+                if (!response.ok) {
+                    const hint = {401:'Autenticación rechazada. Revisa la sesión y la configuración JWT.',403:'Usuario no autorizado. Revisa BETAGS_ALLOWED_USER_ID.',404:'No se encuentra betags-intelligence.',503:'Configuración incompleta. Revisa los dos secretos.'}[response.status] || 'La función no respondió correctamente.';
+                    message('HTTP ' + response.status + ' · ' + hint, 'error'); return;
+                }
+                const result = await response.json();
+                if (!sameUser()) { message('La sesión cambió. Vuelve a realizar la prueba.', 'error'); return; }
+                if (result?.ok === true && result.version === '1.1' && result.authenticated === true && result.authorized === true && result.api_key_configured === true && result.mode === 'diagnostic' && result.paid_requests_enabled === false) {
+                    message('HTTP 200 · Usuario autorizado · Clave configurada · Modo diagnóstico · Consultas de pago desactivadas. Aún no se ha validado la clave ante OpenAI.', 'ok');
+                } else {
+                    message('Respuesta inesperada. Comprueba que desplegaste el código de diagnóstico 1.1. No se interpretará como autorización confirmada.', 'error');
+                }
+            } catch (e) {
+                message(e?.name === 'AbortError' ? 'Tiempo de espera agotado. Repite la prueba.' : 'No se pudo comprobar la conexión. Revisa internet, CORS y la configuración de la función.', 'error');
+            } finally {
+                clearTimeout(timeout);
+                betagsAiDiagBusy = false;
+                button.disabled = false;
+            }
         }
 
         function setSyncStatus(status) {
