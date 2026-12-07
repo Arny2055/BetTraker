@@ -2299,7 +2299,7 @@ GP W D L GF GA GD Pts PPG
                 <!-- BETAGS AI · diagnóstico sin solicitudes de pago -->
                 <div class="bg-violet-950/25 border border-violet-500/40 p-3 rounded-xl space-y-2">
                     <p class="font-black text-violet-200 text-xs"><i class="fa-solid fa-brain mr-1"></i> BETAGS INTELLIGENCE · API</p>
-                    <button id="betagsAiDiagnosticButton" type="button" onclick="betagsAiDiagnosticV1()" class="w-full py-2.5 rounded-lg border border-violet-400/40 bg-violet-500/20 text-violet-100 font-black text-[10px] disabled:opacity-50">PROBAR CONEXIÓN IA · SIN COSTO OPENAI</button>
+                    <button id="betagsAiDiagnosticButton" type="button" onclick="betagsAiDiagnosticV1()" class="w-full py-2.5 rounded-lg border border-violet-400/40 bg-violet-500/20 text-violet-100 font-black text-[10px] disabled:opacity-50">PROBAR CONEXIÓN IA · OPENAI + GEMINI · SIN GENERACIÓN</button>
                     <p id="betagsAiDiagnosticStatus" role="status" aria-live="polite" class="text-[10px] text-slate-300 break-words">Pendiente de prueba. No se enviarán partidos ni se realizarán consultas de pago.</p>
                 </div>
                 <p class="text-[9px] text-slate-500 italic text-center">"Subir" hace merge (seguro). "Descargar" reemplaza local con la nube (usa esto en un navegador nuevo).</p>
@@ -2442,7 +2442,7 @@ GP W D L GF GA GD Pts PPG
                 const response = await fetch(SUPABASE_URL + '/functions/v1/betags-intelligence', {
                     method: 'POST',
                     headers: {'Authorization': 'Bearer ' + session.access_token, 'apikey': SUPABASE_KEY, 'Content-Type': 'application/json'},
-                    body: JSON.stringify({action:'diagnostic'}),
+                    body: JSON.stringify({action:'diagnostic',verify_gemini:true}),
                     signal: aborter.signal,
                     cache: 'no-store',
                     redirect: 'error'
@@ -2456,6 +2456,14 @@ GP W D L GF GA GD Pts PPG
                 if (!sameUser()) { message('La sesión cambió. Vuelve a realizar la prueba.', 'error'); return; }
                 if (result?.ok === true && result.version === '1.1' && result.authenticated === true && result.authorized === true && result.api_key_configured === true && result.mode === 'diagnostic' && result.paid_requests_enabled === false) {
                     message('HTTP 200 · Usuario autorizado · Clave configurada · ' + (result.pilot_available === true ? 'Motor piloto disponible: ' + String(result.model || '') + (result.ai_revision?' · revisión '+String(result.ai_revision):'') + '. Este diagnóstico no consume saldo.' : result.openai_verified === true ? 'OpenAI verificado · Consultas de pago desactivadas.' : 'Modo diagnóstico · Consultas de pago desactivadas. Aún no se ha validado la clave ante OpenAI.'), 'ok');
+                    const g=result.gemini;
+                    if(g?.verified===true){
+                        const names=Array.isArray(g.available_models)?g.available_models.filter(v=>typeof v==='string'):[];
+                        message(status.textContent+' | GEMINI HTTP '+String(g.http_status)+' · Clave aceptada · '+names.length+' modelos generateContent'+(g.complete?'':' (lista parcial)')+': '+(names.join(', ')||'ninguno')+'. La búsqueda web y facturación aún no se han probado.','ok');
+                    }else if(g){
+                        const reasons={missing_secret:'No se encontró GEMINI_API_KEY ni Gemini_Api_Key.',http_error:'Google rechazó la comprobación.',invalid_response:'Respuesta inesperada de Google.',connection_error:'No se pudo conectar a Google.'};
+                        message(status.textContent+' | GEMINI NO VERIFICADO · '+(g.http_status?'HTTP '+g.http_status+' · ':'')+(reasons[g.reason]||'Error de diagnóstico.')+' OpenAI sigue disponible.','error');
+                    }else message(status.textContent+' | Gemini: actualiza primero la Edge Function de diagnóstico.','ok');
                 } else {
                     message('Respuesta inesperada. Comprueba que desplegaste el código de diagnóstico 1.1. No se interpretará como autorización confirmada.', 'error');
                 }
