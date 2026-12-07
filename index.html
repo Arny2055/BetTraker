@@ -9585,6 +9585,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             }
             const button=document.getElementById('a1-ai-api-'+id);
             if(button)button.disabled=betagsAiActiveMatchV883===id||v.blocked;
+            const reason=document.getElementById('a1-ai-block-'+id);
+            if(reason){reason.hidden=!v.blocked&&betagsAiActiveMatchV883!==id;reason.textContent=betagsAiActiveMatchV883===id?'Consulta en curso. No se enviará otra.':v.blocked?'INVESTIGACIÓN NO DISPONIBLE · '+v.text.replace(/^IA · /,'')+'. No se enviará otra consulta de pago mientras dure el bloqueo.':'';}
             return v;
         }
         function tickBetagsAiCooldownV883(){
@@ -9611,20 +9613,52 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                     const res=await fetch(SUPABASE_URL+'/functions/v1/betags-intelligence',{method:'POST',headers:{Authorization:'Bearer '+session.access_token,apikey:SUPABASE_KEY,'Content-Type':'application/json'},body:JSON.stringify({action:'cooldown',data:identity.data}),signal:aborter.signal,cache:'no-store',redirect:'error'});
                     const r=await res.json();
                     const valid=x=>typeof x==='number'&&Number.isFinite(x);
-                    if(!res.ok||r?.ok!==true||r.cooldown_version!==1||!valid(r.server_now_ms)||!valid(r.cutoff_ms)||!((r.last_requested_ms===null&&r.next_allowed_ms===null)||(valid(r.last_requested_ms)&&valid(r.next_allowed_ms)&&r.next_allowed_ms===r.last_requested_ms+1800000)))throw Error('Temporizador no disponible');
+                    if(!res.ok)throw Error(betagsAiServerErrorV884(res.status,r).detail);
+                    if(r?.ok!==true||r.cooldown_version!==1||!valid(r.server_now_ms)||!valid(r.cutoff_ms)||!((r.last_requested_ms===null&&r.next_allowed_ms===null)||(valid(r.last_requested_ms)&&valid(r.next_allowed_ms)&&r.next_allowed_ms===r.last_requested_ms+1800000)))throw Error('Temporizador no disponible');
                     if(!stillCurrent())return null;
                     Object.assign(entry,{pending:false,server_now_ms:r.server_now_ms,cutoff_ms:r.cutoff_ms,last_requested_ms:r.last_requested_ms,next_allowed_ms:r.next_allowed_ms,localAt:performance.now()});
                     return entry;
-                }catch(e){if(stillCurrent())Object.assign(entry,{pending:false,error:true});return null;}
+                }catch(e){if(stillCurrent())Object.assign(entry,{pending:false,error:true,errorDetail:e?.name==='AbortError'?'Tiempo agotado al verificar el temporizador.':String(e?.message||'Temporizador no disponible')});return null;}
                 finally{clearTimeout(timer);if(stillCurrent())paintBetagsAiCooldownV883(id);}
             })();
             return entry.promise;
         }
+        // V8.8.4: explicit attempt feedback; UI only, no persistence or additional API calls.
+        const betagsAiAttemptsV884=new Map();
+        function betagsAiAttemptKeyV884(id){return betagsAiCooldownIdentityV883(id)?.key||null;}
+        function paintBetagsAiAttemptV884(id){
+            id=String(id);
+            const el=document.getElementById('a1-ai-attempt-'+id);if(!el)return;
+            const saved=betagsAiAttemptsV884.get(id),key=betagsAiAttemptKeyV884(id);
+            const item=saved&&key&&saved.key===key?saved:null;
+            el.hidden=!item;
+            if(!item){el.textContent='';return;}
+            const styles={blocked:'border-amber-500/50 bg-amber-950/40 text-amber-100',error:'border-rose-500/50 bg-rose-950/40 text-rose-100',progress:'border-violet-400/50 bg-violet-950/40 text-violet-100',done:'border-emerald-500/50 bg-emerald-950/40 text-emerald-100'};
+            el.className='rounded-lg border p-3 text-[10px] leading-relaxed font-medium break-words whitespace-pre-line '+styles[item.kind];
+            el.textContent=item.title+'\n'+item.detail+(item.note?'\n'+item.note:'');
+        }
+        function setBetagsAiAttemptV884(id,kind,title,detail,note=''){
+            id=String(id);const key=betagsAiAttemptKeyV884(id);
+            if(key){if(!betagsAiAttemptsV884.has(id)&&betagsAiAttemptsV884.size>=100)betagsAiAttemptsV884.delete(betagsAiAttemptsV884.keys().next().value);betagsAiAttemptsV884.set(id,{key,kind,title,detail,note});paintBetagsAiAttemptV884(id);}
+            else {const el=document.getElementById('a1-ai-attempt-'+id);if(el){el.hidden=false;el.className='rounded-lg border border-amber-500/50 bg-amber-950/40 text-amber-100 p-3 text-[10px] leading-relaxed whitespace-pre-line';el.textContent=title+'\n'+detail+(note?'\n'+note:'');}}
+        }
+        function betagsAiServerErrorV884(status,result){
+            const raw=typeof result?.error==='string'?result.error.trim():'';
+            const reasons={busy:'Otra investigación está en curso según Supabase.',duplicate:'El partido sigue dentro del bloqueo de 30 minutos.',daily_limit:'Alcanzaste el límite diario de consultas en Supabase (se renueva a las 00:00 UTC).',monthly_limit:'Alcanzaste el límite mensual de consultas en Supabase (se renueva el primer día del mes a las 00:00 UTC).',invalid:'La reserva fue rechazada por datos inválidos.'};
+            const m=/^Consulta bloqueada: (busy|duplicate|daily_limit|monthly_limit|invalid)$/.exec(raw);
+            if(status===429&&m)return {blocked:true,detail:reasons[m[1]]};
+            const early={400:['Acción o confirmación inválida','Perfil IA no permitido','Datos A1 incompletos','Hora prepartido no verificable o demasiado próxima (mínimo dos minutos)','Introduce al menos una cuota real','Sin viabilidad matemática a las cuotas aportadas, incluso con +5 pp. No se reservó cupo ni se consultó OpenAI.','El partido está demasiado próximo; no se llamó a OpenAI.'],403:['Usuario no autorizado'],405:['Método no permitido'],413:['Solicitud demasiado grande'],503:['Configuración incompleta','Control de consumo no configurado','No se pudo reservar el cupo. Ejecuta el SQL de control. No se consultó OpenAI.']};
+            if((early[status]||[]).includes(raw))return {blocked:true,detail:raw};
+            if(status===401)return {blocked:true,detail:'Sesión rechazada (HTTP 401). Vuelve a iniciar sesión.'};
+            return {blocked:false,detail:raw||'Respuesta inesperada del servidor (HTTP '+status+').'};
+        }
         async function researchA1AIWithApi(matchId) {
             const id=String(matchId), status=()=>document.getElementById('a1-ai-status-'+id);
             const show=(text)=>{const el=status();if(el)el.textContent=text;};
-            if(betagsAiResearchBusy){show('Ya hay una investigación en curso.');return;}
-            if(!supabaseClient||!currentUser||!isArea1Admin()){show('Inicia sesión con la cuenta propietaria.');return;}
+            const noCost='No se consultó OpenAI en este intento. Sin cargo de OpenAI por este intento.';
+            const block=(text)=>{show(text);setBetagsAiAttemptV884(id,'blocked','INVESTIGACIÓN NO EJECUTADA',text,noCost);};
+            if(betagsAiResearchBusy){if(betagsAiActiveMatchV883!==id)block('Ya hay otra investigación en curso.');return;}
+            if(!supabaseClient||!currentUser||!isArea1Admin()){block('Inicia sesión con la cuenta propietaria.');return;}
             const owner=String(currentUser.id), sameUser=()=>!!currentUser&&String(currentUser.id)===owner&&isArea1Admin();
             let data,ref,feasibility;
             try{
@@ -9634,16 +9668,17 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 if(!/^\d{4}-\d{2}-\d{2}$/.test(data.fecha)||!String(data.hora||'').trim())throw Error('Hace falta la fecha y hora de inicio.');
                 feasibility=a1AIFeasibilityV882(data.selecciones);
                 if(!feasibility.possible.length)throw Error(a1AIFeasibilityTextV882(feasibility));
-            }catch(e){show(e.message||'Datos A1 incompletos.');return;}
+            }catch(e){block(e.message||'Datos A1 incompletos.');return;}
             const profile=document.getElementById('a1-ai-profile-'+id)?.value||'sol';
-            if(!Object.prototype.hasOwnProperty.call(betagsAiProfilesV881,profile)){show('Perfil IA inválido.');return;}
-            if(!window.confirm('¿Investigar '+data.partido+' con '+betagsAiProfilesV881[profile]+' y búsqueda web? Esta consulta puede consumir saldo OpenAI aunque no devuelva selección o falle. Se enviarán datos del partido y su contexto, no tus apuestas ni el bankroll. Límites vigentes: los de Supabase. '+a1AIFeasibilityTextV882(feasibility)))return;
+            if(!Object.prototype.hasOwnProperty.call(betagsAiProfilesV881,profile)){block('Perfil IA inválido.');return;}
+            if(!window.confirm('¿Investigar '+data.partido+' con '+betagsAiProfilesV881[profile]+' y búsqueda web? Esta consulta puede consumir saldo OpenAI aunque no devuelva selección o falle. Se enviarán datos del partido y su contexto, no tus apuestas ni el bankroll. Límites vigentes: los de Supabase. '+a1AIFeasibilityTextV882(feasibility))){block('Cancelaste la confirmación de consumo.');return;}
             betagsAiResearchBusy=true;
             betagsAiActiveMatchV883=id;
             let paidSent=false;
             const button=()=>document.getElementById('a1-ai-api-'+id);
             if(button())button().disabled=true;
             show('Comprobando versión del servidor e investigando con '+betagsAiProfilesV881[profile]+'… No cierres la página ni repitas la consulta.');
+            setBetagsAiAttemptV884(id,'progress','COMPROBANDO DISPONIBILIDAD','Validando sesión, versión y temporizador antes de enviar la investigación.');
             const aborter=new AbortController(), timer=setTimeout(()=>aborter.abort(),135000);
             try{
                 const {data:auth,error}=await supabaseClient.auth.getSession(), session=auth?.session;
@@ -9652,14 +9687,16 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 const check=await fetch(SUPABASE_URL+'/functions/v1/betags-intelligence',{method:'POST',headers,body:JSON.stringify({action:'diagnostic'}),signal:aborter.signal,cache:'no-store',redirect:'error'});
                 const diag=await check.json();
                 if(!sameUser())return;
-                if(!check.ok||diag?.ai_revision!=='1.3'||!Array.isArray(diag.profiles)||!diag.profiles.includes(profile))throw Error('Actualiza primero la Edge Function a la revisión 1.3. No se envió una investigación de pago.');
+                if(!check.ok)throw Error(betagsAiServerErrorV884(check.status,diag).detail);
+                if(diag?.ai_revision!=='1.3'||!Array.isArray(diag.profiles)||!diag.profiles.includes(profile))throw Error('Actualiza primero la Edge Function a la revisión 1.3. No se envió una investigación de pago.');
                 const cooldown=await refreshBetagsAiCooldownV883(id,true);
                 if(!sameUser())return;
-                if(!cooldown)throw Error('No se pudo comprobar el temporizador. Actualiza Supabase o revisa la conexión. No se envió una investigación de pago.');
+                if(!cooldown)throw Error((betagsAiCooldownsV883.get(id)?.errorDetail||'No se pudo comprobar el temporizador. Actualiza Supabase o revisa la conexión.')+' No se envió una investigación de pago.');
                 const cooldownView=betagsAiCooldownViewV883(cooldown);
                 if(cooldownView.blocked)throw Error(cooldownView.text+'. No se envió una investigación de pago.');
                 if(a1AIReference(getA1AIPartidoData(id),id)!==ref||modelPredictionRecords.find(x=>String(x.id)===id)?.status==='SETTLED')throw Error('El partido cambió antes de la consulta. No se envió una investigación de pago.');
                 paidSent=true;
+                setBetagsAiAttemptV884(id,'progress','INVESTIGACIÓN ENVIADA','Consulta de pago en curso. No repitas la solicitud.');
                 const response=await fetch(SUPABASE_URL+'/functions/v1/betags-intelligence',{ 
                     method:'POST',headers:{'Authorization':'Bearer '+session.access_token,'apikey':SUPABASE_KEY,'Content-Type':'application/json'},
                     body:JSON.stringify({action:'research',confirm_paid:true,profile,reference:ref,data}),signal:aborter.signal,cache:'no-store',redirect:'error'
@@ -9668,7 +9705,11 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 const result=await response.json();if(!sameUser())return;
                 const cost=result?.usage?.estimated_usd;
                 const suffix=typeof cost==='number'&&Number.isFinite(cost)?' · Costo estimado: $'+cost.toFixed(4)+' USD.':'';
-                if(!response.ok||result?.ok!==true||!result.card)throw Error((result?.error||'El servidor aún no tiene el motor piloto activo (HTTP '+response.status+').')+suffix);
+                if(!response.ok||result?.ok!==true||!result.card){
+                    const failure=betagsAiServerErrorV884(response.status,result);
+                    if(failure.blocked){block(failure.detail);return;}
+                    throw Error(failure.detail+suffix);
+                }
                 const record=modelPredictionRecords.find(x=>String(x.id)===id);
                 if(!record||record.status==='SETTLED'||a1AIReference(getA1AIPartidoData(id),id)!==ref)throw Error('El partido o sus cuotas cambiaron. No se guardó la respuesta.'+suffix);
                 validateA1AIPick(id,result.card);
@@ -9679,7 +9720,12 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 if(report){if(betagsAiPendingReportV881.size>=30)betagsAiPendingReportV881.delete(betagsAiPendingReportV881.keys().next().value);betagsAiPendingReportV881.set(id,{owner,card:JSON.stringify(result.card),report});}
                 else betagsAiPendingReportV881.delete(id);
                 show('JSON recibido y validado. Revisa las fuentes y pulsa VALIDAR Y GUARDAR TARJETA IA.'+(report?betagsAiReportTextV881(report):suffix));
-            }catch(e){if(sameUser())show(e?.name==='AbortError'?'Tiempo de espera agotado. Puede haber consumo. No se reintentó automáticamente.':String(e?.message||'Error de investigación. Puede haber consumo.'));}
+                setBetagsAiAttemptV884(id,'done',result.card.recomendacion?'INVESTIGACIÓN COMPLETADA':'INVESTIGACIÓN COMPLETADA · SIN SELECCIÓN', (report?betagsAiReasonsV881[report.reason]:'JSON recibido y validado.')+' Revisa y guarda la tarjeta.',suffix.trim()||'Consulta de pago realizada; revisa el consumo.');
+            }catch(e){if(sameUser()){
+                const detail=e?.name==='AbortError'?'Tiempo de espera agotado.':String(e?.message||'Error de investigación.');
+                if(!paidSent)block(detail);
+                else {show(detail+' Puede haber consumo. No se reintentó automáticamente.');setBetagsAiAttemptV884(id,'error','INVESTIGACIÓN SIN RESPUESTA UTILIZABLE',detail,'Puede haber consumo de OpenAI. Revisa el registro antes de repetir.');}
+            }}
             finally{clearTimeout(timer);betagsAiResearchBusy=false;betagsAiActiveMatchV883=null;if(paidSent&&sameUser()){betagsAiCooldownsV883.delete(id);await refreshBetagsAiCooldownV883(id,true);}paintBetagsAiCooldownV883(id);}
         }
         function generateA1AIPrompt(matchId) {
@@ -10215,6 +10261,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                                     <label class="block text-[8px] text-slate-400 font-bold">PERFIL IA · SELECCIONA ANTES DE CONSULTAR</label>
                                     <select id="a1-ai-profile-${matchId}" class="w-full rounded-lg border border-violet-400/40 bg-slate-950 text-violet-100 text-[10px] p-2"><option value="sol">Sol · Optimizado (predeterminado)</option><option value="terra">Terra · Económico</option><option value="luna">Luna · Bajo costo (experimental)</option><option value="sol_deep">Sol · Profundo (mayor consumo)</option></select>
                                     <button type="button" id="a1-ai-api-${matchId}" onclick="researchA1AIWithApi('${matchId}')" class="w-full rounded-lg border border-violet-400/50 bg-violet-600/30 text-violet-100 text-[9px] font-black py-3 disabled:opacity-40"><i class="fa-solid fa-brain mr-1"></i>INVESTIGAR CON IA · PERFIL ELEGIDO</button>
+                                    <div id="a1-ai-attempt-${matchId}" role="status" aria-live="polite" hidden></div>
+                                    <div id="a1-ai-block-${matchId}" class="rounded-lg border border-amber-500/50 bg-amber-950/40 text-amber-100 p-2 text-[9px] font-bold break-words" hidden></div>
                                     <div class="rounded-lg border border-slate-700 bg-slate-900/60 p-2 space-y-1"><div id="a1-ai-cooldown-${matchId}" class="text-[9px] font-bold text-slate-400">Estado IA sin verificar</div><button type="button" onclick="refreshBetagsAiCooldownV883('${matchId}',true)" class="text-[8px] text-cyan-200 font-bold underline">ACTUALIZAR ESTADO · SIN COSTO OPENAI</button><p class="text-[7px] text-slate-400">Bloqueo por partido: 30 min desde la reserva. Sujeto a cupos, saldo y corte prepartido.</p></div>
                                     <button type="button" onclick="checkA1AIFeasibilityV882('${matchId}')" class="w-full rounded-lg border border-teal-400/40 bg-teal-950/40 text-teal-100 text-[9px] font-black py-2">REVISAR VIABILIDAD · SIN COSTO</button>
                                     <p class="text-[8px] text-slate-400">API de pago · confirmación obligatoria · límites vigentes en Supabase · puede conservar la base o ajustar con evidencia; ninguna selección es obligatoria. Revisa fuentes y costo. Método manual disponible.</p>
@@ -10254,6 +10302,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             });
             // Recover already checked timers after re-render, without fetching every match.
             tickBetagsAiCooldownV883();
+            eligibleRecords.forEach(({record})=>paintBetagsAiAttemptV884(record.id));
             // Recupera visualmente las evaluaciones IA locales después de volver a renderizar A1.
             eligibleRecords.forEach(({record}) => {
                 const saved = getA1AIEvaluations()[String(record.id)];
