@@ -7,7 +7,7 @@ const native=()=>window.localStorage;
 const heavy=new Set(['poisson_vip_bankrolls','poisson_vip_betlog','poisson_vip_parallel_betlog','boxTransactionsLog','poisson_vip_box_transactions','betags_a1_ai_7_evaluations_v1','betags_a1_pending_book_odds_v1','betags_a1_match_context_v1','betags_odds_backtesting_a1_v1','betags_a1_league_market_profitability_v1','betags_a1_league_market_profitability_70_30_v1','betags_a1_pending_odds_targets_v1','betags_a1_pending_odds_targets_70_30_v1']);
 const light=new Set(['poisson_vip_active_bankroll','poisson_vip_stakepct','betags_vip_pro_model_predictions_v1','betags_a1_pending_rules_v1','betags_a1_pending_probability_filters_v1','betags_a1_pending_probability_filters_70_30_v1','betags_a1_pending_selected_leagues_v1','betags_a1_pending_league_gap_filter_v1','betags_a1_pending_league_name_filter_v1','betags_a1_backtesting_mode_v1','betags_a1_backtesting_min_probability_v1','betags_a1_backtesting_market_probability_ranges_v1']);
 const isHeavy=k=>heavy.has(k)||/^betags_adaptive_lab_v2_snapshots_[\w-]+$/.test(k);
-const isKnown=k=>isHeavy(k)||light.has(k)||/^betags_(?:engine_v3_mode|cal_v7)_[\w-]+$/.test(k);
+const isKnown=k=>isHeavy(k)||light.has(k)||/^betags_(?:engine_v3_mode|cal_v7|cal_v862_chronology|cal_v862_clock)_[\w-]+$/.test(k);
 const DB='BETAGS_SMART_STORAGE_V8', STORE='collections';
 const mem=new Map(), committed=new Map(), pending=new Map();
 let db=null, phase='loading', error='', busy=null, migrationCount=0, freed=0, appDone=false, restoreBusy=false;
@@ -41,9 +41,9 @@ async function exportBackup(){try{if(busy)await busy;const local=Object.fromEntr
 // Solo colecciones vacías y el bankroll de fábrica exacto pueden ser reemplazados como valores iniciales.
 function emptyDefault(k,v){if(!isHeavy(k))return false;if(v==='[]'||v==='{}'||v==='')return true;if(k==='poisson_vip_bankrolls'){try{const original=[{id:'default_bankroll',name:'Bankroll Principal',initial:1000,totalDeposited:0,totalWithdrawn:0,withdrawLog:[],boxTransactionsLog:[],seasonSummaries:{},leaguesData:{[DEFAULT_LEAGUE_NAME]:parseRawLeagueData(DEFAULT_RAW_DATA)}}];return JSON.stringify(JSON.parse(v))===JSON.stringify(original)&&['poisson_vip_betlog','poisson_vip_parallel_betlog','boxTransactionsLog','poisson_vip_box_transactions'].every(x=>{const a=getItem(x);return a===null||a==='[]';});}catch(_){return false;}}return false;}
 function validateRestore(k,v){if(k==='betags_odds_backtesting_a1_v1')return;const arrays=['poisson_vip_bankrolls','poisson_vip_betlog','poisson_vip_parallel_betlog','boxTransactionsLog','poisson_vip_box_transactions','betags_vip_pro_model_predictions_v1','betags_a1_pending_selected_leagues_v1'];if(arrays.includes(k)||k.startsWith('betags_adaptive_lab_v2_snapshots_')){if(!Array.isArray(JSON.parse(v)))throw Error('Colección inválida: '+k);}else if(isHeavy(k)){const obj=JSON.parse(v);if(!obj||typeof obj!=='object'||Array.isArray(obj))throw Error('Objeto inválido: '+k);}}
-async function restoreA1Empty(rows){const a=await openModelPredictionsDb();return new Promise((resolve,reject)=>{const tx=a.transaction(MODEL_PREDICTIONS_DB_STORE,'readwrite'),store=tx.objectStore(MODEL_PREDICTIONS_DB_STORE),r=store.get(MODEL_PREDICTIONS_DB_KEY);r.onsuccess=()=>{if(r.result!==undefined&&r.result!==null){tx.abort();return;}store.put({key:MODEL_PREDICTIONS_DB_KEY,value:rows,savedAt:new Date().toISOString()});};tx.oncomplete=()=>resolve();tx.onabort=tx.onerror=()=>reject(Error('A1 no estaba vacía o no pudo guardarse. No se sobrescribió.'));});}
+async function restoreA1Empty(rows){const a=await openModelPredictionsDb();return new Promise((resolve,reject)=>{const tx=a.transaction(MODEL_PREDICTIONS_DB_STORE,'readwrite'),store=tx.objectStore(MODEL_PREDICTIONS_DB_STORE),r=store.get(MODEL_PREDICTIONS_DB_KEY);r.onsuccess=()=>{if(r.result!==undefined&&r.result!==null&&!(Array.isArray(r.result.value)&&r.result.value.length===0)){tx.abort();return;}store.put({key:MODEL_PREDICTIONS_DB_KEY,value:rows,savedAt:new Date().toISOString()});};tx.oncomplete=()=>resolve();tx.onabort=tx.onerror=()=>reject(Error('A1 no estaba vacía o no pudo guardarse. No se sobrescribió.'));});}
 // Restauración aditiva: no sobreescribe datos distintos ni aplica cambios pendientes ambiguos.
-async function restore(file){const out=$('betagsStorageV8Message');if(!file)return;try{check();if(typeof currentUser!=='undefined'&&currentUser)throw Error('Cierra sesión antes de restaurar.');await flush();const p=JSON.parse(await file.text());if(p.format!=='BETAGS_STORAGE_V8'||!p.local||!p.collections)throw Error('Formato de respaldo no compatible.');if(Object.keys(p.pending||{}).length)throw Error('El respaldo contiene cambios sin confirmar. Consérvalo para recuperación manual; no se aplicará automáticamente.');const merged=new Map();for(const source of [p.local,p.collections]){for(const [k,v] of Object.entries(source)){if(!isKnown(k)||typeof v!=='string')throw Error('Clave o valor no permitido en respaldo.');if(merged.has(k)&&merged.get(k)!==v)throw Error('El respaldo contiene versiones distintas de '+k);validateRestore(k,v);merged.set(k,v);}}const conflicts=[],h=new Map(),l=new Map();for(const [k,v] of merged){const old=getItem(k);if(old===v)continue;if(old!==null&&!emptyDefault(k,old)){conflicts.push(k);continue;}if(isHeavy(k))h.set(k,v);else l.set(k,v);}let restoreA1=false;if(p.area1!==null&&p.area1!==undefined){if(!Array.isArray(p.area1)||p.area1.some(r=>!r||r.id===undefined)||new Set(p.area1.map(r=>String(r.id))).size!==p.area1.length)throw Error('A1 del respaldo no es válido.');const a=await readModelPredictionsFromDb();if(a===null&&!native().getItem('betags_vip_pro_model_predictions_v1')){restoreA1=true;if(l.has('betags_vip_pro_model_predictions_v1')){if(JSON.stringify(JSON.parse(l.get('betags_vip_pro_model_predictions_v1')))!==JSON.stringify(p.area1))throw Error('El respaldo contiene dos historiales A1 distintos. No se modificó nada.');l.delete('betags_vip_pro_model_predictions_v1');}}else if(JSON.stringify(a)!==JSON.stringify(p.area1))conflicts.push('Historial A1');}if(!confirm('Restaurar '+(h.size+l.size)+' claves ausentes o vacías/de fábrica'+(restoreA1?' y el historial A1':'')+'? Se conservarán '+conflicts.length+' datos existentes distintos.'))return;restoreBusy=true;update();try{await writeBatch(h,committed);for(const [k,v] of h){mem.set(k,v);committed.set(k,v);}if(h.size)bc?.postMessage('changed');for(const [k,v] of l){if(native().getItem(k)===null)native().setItem(k,v);else conflicts.push(k);}if(restoreA1){if(await readModelPredictionsFromDb()!==null||native().getItem('betags_vip_pro_model_predictions_v1'))throw Error('A1 cambió durante la restauración. No se sobrescribió.');await restoreA1Empty(p.area1);if(JSON.stringify(await readModelPredictionsFromDb())!==JSON.stringify(p.area1))throw Error('No se pudo verificar A1 restaurada.');}alert('Restauración aditiva terminada. Datos existentes distintos conservados: '+(conflicts.join(', ')||'ninguno')+'. Recarga para actualizar la aplicación.');location.reload();}catch(e){fail(Error('Restauración parcial: '+e.message+'. Los datos existentes no se reemplazaron. Exporta un nuevo respaldo antes de recargar.'));}finally{restoreBusy=false;update();}}catch(e){if(out)out.textContent=e.message;alert(e.message);}}
+async function restore(file){const out=$('betagsStorageV8Message');if(!file)return;try{check();if(typeof currentUser!=='undefined'&&currentUser)throw Error('Cierra sesión antes de restaurar.');await flush();const p=JSON.parse(await file.text());if(p.format!=='BETAGS_STORAGE_V8'||!p.local||!p.collections)throw Error('Formato de respaldo no compatible.');if(Object.keys(p.pending||{}).length)throw Error('El respaldo contiene cambios sin confirmar. Consérvalo para recuperación manual; no se aplicará automáticamente.');const merged=new Map();for(const source of [p.local,p.collections]){for(const [k,v] of Object.entries(source)){if(!isKnown(k)||typeof v!=='string')throw Error('Clave o valor no permitido en respaldo.');if(merged.has(k)&&merged.get(k)!==v)throw Error('El respaldo contiene versiones distintas de '+k);validateRestore(k,v);merged.set(k,v);}}const conflicts=[],h=new Map(),l=new Map();for(const [k,v] of merged){const old=getItem(k);if(old===v)continue;if(old!==null&&!emptyDefault(k,old)){conflicts.push(k);continue;}if(isHeavy(k))h.set(k,v);else l.set(k,v);}let restoreA1=false;if(p.area1!==null&&p.area1!==undefined){if(!Array.isArray(p.area1)||p.area1.some(r=>!r||r.id===undefined)||new Set(p.area1.map(r=>String(r.id))).size!==p.area1.length)throw Error('A1 del respaldo no es válido.');const a=await readModelPredictionsFromDb();if((a===null||Array.isArray(a)&&a.length===0)&&!native().getItem('betags_vip_pro_model_predictions_v1')){restoreA1=true;if(l.has('betags_vip_pro_model_predictions_v1')){if(JSON.stringify(JSON.parse(l.get('betags_vip_pro_model_predictions_v1')))!==JSON.stringify(p.area1))throw Error('El respaldo contiene dos historiales A1 distintos. No se modificó nada.');l.delete('betags_vip_pro_model_predictions_v1');}}else if(JSON.stringify(a)!==JSON.stringify(p.area1))conflicts.push('Historial A1');}if(!confirm('Restaurar '+(h.size+l.size)+' claves ausentes o vacías/de fábrica'+(restoreA1?' y el historial A1':'')+'? Se conservarán '+conflicts.length+' datos existentes distintos.'))return;restoreBusy=true;update();try{await writeBatch(h,committed);for(const [k,v] of h){mem.set(k,v);committed.set(k,v);}if(h.size)bc?.postMessage('changed');for(const [k,v] of l){if(native().getItem(k)===null)native().setItem(k,v);else conflicts.push(k);}if(restoreA1){const existingA1=await readModelPredictionsFromDb();if((existingA1!==null&&!(Array.isArray(existingA1)&&existingA1.length===0))||native().getItem('betags_vip_pro_model_predictions_v1'))throw Error('A1 cambió durante la restauración. No se sobrescribió.');await restoreA1Empty(p.area1);if(JSON.stringify(await readModelPredictionsFromDb())!==JSON.stringify(p.area1))throw Error('No se pudo verificar A1 restaurada.');}alert('Restauración aditiva terminada. Datos existentes distintos conservados: '+(conflicts.join(', ')||'ninguno')+'. Recarga para actualizar la aplicación.');location.reload();}catch(e){fail(Error('Restauración parcial: '+e.message+'. Los datos existentes no se reemplazaron. Exporta un nuevo respaldo antes de recargar.'));}finally{restoreBusy=false;update();}}catch(e){if(out)out.textContent=e.message;alert(e.message);}}
 async function requestPersist(){try{const granted=await navigator.storage?.persist?.();const out=$('betagsStorageV8Message');if(out)out.textContent=granted?'El navegador concedió almacenamiento persistente. Mantén respaldos.':'El navegador no concedió almacenamiento persistente o no lo admite.';}catch(e){$('betagsStorageV8Message').textContent=e.message;}}
 // Exportar cambios en RAM sigue disponible aun ante un fallo de IndexedDB.
 window.BetagsStorageV8=Object.freeze({getItem,setItem,removeItem,ready,startup,finishApp,flush,update,exportBackup,restore,requestPersist,fail,inspect:()=>({phase,error,pending:pending.size,migrationCount,freed,keys:[...committed.keys()]})});
@@ -2334,9 +2334,10 @@ GP W D L GF GA GD Pts PPG
                     lastArea1PublicationSignature = '';
                     try {
                         const cached = await readOrMigrateModelPredictions();
+                        if(!isArea1Admin())return;
                         modelPredictionRecords = Array.isArray(cached) ? cached : [];
-                    } catch (e) { console.error('[ModelPredictions] owner cache restore failed',e); }
-                    area1LoadedOwnerId = AREA1_OWNER_USER_ID;
+                        area1LoadedOwnerId = AREA1_OWNER_USER_ID;
+                    } catch (e) { console.error('[ModelPredictions] owner cache restore failed',e); showToast('A1 no pudo confirmar su lectura local. No sobrescribas los datos; exporta respaldo.'); }
                 }
                 renderModelPredictionLog();
             }
@@ -7762,45 +7763,63 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             });
         }
 
+        // V8.7.2: snapshot de la última lectura confirmada. No se escribe sobre una copia obsoleta.
+        let modelPredictionDbBaseline;
+        let modelPredictionDbConflict = false;
+        let modelPredictionWriteBusy = false;
+        const a1SnapshotText = value => JSON.stringify(value);
         async function writeModelPredictionsToDb(records) {
-            const db = await openModelPredictionsDb();
-            const safeRecords = Array.isArray(records) ? records : [];
-            return new Promise((resolve, reject) => {
-                const tx = db.transaction(MODEL_PREDICTIONS_DB_STORE, 'readwrite');
-                tx.objectStore(MODEL_PREDICTIONS_DB_STORE).put({ key: MODEL_PREDICTIONS_DB_KEY, value: safeRecords, savedAt: new Date().toISOString() });
-                tx.oncomplete = () => resolve(true);
-                tx.onerror = () => reject(tx.error || new Error('IndexedDB rechazó el guardado.'));
-                tx.onabort = () => reject(tx.error || new Error('Se canceló la transacción de guardado.'));
-            });
+            if (!Array.isArray(records)) throw Error('A1: lista inválida; no se guardó.');
+            if (modelPredictionDbBaseline === undefined || modelPredictionDbConflict) throw Error('A1 no tiene una lectura confirmada o tiene copias distintas. Exporta respaldo y recarga.');
+            if (modelPredictionWriteBusy) throw Error('A1 está guardando otra operación. Espera a que termine.');
+            const expected=modelPredictionDbBaseline, intended=a1SnapshotText(records), safeRecords=typeof structuredClone==='function'?structuredClone(records):JSON.parse(intended);
+            modelPredictionWriteBusy=true;
+            try {
+                const db=await openModelPredictionsDb();
+                await new Promise((resolve,reject)=>{
+                    const tx=db.transaction(MODEL_PREDICTIONS_DB_STORE,'readwrite'),store=tx.objectStore(MODEL_PREDICTIONS_DB_STORE);
+                    let problem='';
+                    const before=store.get(MODEL_PREDICTIONS_DB_KEY);
+                    before.onsuccess=()=>{
+                        if(a1SnapshotText(before.result?before.result.value:null)!==expected){problem='A1 cambió en otra pestaña. No se sobrescribió. Exporta respaldo y recarga.';modelPredictionDbConflict=true;tx.abort();return;}
+                        const put=store.put({key:MODEL_PREDICTIONS_DB_KEY,value:safeRecords,savedAt:new Date().toISOString()});
+                        put.onsuccess=()=>{const check=store.get(MODEL_PREDICTIONS_DB_KEY);check.onsuccess=()=>{if(a1SnapshotText(check.result?.value)!==intended){problem='A1 no confirmó el contenido completo; transacción cancelada.';tx.abort();}};};
+                    };
+                    tx.oncomplete=()=>{modelPredictionDbBaseline=intended;resolve(true);};
+                    tx.onabort=tx.onerror=()=>reject(Error(problem||tx.error?.message||'IndexedDB rechazó el guardado de A1.'));
+                });
+                return true;
+            } finally {modelPredictionWriteBusy=false;}
         }
-
         async function persistModelPredictionsAndVerify(records) {
             await writeModelPredictionsToDb(records);
-            const check = await readModelPredictionsFromDb();
-            if (!Array.isArray(check) || check.length !== records.length) throw new Error('IndexedDB no confirmó el número de registros guardados.');
-            const byId = new Map(check.map(r => [String(r && r.id), r]));
-            if (records.some(r => { const saved=byId.get(String(r && r.id)); return !saved || saved.status!==r.status || saved.actualHomeGoals!==r.actualHomeGoals || saved.actualAwayGoals!==r.actualAwayGoals; }))
-                throw new Error('IndexedDB no confirmó estado y marcador de todos los registros.');
-            // Solo tras verificación íntegra se libera la copia antigua que ocupaba localStorage.
-            try { BetagsStorageV8.removeItem(MODEL_PREDICTIONS_STORAGE_KEY); } catch (_) {}
             return true;
         }
-
         let modelPredictionsLoadPromise = null;
         async function readOrMigrateModelPredictions() {
             if (modelPredictionsLoadPromise) return modelPredictionsLoadPromise;
             modelPredictionsLoadPromise = (async () => {
-                const fromDb = await readModelPredictionsFromDb();
-                if (Array.isArray(fromDb)) return fromDb;
-                const raw = BetagsStorageV8.getItem(MODEL_PREDICTIONS_STORAGE_KEY);
-                if (raw === null) return [];
-                const legacy = JSON.parse(raw);
-                if (!Array.isArray(legacy)) throw new Error('La copia legacy existe, pero no contiene una lista válida; se dejó intacta.');
-                await persistModelPredictionsAndVerify(legacy);
-                return legacy;
+                if(modelPredictionWriteBusy)throw Error('A1 está guardando; espera antes de leer.');
+                modelPredictionDbBaseline=undefined;
+                const fromDb=await readModelPredictionsFromDb();
+                if(fromDb!==null&&!Array.isArray(fromDb))throw Error('A1 IndexedDB no contiene una lista válida; no se reemplazó.');
+                modelPredictionDbBaseline=a1SnapshotText(fromDb);modelPredictionDbConflict=false;
+                const raw=BetagsStorageV8.getItem(MODEL_PREDICTIONS_STORAGE_KEY);
+                if(raw===null)return fromDb||[];
+                let legacy;
+                try{legacy=JSON.parse(raw);}catch(e){modelPredictionDbConflict=true;throw Error('La copia legacy es inválida; se dejó intacta.');}
+                if(!Array.isArray(legacy)){modelPredictionDbConflict=true;throw Error('La copia legacy no es una lista; se dejó intacta.');}
+                if(fromDb!==null&&a1SnapshotText(fromDb)!==a1SnapshotText(legacy)){
+                    modelPredictionDbConflict=true;
+                    showToast('A1: existen dos copias distintas. Ambas se conservan; guardado bloqueado. Exporta respaldo.');
+                    return fromDb;
+                }
+                if(fromDb===null)await persistModelPredictionsAndVerify(legacy);
+                if(BetagsStorageV8.getItem(MODEL_PREDICTIONS_STORAGE_KEY)===raw){try{BetagsStorageV8.removeItem(MODEL_PREDICTIONS_STORAGE_KEY);}catch(_){}}
+                else{modelPredictionDbConflict=true;showToast('A1: la copia antigua cambió durante la migración. No se borró.');}
+                return fromDb||legacy;
             })();
-            try { return await modelPredictionsLoadPromise; }
-            finally { modelPredictionsLoadPromise = null; }
+            try{return await modelPredictionsLoadPromise;}finally{modelPredictionsLoadPromise=null;}
         }
         let modelPredictionRecords = [];
         let modelPredictionPreviewRows = [];
@@ -7819,6 +7838,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 // Shared single-flight migration prevents concurrent auth/onload reads
                 // from racing and replacing a legacy payload with an empty array.
                 const records = await readOrMigrateModelPredictions();
+                if(!isArea1Admin())return;
                 modelPredictionRecords = Array.isArray(records) ? records : [];
                 area1LoadedOwnerId = AREA1_OWNER_USER_ID;
             } catch (e) {
@@ -7829,16 +7849,14 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             }
             renderModelPredictionLog();
             fitPoissonCalibrationFromModelPredictions();
-            reconcileSettledA1Bets();
+            if(modelPredictionDbBaseline!==undefined&&!modelPredictionDbConflict)reconcileSettledA1Bets();
         }
 
         async function persistModelPredictionRecords() {
-            if (currentUser && !isArea1Admin()) throw new Error('Área 1 es de solo lectura para esta cuenta.');
+            if (!isArea1Admin()) throw new Error('Área 1 es de solo lectura para esta cuenta.');
             await persistModelPredictionsAndVerify(modelPredictionRecords);
-            cleanupLegacySettledA1AIEvaluations();
-            renderModelPredictionLog();
-            fitPoissonCalibrationFromModelPredictions();
-            renderA1PendingMarkets();
+            try {cleanupLegacySettledA1AIEvaluations();renderModelPredictionLog();fitPoissonCalibrationFromModelPredictions();renderA1PendingMarkets();}
+            catch(e){console.error('[A1] Guardado confirmado; error posterior de interfaz:',e);showToast('Datos guardados. No se pudo actualizar toda la interfaz; revisa al recargar.');}
             return true;
         }
 
@@ -8162,6 +8180,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 parsed.rows.forEach(r => {
                     r.matchDate = selectedBatchDate;
                     window.BetagsEngineV3?.applyNewA1(r);
+                    r.analyzedAt=new Date().toISOString();
                     r.fingerprint = modelPredictionFingerprint(r);
                 });
                 const existing = new Set(modelPredictionRecords.map(r=>r.fingerprint));
@@ -8180,26 +8199,34 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             return String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
         }
 
+        let a1BatchSavingV872=false;
         async function saveModelPredictionBatch() {
+            if(a1BatchSavingV872||modelPredictionWriteBusy)return;
             if (!isArea1Admin()) { showToast('Solo el administrador puede cargar pronósticos en Área 1.'); return; }
             if (!modelPredictionPreviewRows.some(r=>!r.duplicate)) return;
+            const existing=new Set(modelPredictionRecords.map(r=>r.fingerprint||modelPredictionFingerprint(r)));
+            const fresh=modelPredictionPreviewRows.filter(r=>{if(r.duplicate||existing.has(r.fingerprint))return false;existing.add(r.fingerprint);return true;});
+            if(!fresh.length){showToast('El lote ya está guardado. Revisa nuevamente los partidos.');return;}
+            a1BatchSavingV872=true;
+            document.getElementById('saveModelPredictionBatchBtn').disabled=true;
             const now = new Date().toISOString();
-            const newRows = modelPredictionPreviewRows.filter(r=>!r.duplicate).map(r=>({
+            const newRows = fresh.map(r=>({
                 id: (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random()*16|0; return (c==='x'?r:(r&0x3|0x8)).toString(16); }),
                 fingerprint:r.fingerprint, matchKey:`${r.home} vs ${r.away}`, league:r.league, home:r.home, away:r.away,
-                matchDate:normalizeModelMatchDate(r.matchDate), kickoff:r.kickoff, analyzedAt:now, modelVersion:r.modelVersion,
+                matchDate:normalizeModelMatchDate(r.matchDate), kickoff:r.kickoff, analyzedAt:r.analyzedAt||now, modelVersion:r.modelVersion,
                 inputs:{homeGF:r.homeGF,homeGA:r.homeGA,awayGF:r.awayGF,awayGA:r.awayGA, ...(Number.isFinite(r.homePPG)?{homePPG:r.homePPG}:{}), ...(Number.isFinite(r.awayPPG)?{awayPPG:r.awayPPG}:{})},
                 lambdas:{home:r.lambdaHome,away:r.lambdaAway}, probabilities:r.probabilities,
                 odds:{homeWin:'',draw:'',awayWin:'',over25:'',under25:'',bttsYes:'',bttsNo:''},
                 status:'PENDING', actualHomeGoals:null, actualAwayGoals:null, results:null, settledAt:null
             }));
             modelPredictionRecords = [...newRows,...modelPredictionRecords];
-            try { await persistModelPredictionRecords(); } catch(e) { modelPredictionRecords=modelPredictionRecords.filter(r=>!newRows.some(n=>String(n.id)===String(r.id))); console.error(e); showToast('No se guardaron los nuevos pronósticos: '+e.message); return; }
+            try { await persistModelPredictionRecords(); } catch(e) { modelPredictionRecords=modelPredictionRecords.filter(r=>!newRows.some(n=>String(n.id)===String(r.id))); console.error(e); showToast('No se guardaron los nuevos pronósticos: '+e.message); a1BatchSavingV872=false;document.getElementById('saveModelPredictionBatchBtn').disabled=false;return; }
             modelPredictionPreviewRows=[];
             document.getElementById('saveModelPredictionBatchBtn').disabled=true;
             document.getElementById('modelPredictionPreview').classList.add('hidden');
             document.getElementById('modelPredictionParseStatus').innerText=`Se guardaron ${newRows.length} predicciones localmente. Si hay sesión iniciada, se intentará sincronizar con Supabase.`;
             if (currentUser && supabaseClient) await syncModelPredictionsToCloud(newRows);
+            a1BatchSavingV872=false;
             showToast(`${newRows.length} pronósticos guardados en memoria independiente.`);
         }
 
@@ -8318,6 +8345,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                     if (rows.length < pageSize) break;
                     pageFrom += pageSize;
                 }
+                if(!isArea1Admin()||modelPredictionWriteBusy)throw Error('La sesión cambió o A1 está guardando. Vuelve a sincronizar.');
                 const map=new Map(modelPredictionRecords.map(r=>[r.fingerprint || r.id,r]));
                 allCloudRows.forEach(db=>{
                     const cloud={id:db.id,fingerprint:db.fingerprint,matchKey:db.match_key,league:db.league,home:db.home_team,away:db.away_team,
@@ -8336,9 +8364,10 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                         map.set(cloud.fingerprint || cloud.id, preferred);
                     }
                 });
+                const beforeCloud=modelPredictionRecords;
                 modelPredictionRecords=Array.from(map.values()).sort((a,b)=>String(b.analyzedAt).localeCompare(String(a.analyzedAt)));
+                try{await persistModelPredictionRecords();}catch(e){modelPredictionRecords=beforeCloud;throw e;}
                 area1CentralLoaded = true;
-                await persistModelPredictionRecords();
                 fitPoissonCalibrationFromModelPredictions();
                 if (modelPredictionCalibrationEnabled && Number(document.getElementById('homeGf')?.value || 0) + Number(document.getElementById('awayGf')?.value || 0) > 0) calculatePoisson();
                 renderModelPreselector();
@@ -8347,6 +8376,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         }
 
         async function updateModelPredictionOdds(id, market, value) {
+            if(modelPredictionWriteBusy){showToast('A1 está guardando otra operación. Inténtalo de nuevo.');return;}
             if (!isArea1Admin()) { showToast('Solo el administrador puede modificar Área 1.'); return; }
             const r=modelPredictionRecords.find(x=>x.id===id); if(!r||r.status==='SETTLED')return;
             const previous=JSON.stringify(r.odds||{}); r.odds=r.odds||{}; r.odds[market]=value===''?'':Math.max(1,Number(value)||1).toString();
@@ -8355,14 +8385,16 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         }
 
         async function settleModelPrediction(id) {
+            if(modelPredictionWriteBusy)return;
             if (!isArea1Admin()) { showToast('Solo el administrador puede liquidar pronósticos de Área 1.'); return; }
             const r=modelPredictionRecords.find(x=>x.id===id); if(!r)return;
-            const hg=Number(document.getElementById(`mp_home_score_${id}`)?.value), ag=Number(document.getElementById(`mp_away_score_${id}`)?.value);
-            if(!Number.isInteger(hg)||!Number.isInteger(ag)||hg<0||ag<0){showToast('Introduce un marcador válido para ambos equipos.');return;}
+            const hg=a1StrictScoreV872(document.getElementById(`mp_home_score_${id}`)?.value), ag=a1StrictScoreV872(document.getElementById(`mp_away_score_${id}`)?.value);
+            if(!Number.isSafeInteger(hg)||!Number.isSafeInteger(ag)||hg<0||ag<0){showToast('Introduce un marcador válido para ambos equipos.');return;}
             const before=JSON.parse(JSON.stringify(r));
             if (!applyModelPredictionScore(r,hg,ag,'manual')) { showToast('Este pronóstico ya está resuelto o el marcador no es válido.'); return; }
             try { await persistModelPredictionRecords(); if(currentUser&&supabaseClient) await syncModelPredictionsToCloud([r]); }
-            catch(e) { Object.assign(r,before); console.error('[ModelPredictions] manual settlement persistence failed',e); showToast('No se guardó el marcador; se restauró el pronóstico previo.'); return; }
+            catch(e) { for(const k of Object.keys(r))if(!Object.prototype.hasOwnProperty.call(before,k))delete r[k]; Object.assign(r,before); console.error('[ModelPredictions] manual settlement persistence failed',e); showToast('No se guardó el marcador; se restauró el pronóstico previo.'); return; }
+            try {settleA1LinkedPendingBets(r,hg,ag);}catch(e){console.error('[A1] Marcador guardado; conciliación pendiente',e);showToast('Marcador guardado; revisa las apuestas vinculadas.');return;}
             showToast('Marcador guardado: se resolvieron 1X2, Over/Under 2.5 y BTTS.');
         }
 
@@ -8480,7 +8512,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                         normalizeModelResultTeam(record.away)===normalizeModelResultTeam(row.away));
                     const pending=candidates.filter(record => record.status!=='SETTLED');
                     if (pending.length===1) {
-                        row.status='MATCHED'; row.recordId=pending[0].id; row.message='Pronóstico pendiente encontrado.';
+                        row.status='MATCHED'; row.recordId=pending[0].id; row.recordMatchDate=pending[0].matchDate;row.recordFingerprint=pending[0].fingerprint; row.message='Pronóstico pendiente encontrado.';
                     } else if (pending.length>1 || candidates.length>1) {
                         row.status='AMBIGUOUS'; row.message='Hay más de un pronóstico coincidente; no se actualizará automáticamente.'; ambiguous++;
                     } else if (candidates.length===1 && candidates[0].status==='SETTLED') {
@@ -8597,8 +8629,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             let total = 0;
             modelPredictionRecords.forEach(record => {
                 if (!record || record.status !== 'SETTLED') return;
-                const home = Number(record.actualHomeGoals);
-                const away = Number(record.actualAwayGoals);
+                const home = a1StrictScoreV872(record.actualHomeGoals);
+                const away = a1StrictScoreV872(record.actualAwayGoals);
                 if (Number.isInteger(home) && Number.isInteger(away)) {
                     total += settleA1LinkedPendingBets(record, home, away);
                 }
@@ -8606,6 +8638,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             return total;
         }
 
+        function a1StrictScoreV872(v){return (typeof v==='number'||typeof v==='string'&&/^\d+$/.test(v.trim()))&&Number.isSafeInteger(Number(v))&&Number(v)>=0?Number(v):NaN;}
+        function a1StrictProbV872(v){return (typeof v==='number'||typeof v==='string'&&v.trim()!=='')&&Number.isFinite(Number(v))&&Number(v)>=0&&Number(v)<=1?Number(v):NaN;}
         function applyModelPredictionScore(record, homeGoals, awayGoals, source='manual') {
             if (!record || !Number.isInteger(homeGoals) || !Number.isInteger(awayGoals) || homeGoals<0 || awayGoals<0) return false;
             if (record.status==='SETTLED') return false;
@@ -8614,13 +8648,12 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             record.results={oneXTwo:homeGoals>awayGoals?'homeWin':homeGoals===awayGoals?'draw':'awayWin',overUnder:over?'over25':'under25',btts:btts?'bttsYes':'bttsNo',
                 homeWin:homeGoals>awayGoals?'WON':'LOST',draw:homeGoals===awayGoals?'WON':'LOST',awayWin:homeGoals<awayGoals?'WON':'LOST',over25:over?'WON':'LOST',under25:over?'LOST':'WON',bttsYes:btts?'WON':'LOST',bttsNo:btts?'LOST':'WON',
                 source:source==='table_import'?'results_table_import':'manual_entry'};
-            // El marcador de A1 también liquida las sencillas vinculadas de la bitácora.
-            // La llamada está aquí para cubrir tanto captura manual como importación masiva.
-            settleA1LinkedPendingBets(record, homeGoals, awayGoals);
+            // Las apuestas vinculadas se concilian únicamente después de confirmar A1 en IndexedDB.
             return true;
         }
 
         async function applyModelPredictionResultsImport() {
+            if(modelPredictionWriteBusy)return;
             if (!isArea1Admin()) { showToast('Solo el administrador puede actualizar resultados de Área 1.'); return; }
             const status=document.getElementById('modelPredictionResultsStatus');
             const applyBtn=document.getElementById('applyModelPredictionResultsBtn');
@@ -8632,21 +8665,16 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             }
             if (applyBtn) applyBtn.disabled=true;
             const beforeImport=JSON.parse(JSON.stringify(modelPredictionRecords));
-            const updated=[], skipped=[], errors=[];
+            const updated=[], skipped=[], errors=[];let committed=false;
             const normComp=normalizeModelResultCompetition, normTeam=normalizeModelResultTeam;
             const sameFixture=(r,row)=>r && normComp(r.league)===normComp(row.league) && normTeam(r.home)===normTeam(row.home) && normTeam(r.away)===normTeam(row.away);
             try {
                 for (const row of ready) {
-                    const hg=Number(row.score.homeGoals), ag=Number(row.score.awayGoals);
+                    const hg=a1StrictScoreV872(row.score.homeGoals), ag=a1StrictScoreV872(row.score.awayGoals);
                     if (!Number.isInteger(hg)||!Number.isInteger(ag)||hg<0||ag<0) { skipped.push(row); errors.push(`${row.home} vs ${row.away}: marcador inválido`); continue; }
-                    // Resolver de nuevo por ID y validar identidad completa. Si ID quedó obsoleto,
-                    // solo se admite un único candidato pendiente con liga y equipos exactos normalizados.
-                    let record=modelPredictionRecords.find(item=>String(item?.id)===String(row.recordId) && item.status!=='SETTLED' && sameFixture(item,row));
-                    if (!record) {
-                        const candidates=modelPredictionRecords.filter(item=>item && item.status!=='SETTLED' && sameFixture(item,row));
-                        if (candidates.length===1) record=candidates[0];
-                        else { skipped.push(row); errors.push(`${row.home} vs ${row.away}: ${candidates.length? 'coincidencia duplicada':'pronóstico pendiente no encontrado'}`); continue; }
-                    }
+                    // Una revisión caducada nunca se reasigna a otro encuentro de los mismos equipos.
+                    const record=modelPredictionRecords.find(item=>String(item?.id)===String(row.recordId) && item.status!=='SETTLED' && sameFixture(item,row) && item.matchDate===row.recordMatchDate && item.fingerprint===row.recordFingerprint);
+                    if(!record){skipped.push(row);errors.push(`${row.home} vs ${row.away}: revisión caducada; revisa resultados de nuevo`);continue;}
                     // No aceptar una mutación parcial: se valida antes y se guarda el registro completo.
                     const ok=applyModelPredictionScore(record,hg,ag,'table_import');
                     if (ok && record.status==='SETTLED' && Number(record.actualHomeGoals)===hg && Number(record.actualAwayGoals)===ag) updated.push(record);
@@ -8661,7 +8689,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 }
                 // Guardado transaccional fuera de localStorage: evita el límite de cuota.
                 // Si IndexedDB falla, restauramos el snapshot en memoria y no anunciamos éxito.
-                await persistModelPredictionsAndVerify(modelPredictionRecords);
+                await persistModelPredictionsAndVerify(modelPredictionRecords);committed=true;
+                try {for(const r of updated)settleA1LinkedPendingBets(r,r.actualHomeGoals,r.actualAwayGoals);}catch(e){console.error('[A1] Marcadores guardados; conciliación de apuestas pendiente',e);}
                 try {
                     cleanupLegacySettledA1AIEvaluations();
                     renderModelPredictionLog(); fitPoissonCalibrationFromModelPredictions(); renderA1PendingMarkets();
@@ -8680,6 +8709,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 showToast(`${updated.length} pronósticos actualizados; ${skipped.length} omitidos.`);
                 console.info('[BETAGS import results] Aplicación confirmada', {updated:updated.length, skipped:skipped.length, cloudSynced, ids:[...updatedIds]});
             } catch(error) {
+                if(committed){console.error('[A1] Marcadores confirmados; fallo posterior:',error);if(status)status.textContent='Marcadores guardados; falló una tarea posterior. Actualiza la vista y revisa apuestas vinculadas.';return;}
                 modelPredictionRecords=beforeImport;
                 console.error('[BETAGS import results] Error al guardar; snapshot restaurado:',error);
                 if (status) status.textContent=`Error al persistir en IndexedDB: ${error.message||error}. No se confirmó la actualización; memoria en pantalla restaurada.`;
@@ -9536,35 +9566,13 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         // No toca pronósticos, apuestas, calibración, Poisson ni Supabase.
         function isA1PredictionConfirmedSettled(record) {
             return !!record && record.status === 'SETTLED' &&
-                Number.isInteger(Number(record.actualHomeGoals)) && Number(record.actualHomeGoals) >= 0 &&
-                Number.isInteger(Number(record.actualAwayGoals)) && Number(record.actualAwayGoals) >= 0 &&
+                Number.isSafeInteger(a1StrictScoreV872(record.actualHomeGoals)) &&
+                Number.isSafeInteger(a1StrictScoreV872(record.actualAwayGoals)) &&
                 !!record.results && !!record.settledAt;
         }
         function cleanupSettledA1AIEvaluations(options = {}) {
-            try {
-                const all = getA1AIEvaluations();
-                const records = Array.isArray(modelPredictionRecords) ? modelPredictionRecords : [];
-                let removed = 0;
-                Object.keys(all).forEach(matchId => {
-                    const record = records.find(item => String(item && item.id) === String(matchId));
-                    if (!isA1PredictionConfirmedSettled(record)) return;
-                    // Verifica además que la copia que se acaba de persistir localmente
-                    // contenga el estado resuelto y sus resultados antes de borrar.
-                    let persisted = [];
-                    try { persisted = JSON.parse(BetagsStorageV8.getItem(MODEL_PREDICTIONS_STORAGE_KEY) || '[]'); }
-                    catch (_) { return; }
-                    const saved = Array.isArray(persisted) ? persisted.find(item => String(item && item.id) === String(matchId)) : null;
-                    if (!isA1PredictionConfirmedSettled(saved)) return;
-                    delete all[matchId];
-                    removed++;
-                });
-                if (removed) BetagsStorageV8.setItem(A1_AI_7_STORAGE_KEY, JSON.stringify(all));
-                if (options.notify && removed) showToast('Se liberaron ' + removed + ' evaluaciones IA de partidos resueltos.');
-                return removed;
-            } catch (e) {
-                console.warn('[Área 1] No se pudo limpiar evaluación IA de partidos resueltos:', e);
-                return 0;
-            }
+            // V8.7.2: conservar las evaluaciones para auditoría; ya se guardan en IndexedDB V8.
+            return 0;
         }
         // Recuperación de evaluaciones antiguas: se ejecuta al iniciar/cargar
         // la memoria; únicamente purga evaluaciones cuyo partido ya está asentado.
@@ -9745,6 +9753,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             if(!/^\d{4}-\d{2}-\d{2}$/.test(data.fecha) || parsed.estado_web==='no_realizada' || new Set(fuentes.map(f=>new URL(f.url).hostname.toLowerCase().replace(/^www\./,''))).size<2 || !['Media','Alta'].includes(r.confianza) || (parsed.estado_web==='parcial'&&r.confianza!=='Media')) throw Error('Verificación o confianza insuficiente para una selección. Solicita una respuesta sin recomendación.');
             const base=data.selecciones.find(x=>x.key===r.key);
             const p=r.probabilidad_ajustada_pct;
+            if(!base||typeof base.prob_operativa!=='number'||!Number.isFinite(base.prob_operativa))throw Error('Probabilidad BETAGS ausente.');
             if(typeof p!=='number'||!Number.isFinite(p)||p<0.1||p>99.9||Math.abs(p*10-Math.round(p*10))>1e-7||Math.abs(p-base.prob_operativa)>5.000001) throw Error('Probabilidad IA inválida: máximo ±5 pp y un decimal.');
             if(typeof r.motivo!=='string'||!r.motivo.trim()) throw Error('Falta el fundamento de la estimación IA.');
             const price=base.cuota_casa;
@@ -10600,7 +10609,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 const p=calculateModelPredictionProbabilities({home:r.home,away:r.away,league:r.league,lambdaHome,lambdaAway},true);
                 if(!keys.every(k=>Number.isFinite(p[k])&&p[k]>=0&&p[k]<=1)||Math.abs(p.homeWin+p.draw+p.awayWin-1)>1e-9||Math.abs(p.over25+p.under25-1)>1e-9||Math.abs(p.bttsYes+p.bttsNo-1)>1e-9){invalid++;continue;}
                 const native=r.modelVersion===version&&r.probabilities?.engine?.parameters?.rhoMethod==='DYNAMIC_ORIGINAL'&&Math.abs(Number(r.probabilities?.rho)-p.rho)<1e-9&&keys.every(k=>typeof r.probabilities[k]==='number'&&Math.abs(r.probabilities[k]-p[k])<1e-9);
-                candidates.push({id,fixture,fingerprint:norm(r.fingerprint),verified,row:{...r,actualHomeGoals:h,actualAwayGoals:a,lambdas:{home:lambdaHome,away:lambdaAway},probabilities:p,classicHistoryVerified:verified,classicHistorySource:native&&verified?'PROSPECTIVE':'RETROSPECTIVE'}});
+                const compare=q=>{if(!q||!keys.every(k=>Number.isFinite(a1StrictProbV872(q[k]))))return null;return Math.max(...keys.map(k=>Math.abs(Number(q[k])-p[k])));};
+                candidates.push({id,fixture,fingerprint:norm(r.fingerprint),verified,row:{...r,actualHomeGoals:h,actualAwayGoals:a,lambdas:{home:lambdaHome,away:lambdaAway},probabilities:p,classicHistoryVerified:verified,classicHistorySource:native&&verified?'PROSPECTIVE':'RETROSPECTIVE',classicHistoryDeltaRaw:compare(r.probabilities?.original||r.probabilities),classicHistoryDeltaOperative:compare(r.probabilities)}});
             }
             // Preferir la captura verificada en duplicados; no elegir por resultado ni por calidad de predicción.
             // El resto conserva su orden de archivo. Deduplicación local a la vista; ningún registro se borra.
@@ -10628,7 +10638,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             if(!summary||!marketBody||!selectionBody||!reliability)return;
             const filter=document.getElementById('modelStatsLeagueFilter');
             const view=getModelStatsHistoryView();
-            const allSettled=view.rows.filter(r=>r.status==='SETTLED'&&Number.isInteger(Number(r.actualHomeGoals))&&Number.isInteger(Number(r.actualAwayGoals)));
+            const allSettled=view.rows.filter(r=>r?.status==='SETTLED'&&Number.isSafeInteger(a1StrictScoreV872(r.actualHomeGoals))&&Number.isSafeInteger(a1StrictScoreV872(r.actualAwayGoals)));
             const leagues=[...new Set(modelPredictionRecords.map(r=>String(r.league||'Sin competición').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es'));
             if(filter){
                 const current=filter.value||'ALL';
@@ -10644,7 +10654,11 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 const retro=settled.filter(r=>r.classicHistorySource==='RETROSPECTIVE').length,pro=settled.filter(r=>r.classicHistorySource==='PROSPECTIVE').length;
                 const reconstructed=(view.allRows||[]).filter(r=>selected==='ALL'||String(r.league||'Sin competición').trim()===selected);
                 const verified=reconstructed.filter(r=>r.classicHistoryVerified).length, uncertain=reconstructed.length-verified;
-                diagnostic.textContent=view.classic?(view.error?'Error de reconstrucción: '+view.error+' · Archivo guardado intacto.':`ORIGINAL BETAGS · ${view.scope==='VERIFIED'?'SOLO PREPARTIDO VERIFICADO (según cronología asumida)':'HISTORIAL COMPLETO DESCRIPTIVO'} · ${settled.length} evaluados de ${total} liquidados · ${reconstructed.length} reconstruibles (${verified} verificados según cronología, ${uncertain} no verificados / fuera del corte) · ${total-reconstructed.length} no reconstruibles o duplicados · ${retro} retrospectivos y ${pro} snapshots originales verificados en esta vista · ${pending} pendientes excluidos. ${selected==='ALL'?`Descartes descriptivos: ${view.invalid||0} inválidos, ${view.duplicates||0} duplicados. `:''}${view.scope==='ALL'&&uncertain?'ADVERTENCIA: incluye datos sin garantía prepartido; no mide rendimiento predictivo verificado. ':''}Diagnóstico cronológico global (informativo): ${view.diagnostic||''}`):'ARCHIVO · Probabilidades históricas congeladas, de las distintas versiones. No se modifica ningún registro.';
+                diagnostic.textContent=view.classic?(view.error?'Error de reconstrucción: '+view.error+' · Archivo guardado intacto.':`ORIGINAL BETAGS · ${view.scope==='VERIFIED'?'SOLO PREPARTIDO VERIFICADO (según cronología asumida)':'HISTORIAL COMPLETO DESCRIPTIVO'} · ${settled.length} evaluados de ${total} liquidados · ${reconstructed.length} reconstruibles (${verified} verificados según cronología, ${uncertain} no verificados / fuera del corte) · ${total-reconstructed.length} no reconstruibles o duplicados · ${retro} retrospectivos y ${pro} snapshots originales verificados en esta vista · ${pending} pendientes excluidos. ${selected==='ALL'?`Descartes descriptivos: ${view.invalid||0} inválidos, ${view.duplicates||0} duplicados. `:''}${view.scope==='ALL'&&uncertain?'ADVERTENCIA: incluye datos sin garantía prepartido; no mide rendimiento predictivo verificado. ':''}Diagnóstico cronológico global (informativo): ${view.diagnostic||''}`):'ARCHIVO · Probabilidades originales guardadas (antes de calibrar), de las distintas versiones. No se modifica ningún registro.';
+            }
+            if(diagnostic&&view.classic&&!view.error){
+                const describe=(key,label)=>{const deltas=settled.map(r=>r[key]).filter(v=>typeof v==='number'&&Number.isFinite(v));const changed=deltas.filter(v=>v>1e-8).length;return `${label}: ${deltas.length-changed} coinciden / ${changed} difieren / ${settled.length-deltas.length} sin comparación; diferencia máxima ${deltas.length?(deltas.reduce((a,b)=>Math.max(a,b),0)*100).toFixed(4)+' pp':'—'}`;};
+                diagnostic.textContent+=' · Auditoría individual (tolerancia 0.000001 pp): '+describe('classicHistoryDeltaRaw','Original guardada')+' · '+describe('classicHistoryDeltaOperative','Operativa guardada')+'.';
             }
             const pct=v=>Number.isFinite(v)?`${(v*100).toFixed(1)}%`:'—';
             const fmt=v=>Number.isFinite(v)?v.toFixed(4):'—';
@@ -10659,7 +10673,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 let n=0,correct=0,brier=0,logloss=0;
                 for(const r of settled){
                     const p=(r.probabilities?.original&&typeof r.probabilities.original==='object')?r.probabilities.original:(r.probabilities||{}),actual=actualFor(r);
-                    const vals=def.keys.map(k=>Number(p[k]));
+                    const vals=def.keys.map(k=>a1StrictProbV872(p[k]));
                     if(!vals.every(v=>Number.isFinite(v)&&v>=0&&v<=1))continue;
                     if(def.type==='multi'){
                         const sum=vals.reduce((a,b)=>a+b,0); if(sum<=0)continue;
@@ -10705,14 +10719,14 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 let n=0,probSum=0,observedSum=0,brierSum=0,logLossSum=0;
                 for(const r of settled){
                     const p=(r.probabilities?.original&&typeof r.probabilities.original==='object')?r.probabilities.original:(r.probabilities||{});
-                    let prob=Number(p[def.key]);
+                    let prob=a1StrictProbV872(p[def.key]);
                     if(def.complementOf && !Number.isFinite(prob)){
-                        const base=Number(p[def.complementOf]);
+                        const base=a1StrictProbV872(p[def.complementOf]);
                         if(Number.isFinite(base))prob=1-base;
                     }
                     if(!Number.isFinite(prob)||prob<0||prob>1)continue;
                     if(def.type==='multi'){
-                        const keys=['homeWin','draw','awayWin'],raw=keys.map(k=>Number(p[k]));
+                        const keys=['homeWin','draw','awayWin'],raw=keys.map(k=>a1StrictProbV872(p[k]));
                         if(!raw.every(v=>Number.isFinite(v)&&v>=0&&v<=1))continue;
                         const sum=raw.reduce((a,b)=>a+b,0);if(sum<=0)continue;
                         prob=raw[keys.indexOf(def.key)]/sum;
@@ -10735,13 +10749,13 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 const bins=Array.from({length:10},(_,i)=>({lo:i/10,hi:(i+1)/10,n:0,probSum:0,observed:0}));
                 for(const r of settled){
                     const p=(r.probabilities?.original&&typeof r.probabilities.original==='object')?r.probabilities.original:(r.probabilities||{});
-                    let prob=Number(p[def.key]);
+                    let prob=a1StrictProbV872(p[def.key]);
                     if(def.complementOf&&!Number.isFinite(prob)){
-                        const base=Number(p[def.complementOf]);if(Number.isFinite(base))prob=1-base;
+                        const base=a1StrictProbV872(p[def.complementOf]);if(Number.isFinite(base))prob=1-base;
                     }
                     if(!Number.isFinite(prob)||prob<0||prob>1)continue;
                     if(def.type==='multi'){
-                        const keys=['homeWin','draw','awayWin'],raw=keys.map(k=>Number(p[k]));
+                        const keys=['homeWin','draw','awayWin'],raw=keys.map(k=>a1StrictProbV872(p[k]));
                         if(!raw.every(v=>Number.isFinite(v)&&v>=0&&v<=1))continue;
                         const sum=raw.reduce((a,b)=>a+b,0);if(sum<=0)continue;
                         prob=raw[keys.indexOf(def.key)]/sum;
@@ -10796,13 +10810,13 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const definitions=[
                 {id:'1x2',title:'1X2',desc:'Promedio de las brechas absolutas entre Local, Empate y Visitante.',calc(rows){
                     let n=0,ps=[0,0,0],ys=[0,0,0];
-                    for(const r of rows){const p=(r.probabilities?.original&&typeof r.probabilities.original==='object')?r.probabilities.original:(r.probabilities||{});const vals=['homeWin','draw','awayWin'].map(k=>Number(p[k]));if(!vals.every(v=>Number.isFinite(v)&&v>=0&&v<=1))continue;const sum=vals.reduce((a,b)=>a+b,0);if(sum<=0)continue;const hg=Number(r.actualHomeGoals),ag=Number(r.actualAwayGoals);const truth=[hg>ag,hg===ag,hg<ag];vals.forEach((v,i)=>{ps[i]+=v/sum;ys[i]+=truth[i]?1:0;});n++;}
+                    for(const r of rows){const p=(r.probabilities?.original&&typeof r.probabilities.original==='object')?r.probabilities.original:(r.probabilities||{});const vals=['homeWin','draw','awayWin'].map(k=>a1StrictProbV872(p[k]));if(!vals.every(v=>Number.isFinite(v)&&v>=0&&v<=1))continue;const sum=vals.reduce((a,b)=>a+b,0);if(sum<=0)continue;const hg=Number(r.actualHomeGoals),ag=Number(r.actualAwayGoals);const truth=[hg>ag,hg===ag,hg<ag];vals.forEach((v,i)=>{ps[i]+=v/sum;ys[i]+=truth[i]?1:0;});n++;}
                     if(!n)return null;const pred=ps.map(v=>v/n),real=ys.map(v=>v/n),d=pred.map((v,i)=>(v-real[i])*100);return {n,pred:pred.map(pct).join(' / '),real:real.map(pct).join(' / '),deviation:d.reduce((a,b)=>a+Math.abs(b),0)/3};
                 }},
                 {id:'ou',title:'Over / Under 2.5',desc:'Brecha de frecuencia para Over 2.5 (Under es su complemento).',calc(rows){return leagueBinaryMetric(rows,'over25',r=>Number(r.actualHomeGoals)+Number(r.actualAwayGoals)>=3);}},
                 {id:'btts',title:'BTTS',desc:'Brecha de frecuencia para BTTS Sí (BTTS No es su complemento).',calc(rows){return leagueBinaryMetric(rows,'bttsYes',r=>Number(r.actualHomeGoals)>0&&Number(r.actualAwayGoals)>0);}}
             ];
-            function leagueBinaryMetric(rows,key,outcome){let n=0,ps=0,ys=0;for(const r of rows){const p=(r.probabilities?.original&&typeof r.probabilities.original==='object')?r.probabilities.original:(r.probabilities||{});const prob=Number(p[key]);if(!Number.isFinite(prob)||prob<0||prob>1)continue;n++;ps+=prob;ys+=outcome(r)?1:0;}return n?{n,pred:pct(ps/n),real:pct(ys/n),deviation:(ps/n-ys/n)*100}:null;}
+            function leagueBinaryMetric(rows,key,outcome){let n=0,ps=0,ys=0;for(const r of rows){const p=(r.probabilities?.original&&typeof r.probabilities.original==='object')?r.probabilities.original:(r.probabilities||{});const prob=a1StrictProbV872(p[key]);if(!Number.isFinite(prob)||prob<0||prob>1)continue;n++;ps+=prob;ys+=outcome(r)?1:0;}return n?{n,pred:pct(ps/n),real:pct(ys/n),deviation:(ps/n-ys/n)*100}:null;}
             root.innerHTML=definitions.map(def=>{
                 const rows=[...groups.entries()].map(([league,records])=>({league,metric:def.calc(records)})).filter(x=>x.metric&&x.metric.n>=minSample).sort((a,b)=>Math.abs(a.metric.deviation)-Math.abs(b.metric.deviation)||b.metric.n-a.metric.n);
                 const body=rows.length?rows.map((x,i)=>`<tr class="border-t border-slate-800"><td class="p-2 text-slate-100 font-bold">${i+1}. ${escapeModelPredictionHtml(x.league)}</td><td class="p-2 text-slate-300">${x.metric.n}</td><td class="p-2 text-slate-300 whitespace-nowrap">${x.metric.pred}</td><td class="p-2 text-slate-300 whitespace-nowrap">${x.metric.real}</td><td class="p-2 font-black whitespace-nowrap ${tone(x.metric.deviation)}">${gap(x.metric.deviation)}</td></tr>`).join(''):`<tr><td colspan="5" class="p-3 text-center text-slate-500">No hay ligas con al menos ${minSample} partidos válidos en este mercado.</td></tr>`;
@@ -12441,9 +12455,9 @@ document.addEventListener('keydown', function(event) {
                     <span id="modelStatsPendingHint" class="text-[9px] text-slate-500 ml-auto">Los pendientes no entran en las métricas.</span>
                 </div>
                 <div class="rounded-xl border border-emerald-500/30 bg-emerald-950/15 p-3 space-y-2">
-                    <div class="text-[10px] font-black text-emerald-300">ORIGINAL BETAGS · RECONSTRUCCIÓN HISTÓRICA V8.7.1</div>
+                    <div class="text-[10px] font-black text-emerald-300">ORIGINAL BETAGS · AUDITORÍA HISTÓRICA V8.7.2</div>
                     <label for="classicHistoryModeV87" class="block text-[9px] text-slate-400">Fuente de las estadísticas (no cambia el historial)</label>
-                    <select id="classicHistoryModeV87" onchange="renderModelPredictionStats()" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-2 text-xs text-slate-200"><option value="CLASSIC" selected>Original BETAGS · historial completo (descriptivo)</option><option value="VERIFIED">Original BETAGS · solo prepartido verificado</option><option value="ARCHIVE">Archivo · probabilidades históricas guardadas</option></select>
+                    <select id="classicHistoryModeV87" onchange="renderModelPredictionStats()" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-2 text-xs text-slate-200"><option value="CLASSIC" selected>Original BETAGS · historial completo (descriptivo)</option><option value="VERIFIED">Original BETAGS · solo prepartido verificado</option><option value="ARCHIVE">Archivo · probabilidades originales guardadas</option></select>
                     <div class="flex flex-wrap gap-2"><button type="button" onclick="renderModelPredictionStats()" class="rounded-lg border border-cyan-500/30 px-3 py-2 text-[10px] text-cyan-200 font-bold">Comprobar / actualizar reconstrucción</button><button type="button" onclick="if(isArea1Admin()) BetagsStorageV8.exportBackup()" class="rounded-lg border border-emerald-500/30 px-3 py-2 text-[10px] text-emerald-200 font-bold">Exportar respaldo JSON</button></div>
                     <p id="classicHistoryDiagnosticV87" class="text-[9px] text-slate-300 break-words" role="status">Calculando muestra elegible…</p>
                     <p class="text-[8px] text-slate-400">No se guardan copias de probabilidades reconstruidas. Los pendientes conservan sus datos y entran en el historial completo al liquidarse si son reconstruibles, incluso el mismo día. El filtro temporal permanece en la vista verificada y el entrenamiento. Las apuestas y las demás herramientas usan sus datos guardados.</p>
