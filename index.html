@@ -9520,7 +9520,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         }
         // API pilot · uses the same local card validator; never changes Poisson or registers a bet.
         let betagsAiResearchBusy = false;
-        const betagsAiProfilesV881=Object.freeze({sol:'GPT-6.2 Sol · optimizado',terra:'GPT-6.1 Terra · económico',luna:'GPT-6 Luna · bajo costo',sol_deep:'GPT-6.2 Sol · profundo'});
+        const betagsAiProfilesV881=Object.freeze({sol:'GPT-6.2 Sol · optimizado',terra:'GPT-6.1 Terra · económico',luna:'GPT-6 Luna · bajo costo',sol_deep:'GPT-6.2 Sol · profundo',gemini_lite:'Gemini 3.1 Flash-Lite · económico',gemini_35_lite:'Gemini 3.5 Flash-Lite · equilibrado',gemini_flash:'Gemini 3.8 Flash · avanzado'});
         // Metadata is attached only to the exact server response, not to pasted or edited JSON.
         const betagsAiPendingReportV881=new Map();
         const betagsAiReasonsV881=Object.freeze({candidate_valid:'Candidata experimental disponible',candidate_base:'Candidata experimental · base BETAGS conservada',no_candidate:'La IA no encontró candidata con evidencia y valor suficientes',evidence_insufficient:'Evidencia web insuficiente: dos dominios, una página inspeccionada y una fecha declarada son necesarios',model_unverified:'La IA no confirmó suficientemente el encuentro o la evidencia',cutoff:'La investigación terminó después del inicio registrado',candidate_invalid:'La candidata no superó los controles de probabilidad, cuota, EV o confianza'});
@@ -9530,10 +9530,19 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const evidence=(Array.isArray(r.evidence)?r.evidence:[]).slice(0,12).filter(x=>x&&['inspected','cited','retrieved'].includes(x.level)).map(x=>({url:String(x.url||'').slice(0,1500),level:x.level}));
             return {revision:r.revision,profile:String(r.profile||''),model:String(result.model||''),reason:Object.prototype.hasOwnProperty.call(betagsAiReasonsV881,r.reason)?r.reason:'no_candidate',
                 domains:num(r.domains),inspected_domains:num(r.inspected_domains),searches:num(r.searches),opened:num(r.opened),found:num(r.found),retrieved:num(r.retrieved),cited:num(r.cited),web_actions:num(r.web_actions),
-                input_tokens:num(u.input_tokens),output_tokens:num(u.output_tokens),cached_tokens:num(u.cached_tokens),estimated_usd:num(u.estimated_usd),elapsed_ms:num(u.elapsed_ms),usage_saved:result.usage_saved===true,evidence};
+                input_tokens:num(u.input_tokens),output_tokens:num(u.output_tokens),cached_tokens:num(u.cached_tokens),estimated_usd:num(u.estimated_usd),elapsed_ms:num(u.elapsed_ms),usage_saved:result.usage_saved===true,evidence,provider:r.provider==='gemini'?'gemini':'openai',cost_scope:u.cost_scope==='tokens_only'?'tokens_only':'estimate',visible_search_extra_usd:num(u.visible_search_extra_usd),search_queries:Array.isArray(r.search_queries)?r.search_queries.filter(x=>typeof x==='string').slice(0,40).map(x=>x.slice(0,500)):[],search_widget:typeof r.search_widget==='string'?r.search_widget.slice(0,40000):''};
         }
-        function betagsAiReportTextV881(r){if(!r)return '';const n=v=>typeof v==='number'&&Number.isFinite(v)?String(v):'—';return ' · '+(betagsAiReasonsV881[r.reason]||'Resultado IA')+' · Búsquedas: '+n(r.searches)+' · Páginas abiertas: '+n(r.opened)+' · Dominios aceptados: '+n(r.domains)+' · Tokens entrada/salida: '+n(r.input_tokens)+'/'+n(r.output_tokens)+' · Costo estimado: '+(typeof r.estimated_usd==='number'?'$'+r.estimated_usd.toFixed(4)+' USD':'no disponible')+(r.usage_saved?'':' · Registro de consumo no confirmado');}
-        function betagsAiReportHtmlV881(r,safe){if(!r||!['1.2','1.3'].includes(r.revision))return '';const n=v=>typeof v==='number'&&Number.isFinite(v)?String(v):'—';const row=(a,b)=>`<div class="flex justify-between gap-2"><span>${safe(a)}</span><b>${safe(b)}</b></div>`;return `<div class="mt-3 p-3 rounded-xl bg-slate-100 text-slate-700 text-[11px] space-y-1"><b>DIAGNÓSTICO API · ${safe(r.model)}</b><p>${safe(betagsAiReasonsV881[r.reason]||'Resultado IA')}</p>${row('Búsquedas / acciones web',n(r.searches)+' / '+n(r.web_actions))}${row('Abiertas / búsqueda dentro de página',n(r.opened)+' / '+n(r.found))}${row('Recuperadas / citadas',n(r.retrieved)+' / '+n(r.cited))}${row('Dominios aceptados / inspeccionados',n(r.domains)+' / '+n(r.inspected_domains))}${row('Tokens entrada / salida',n(r.input_tokens)+' / '+n(r.output_tokens))}${row('Tokens de caché',n(r.cached_tokens))}${row('Tiempo',typeof r.elapsed_ms==='number'?(r.elapsed_ms/1000).toFixed(1)+' s':'—')}${row('Costo estimado',typeof r.estimated_usd==='number'&&Number.isFinite(r.estimated_usd)?'$'+r.estimated_usd.toFixed(4)+' USD':'—')}<p class="text-[10px]">Trazabilidad técnica, no comprobación independiente de hechos ni fechas. ${r.usage_saved?'Consumo registrado.':'Registro de consumo no confirmado.'}</p></div>`;}
+        function betagsAiReportTextV881(r){if(!r)return '';const n=v=>typeof v==='number'&&Number.isFinite(v)?String(v):'—';return ' · '+(betagsAiReasonsV881[r.reason]||'Resultado IA')+' · Búsquedas: '+n(r.searches)+' · Páginas abiertas: '+n(r.opened)+' · Dominios aceptados: '+n(r.domains)+' · Tokens entrada/salida: '+n(r.input_tokens)+'/'+n(r.output_tokens)+(r.cost_scope==='tokens_only'?' · Costo estimado de tokens (búsquedas aparte): ':' · Costo estimado: ')+(typeof r.estimated_usd==='number'?'$'+r.estimated_usd.toFixed(4)+' USD':'no disponible')+(r.usage_saved?'':' · Registro de consumo no confirmado');}
+        function betagsGeminiSearchWidgetV885(r,safe){
+            if(!r||r.provider!=='gemini')return '';
+            const queries=Array.isArray(r.search_queries)?r.search_queries.filter(x=>typeof x==='string').slice(0,40):[];
+            const links=queries.map(x=>`<a class="underline text-blue-700 block break-words" href="https://www.google.com/search?q=${safe(encodeURIComponent(x))}" target="_blank" rel="noopener noreferrer">${safe(x)}</a>`).join('');
+            // Google-provided search suggestions are isolated from BETAGS. No scripts, forms, or parent access.
+            const widget=typeof r.search_widget==='string'&&r.search_widget.length<=40000?r.search_widget:'';
+            const doc=`<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src https://www.google.com data:; base-uri 'none'; form-action 'none'"><base target="_blank"></head><body>${widget}</body></html>`;
+            return `<div class="mt-2"><b>Búsqueda de Google</b>${widget?`<iframe title="Sugerencias de búsqueda de Google" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" class="w-full h-32 border-0" srcdoc="${safe(doc)}"></iframe>`:''}${links}</div>`;
+        }
+        function betagsAiReportHtmlV881(r,safe){if(!r||!['1.2','1.3'].includes(r.revision))return '';const n=v=>typeof v==='number'&&Number.isFinite(v)?String(v):'—';const row=(a,b)=>`<div class="flex justify-between gap-2"><span>${safe(a)}</span><b>${safe(b)}</b></div>`;return `<div class="mt-3 p-3 rounded-xl bg-slate-100 text-slate-700 text-[11px] space-y-1"><b>DIAGNÓSTICO API · ${safe(r.model)}</b><p>${safe(betagsAiReasonsV881[r.reason]||'Resultado IA')}</p>${row('Búsquedas / acciones web',n(r.searches)+' / '+n(r.web_actions))}${row('Abiertas / búsqueda dentro de página',n(r.opened)+' / '+n(r.found))}${row('Recuperadas / citadas',n(r.retrieved)+' / '+n(r.cited))}${row('Dominios aceptados / inspeccionados',n(r.domains)+' / '+n(r.inspected_domains))}${row('Tokens entrada / salida',n(r.input_tokens)+' / '+n(r.output_tokens))}${row('Tokens de caché',n(r.cached_tokens))}${row('Tiempo',typeof r.elapsed_ms==='number'?(r.elapsed_ms/1000).toFixed(1)+' s':'—')}${row(r.cost_scope==='tokens_only'?'Costo estimado de tokens':'Costo estimado',typeof r.estimated_usd==='number'&&Number.isFinite(r.estimated_usd)?'$'+r.estimated_usd.toFixed(4)+' USD':'—')}${r.provider==='gemini'?`<p class="text-[10px]">Búsquedas visibles: ${safe(n(r.searches))}. Cargo adicional si se agotó la franquicia: estimación visible ${typeof r.visible_search_extra_usd==='number'?'$'+r.visible_search_extra_usd.toFixed(4)+' USD':'—'}. Google puede facturar más búsquedas que las visibles. Consulta la facturación real.</p>${betagsGeminiSearchWidgetV885(r,safe)}`:''}<p class="text-[10px]">Trazabilidad técnica, no comprobación independiente de hechos ni fechas. ${r.usage_saved?'Consumo registrado.':'Registro de consumo no confirmado.'}</p></div>`;}
 
         function a1AIFeasibilityV882(selections) {
     const rows=[];
@@ -9551,7 +9560,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
 }
         function a1AIFeasibilityTextV882(f){
             if(!f.rows.length)return 'Sin cuotas válidas. Introduce cuotas reales de dos decimales.';
-            if(!f.possible.length)return 'Sin viabilidad matemática: ninguna selección supera EV +0.05% ni con el máximo +5 pp. No se consultó OpenAI.';
+            if(!f.possible.length)return 'Sin viabilidad matemática: ninguna selección supera EV +0.05% ni con el máximo +5 pp. No se consultó ningún proveedor IA.';
             const names=a=>a.map(x=>x.label+' (EV base '+(x.baseEV>=0?'+':'')+x.baseEV.toFixed(2)+'%)').join(', ');
             if(!f.base.length)return 'Sin EV operativo positivo utilizable. '+f.possible.length+' selección(es) podrían superar el umbral solo con ajuste: '+names(f.possible)+'. No es evidencia de valor; considera evitar el gasto.';
             return 'Viabilidad matemática · '+f.base.length+' con EV operativo positivo: '+names(f.base)+'. '+(f.possible.length-f.base.length)+' adicional(es) solo con ajuste. La IA aún debe verificar el contexto; puede devolver null.';
@@ -9622,7 +9631,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                     const r=await res.json();
                     const valid=x=>typeof x==='number'&&Number.isFinite(x);
                     if(!res.ok)throw Error(betagsAiServerErrorV884(res.status,r).detail);
-                    if(r?.ok!==true||r.cooldown_version!==1||!valid(r.server_now_ms)||!valid(r.cutoff_ms)||!((r.last_requested_ms===null&&r.next_allowed_ms===null)||(valid(r.last_requested_ms)&&valid(r.next_allowed_ms)&&r.next_allowed_ms===r.last_requested_ms+1800000)))throw Error('Temporizador no disponible');
+                    if(r?.ok!==true||r.cooldown_version!==2||!valid(r.server_now_ms)||!valid(r.cutoff_ms)||!((r.last_requested_ms===null&&r.next_allowed_ms===null)||(valid(r.last_requested_ms)&&valid(r.next_allowed_ms)&&r.next_allowed_ms===r.last_requested_ms+180000)))throw Error('Temporizador no disponible');
                     if(!stillCurrent())return null;
                     Object.assign(entry,{pending:false,server_now_ms:r.server_now_ms,cutoff_ms:r.cutoff_ms,last_requested_ms:r.last_requested_ms,next_allowed_ms:r.next_allowed_ms,localAt:performance.now()});
                     return entry;
@@ -9652,18 +9661,18 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         }
         function betagsAiServerErrorV884(status,result){
             const raw=typeof result?.error==='string'?result.error.trim():'';
-            const reasons={busy:'Otra investigación está en curso según Supabase.',duplicate:'El partido sigue dentro del bloqueo de 30 minutos.',daily_limit:'Alcanzaste el límite diario de consultas en Supabase (se renueva a las 00:00 UTC).',monthly_limit:'Alcanzaste el límite mensual de consultas en Supabase (se renueva el primer día del mes a las 00:00 UTC).',invalid:'La reserva fue rechazada por datos inválidos.'};
+            const reasons={busy:'Otra investigación está en curso según Supabase.',duplicate:'El partido sigue dentro del bloqueo de 3 minutos.',daily_limit:'Alcanzaste el límite diario de 100 consultas en Supabase (se renueva a las 00:00 UTC).',monthly_limit:'Alcanzaste el límite mensual de 10,000 consultas en Supabase (se renueva el primer día del mes a las 00:00 UTC).',invalid:'La reserva fue rechazada por datos inválidos.'};
             const m=/^Consulta bloqueada: (busy|duplicate|daily_limit|monthly_limit|invalid)$/.exec(raw);
             if(status===429&&m)return {blocked:true,detail:reasons[m[1]]};
-            const early={400:['Acción o confirmación inválida','Perfil IA no permitido','Datos A1 incompletos','Hora prepartido no verificable o demasiado próxima (mínimo dos minutos)','Introduce al menos una cuota real','Sin viabilidad matemática a las cuotas aportadas, incluso con +5 pp. No se reservó cupo ni se consultó OpenAI.','El partido está demasiado próximo; no se llamó a OpenAI.'],403:['Usuario no autorizado'],405:['Método no permitido'],413:['Solicitud demasiado grande'],503:['Configuración incompleta','Control de consumo no configurado','No se pudo reservar el cupo. Ejecuta el SQL de control. No se consultó OpenAI.']};
-            if((early[status]||[]).includes(raw))return {blocked:true,detail:raw};
+            const early={400:['Acción o confirmación inválida','Perfil IA no permitido','Datos A1 incompletos','Hora prepartido no verificable o demasiado próxima (mínimo dos minutos)','Introduce al menos una cuota real','Sin viabilidad matemática a las cuotas aportadas, incluso con +5 pp. No se reservó cupo ni se consultó OpenAI.','El partido está demasiado próximo; no se llamó a OpenAI.'],403:['Usuario no autorizado'],405:['Método no permitido'],413:['Solicitud demasiado grande'],503:['Clave Gemini no configurada. No se consultó ningún proveedor.','Configuración incompleta','Control de consumo no configurado','No se pudo reservar el cupo. Ejecuta el SQL de control. No se consultó OpenAI.']};
+            if((early[status]||[]).includes(raw))return {blocked:true,detail:raw.replace(/OpenAI/g,'ningún proveedor IA')};
             if(status===401)return {blocked:true,detail:'Sesión rechazada (HTTP 401). Vuelve a iniciar sesión.'};
             return {blocked:false,detail:raw||'Respuesta inesperada del servidor (HTTP '+status+').'};
         }
         async function researchA1AIWithApi(matchId) {
             const id=String(matchId), status=()=>document.getElementById('a1-ai-status-'+id);
             const show=(text)=>{const el=status();if(el)el.textContent=text;};
-            const noCost='No se consultó OpenAI en este intento. Sin cargo de OpenAI por este intento.';
+            const noCost='No se consultó ningún proveedor IA en este intento. Sin cargo de IA por este intento.';
             const block=(text)=>{show(text);setBetagsAiAttemptV884(id,'blocked','INVESTIGACIÓN NO EJECUTADA',text,noCost);};
             if(betagsAiResearchBusy){if(betagsAiActiveMatchV883!==id)block('Ya hay otra investigación en curso.');return;}
             if(!supabaseClient||!currentUser||!isArea1Admin()){block('Inicia sesión con la cuenta propietaria.');return;}
@@ -9679,7 +9688,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             }catch(e){block(e.message||'Datos A1 incompletos.');return;}
             const profile=document.getElementById('a1-ai-profile-'+id)?.value||'sol';
             if(!Object.prototype.hasOwnProperty.call(betagsAiProfilesV881,profile)){block('Perfil IA inválido.');return;}
-            if(!window.confirm('¿Investigar '+data.partido+' con '+betagsAiProfilesV881[profile]+' y búsqueda web? Esta consulta puede consumir saldo OpenAI aunque no devuelva selección o falle. Se enviarán datos del partido y su contexto, no tus apuestas ni el bankroll. Límites vigentes: los de Supabase. '+a1AIFeasibilityTextV882(feasibility))){block('Cancelaste la confirmación de consumo.');return;}
+            const isGemini=profile.startsWith('gemini_'), provider=isGemini?'Google Gemini':'OpenAI';
+            if(!window.confirm('¿Investigar '+data.partido+' con '+betagsAiProfilesV881[profile]+' y búsqueda web? Esta consulta puede generar cargos de '+provider+' aunque no devuelva selección o falle. Se enviarán datos del partido y su contexto, no tus apuestas ni el bankroll. Límites configurados: 100/día y 10,000/mes (UTC), compartidos entre proveedores. '+a1AIFeasibilityTextV882(feasibility))){block('Cancelaste la confirmación de consumo.');return;}
             betagsAiResearchBusy=true;
             betagsAiActiveMatchV883=id;
             let paidSent=false;
@@ -9697,6 +9707,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 if(!sameUser())return;
                 if(!check.ok)throw Error(betagsAiServerErrorV884(check.status,diag).detail);
                 if(diag?.ai_revision!=='1.3'||!Array.isArray(diag.profiles)||!diag.profiles.includes(profile))throw Error('Actualiza primero la Edge Function a la revisión 1.3. No se envió una investigación de pago.');
+                if(isGemini&&(diag.multi_revision!=='1.4'||diag.gemini_research_configured!==true))throw Error('Gemini no está configurado o requiere actualizar Supabase. No se envió una investigación de pago.');
                 const cooldown=await refreshBetagsAiCooldownV883(id,true);
                 if(!sameUser())return;
                 if(!cooldown)throw Error((betagsAiCooldownsV883.get(id)?.errorDetail||'No se pudo comprobar el temporizador. Actualiza Supabase o revisa la conexión.')+' No se envió una investigación de pago.');
@@ -9712,7 +9723,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 if(!sameUser())return;
                 const result=await response.json();if(!sameUser())return;
                 const cost=result?.usage?.estimated_usd;
-                const suffix=typeof cost==='number'&&Number.isFinite(cost)?' · Costo estimado: $'+cost.toFixed(4)+' USD.':'';
+                const suffix=typeof cost==='number'&&Number.isFinite(cost)?' · Costo estimado '+(isGemini?'de tokens (búsquedas aparte)':'')+': $'+cost.toFixed(4)+' USD.':'';
                 if(!response.ok||result?.ok!==true||!result.card){
                     const failure=betagsAiServerErrorV884(response.status,result);
                     if(failure.blocked){block(failure.detail);return;}
@@ -9732,7 +9743,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             }catch(e){if(sameUser()){
                 const detail=e?.name==='AbortError'?'Tiempo de espera agotado.':String(e?.message||'Error de investigación.');
                 if(!paidSent)block(detail);
-                else {show(detail+' Puede haber consumo. No se reintentó automáticamente.');setBetagsAiAttemptV884(id,'error','INVESTIGACIÓN SIN RESPUESTA UTILIZABLE',detail,'Puede haber consumo de OpenAI. Revisa el registro antes de repetir.');}
+                else {show(detail+' Puede haber consumo. No se reintentó automáticamente.');setBetagsAiAttemptV884(id,'error','INVESTIGACIÓN SIN RESPUESTA UTILIZABLE',detail,'Puede haber consumo de '+provider+'. Revisa el registro antes de repetir.');}
             }}
             finally{clearTimeout(timer);betagsAiResearchBusy=false;betagsAiActiveMatchV883=null;if(paidSent&&sameUser()){betagsAiCooldownsV883.delete(id);await refreshBetagsAiCooldownV883(id,true);}paintBetagsAiCooldownV883(id);}
         }
@@ -10267,13 +10278,13 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                                         <button type="button" onclick="copyA1AIPrompt('${matchId}')" class="rounded-lg border border-slate-600 bg-slate-800/70 text-slate-100 text-[8px] font-black py-2">COPIAR PROMPT</button>
                                     </div>
                                     <label class="block text-[8px] text-slate-400 font-bold">PERFIL IA · SELECCIONA ANTES DE CONSULTAR</label>
-                                    <select id="a1-ai-profile-${matchId}" class="w-full rounded-lg border border-violet-400/40 bg-slate-950 text-violet-100 text-[10px] p-2"><option value="sol">Sol · Optimizado (predeterminado)</option><option value="terra">Terra · Económico</option><option value="luna">Luna · Bajo costo (experimental)</option><option value="sol_deep">Sol · Profundo (mayor consumo)</option></select>
+                                    <select id="a1-ai-profile-${matchId}" class="w-full rounded-lg border border-violet-400/40 bg-slate-950 text-violet-100 text-[10px] p-2"><option value="sol">Sol · Optimizado (predeterminado)</option><option value="terra">Terra · Económico</option><option value="luna">Luna · Bajo costo (experimental)</option><option value="sol_deep">Sol · Profundo (mayor consumo)</option><optgroup label="Google Gemini · experimental"><option value="gemini_lite">Gemini 3.1 Flash-Lite</option><option value="gemini_35_lite">Gemini 3.5 Flash-Lite</option><option value="gemini_flash">Gemini 3.8 Flash</option></optgroup></select>
                                     <button type="button" id="a1-ai-api-${matchId}" onclick="researchA1AIWithApi('${matchId}')" class="w-full rounded-lg border border-violet-400/50 bg-violet-600/30 text-violet-100 text-[9px] font-black py-3 disabled:opacity-40"><i class="fa-solid fa-brain mr-1"></i>INVESTIGAR CON IA · PERFIL ELEGIDO</button>
                                     <div id="a1-ai-attempt-${matchId}" role="status" aria-live="polite" hidden></div>
                                     <div id="a1-ai-block-${matchId}" class="rounded-lg border border-amber-500/50 bg-amber-950/40 text-amber-100 p-2 text-[9px] font-bold break-words" hidden></div>
-                                    <div class="rounded-lg border border-slate-700 bg-slate-900/60 p-2 space-y-1"><div id="a1-ai-cooldown-${matchId}" class="text-[9px] font-bold text-slate-400">Estado IA sin verificar</div><button type="button" onclick="refreshBetagsAiCooldownV883('${matchId}',true)" class="text-[8px] text-cyan-200 font-bold underline">ACTUALIZAR ESTADO · SIN COSTO OPENAI</button><p class="text-[7px] text-slate-400">Bloqueo por partido: 30 min desde la reserva. Sujeto a cupos, saldo y corte prepartido.</p></div>
+                                    <div class="rounded-lg border border-slate-700 bg-slate-900/60 p-2 space-y-1"><div id="a1-ai-cooldown-${matchId}" class="text-[9px] font-bold text-slate-400">Estado IA sin verificar</div><button type="button" onclick="refreshBetagsAiCooldownV883('${matchId}',true)" class="text-[8px] text-cyan-200 font-bold underline">ACTUALIZAR ESTADO · SIN COSTO IA</button><p class="text-[7px] text-slate-400">Bloqueo por partido: 3 min desde la reserva. Sujeto a cupos, saldo y corte prepartido.</p></div>
                                     <button type="button" onclick="checkA1AIFeasibilityV882('${matchId}')" class="w-full rounded-lg border border-teal-400/40 bg-teal-950/40 text-teal-100 text-[9px] font-black py-2">REVISAR VIABILIDAD · SIN COSTO</button>
-                                    <p class="text-[8px] text-slate-400">API de pago · confirmación obligatoria · límites vigentes en Supabase · puede conservar la base o ajustar con evidencia; ninguna selección es obligatoria. Revisa fuentes y costo. Método manual disponible.</p>
+                                    <p class="text-[8px] text-slate-400">API de pago · confirmación obligatoria · 100 consultas/día y 10,000/mes (UTC) compartidas · puede conservar la base o ajustar con evidencia; ninguna selección es obligatoria. Revisa fuentes y costo. Método manual disponible.</p>
                                     <label class="block text-[7px] text-slate-400 font-bold">PROMPT PARA LA IA</label>
                                     <textarea id="a1-ai-prompt-${matchId}" rows="5" readonly placeholder="Pulsa Generar prompt..." class="w-full min-h-[90px] resize-y rounded-lg border border-slate-700 bg-slate-950/90 text-[8px] text-slate-200 p-2 leading-relaxed"></textarea>
                                     <label class="block text-[7px] text-slate-400 font-bold">RESPUESTA JSON DE LA IA</label>
