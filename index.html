@@ -10576,34 +10576,49 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 : 'No hay partidos pendientes en Área 1. Los resueltos se usan exclusivamente para medir calidad y calibración.';
         }
 
-        // V8.7: reconstrucción analítica, no migración de registros. Nunca escribe A1.
-        function buildClassicHistoricalView(records, clock='LOCAL', now=Date.now()) {
-            const source=Array.isArray(records)?records:[], core=window.BetagsCalibrationV7Core;
-            if(!core?.prepareRows)throw Error('Motor cronológico aún no disponible.');
-            const prepared=core.prepareRows(source,'SPORT',clock,now), byId=new Map(), duplicated=new Set();
-            for(const r of source){if(!r||r.id==null||String(r.id)==='')continue;const id=String(r.id);if(byId.has(id))duplicated.add(id);else byId.set(id,r);}
+        // V8.7.1: reconstrucción descriptiva independiente de la elegibilidad de entrenamiento.
+        // Solo lectura: las fechas dudosas se etiquetan; jamás se cambian registros ni calibradores.
+        function buildClassicHistoricalView(records, clock='LOCAL', now=Date.now(), scope='ALL') {
+            const source=Array.isArray(records)?records:[], core=window.BetagsCalibrationV7Core, math=window.BetagsAdaptiveMath;
+            if(!core?.prepareRows||!math?.inputs)throw Error('Motor cronológico aún no disponible.');
+            const prepared=core.prepareRows(source,'SPORT',clock,now), verifiedById=new Map(prepared.rows.map(r=>[r.id,r]));
             const version='BETAGS_ENGINE_V3_CLASSIC_DC_DYNAMIC_V863', keys=['homeWin','draw','awayWin','over25','under25','bttsYes','bttsNo'];
-            const rows=[];let invalid=0,prospective=0,retrospective=0;
-            for(const item of prepared.rows){
-                const r=byId.get(item.id);if(!r||duplicated.has(item.id)||r.status!=='SETTLED'){invalid++;continue;}
-                const x=item.x;if(!Array.isArray(x)||x.length!==4||!x.every(v=>Number.isFinite(v)&&v>=0)){invalid++;continue;}
+            const norm=v=>String(v??'').trim().toLowerCase();
+            const number=v=>(typeof v==='number'||typeof v==='string'&&v.trim()!=='')?Number(v):NaN;
+            const ids=new Map();
+            for(const r of source){if(r&&r.id!=null&&String(r.id)!==''){const id=String(r.id);ids.set(id,(ids.get(id)||0)+1);}}
+            const candidates=[];let invalid=0,duplicates=0;
+            for(const r of source){
+                if(!r||r.status!=='SETTLED')continue;
+                const x=math.inputs(r),h=number(r.actualHomeGoals),a=number(r.actualAwayGoals);
+                if(!x||!Array.isArray(x)||x.length!==4||!x.every(v=>Number.isFinite(v)&&v>=0)||!Number.isSafeInteger(h)||h<0||!Number.isSafeInteger(a)||a<0){invalid++;continue;}
+                const id=r.id==null?'':String(r.id), date=norm(r.matchDate), league=norm(r.league), home=norm(r.home), away=norm(r.away);
+                const fixture=date&&league&&home&&away?[date,league,home,away].join('|'):'';
+                const item=verifiedById.get(id||fixture);
+                const verified=!!(item&&(!id||ids.get(id)===1)&&item.h===h&&item.a===a&&item.x.every((v,i)=>v===x[i]));
                 const [homeGF,homeGA,awayGF,awayGA]=x, lambdaHome=Math.sqrt(homeGF*awayGA),lambdaAway=Math.sqrt(awayGF*homeGA);
                 const p=calculateModelPredictionProbabilities({home:r.home,away:r.away,league:r.league,lambdaHome,lambdaAway},true);
                 if(!keys.every(k=>Number.isFinite(p[k])&&p[k]>=0&&p[k]<=1)||Math.abs(p.homeWin+p.draw+p.awayWin-1)>1e-9||Math.abs(p.over25+p.under25-1)>1e-9||Math.abs(p.bttsYes+p.bttsNo-1)>1e-9){invalid++;continue;}
                 const native=r.modelVersion===version&&r.probabilities?.engine?.parameters?.rhoMethod==='DYNAMIC_ORIGINAL'&&Math.abs(Number(r.probabilities?.rho)-p.rho)<1e-9&&keys.every(k=>typeof r.probabilities[k]==='number'&&Math.abs(r.probabilities[k]-p[k])<1e-9);
-                if(native)prospective++;else retrospective++;
-                // New object for analytics only. Even a native record is checked against the same formula.
-                rows.push({...r,actualHomeGoals:item.h,actualAwayGoals:item.a,lambdas:{home:lambdaHome,away:lambdaAway},probabilities:p,classicHistorySource:native?'PROSPECTIVE':'RETROSPECTIVE'});
+                candidates.push({id,fixture,fingerprint:norm(r.fingerprint),verified,row:{...r,actualHomeGoals:h,actualAwayGoals:a,lambdas:{home:lambdaHome,away:lambdaAway},probabilities:p,classicHistoryVerified:verified,classicHistorySource:native&&verified?'PROSPECTIVE':'RETROSPECTIVE'}});
             }
-            return {rows,prospective,retrospective,invalid,diagnostic:prepared.diagnostic,zone:prepared.zone};
+            // Preferir la captura verificada en duplicados; no elegir por resultado ni por calidad de predicción.
+            // El resto conserva su orden de archivo. Deduplicación local a la vista; ningún registro se borra.
+            candidates.sort((a,b)=>Number(b.verified)-Number(a.verified));
+            const seen=new Set(),allRows=[];
+            for(const c of candidates){const tags=[c.id&&'id:'+c.id,c.fixture&&'fixture:'+c.fixture,c.fingerprint&&'fingerprint:'+c.fingerprint].filter(Boolean);if(tags.some(k=>seen.has(k))){duplicates++;continue;}tags.forEach(k=>seen.add(k));allRows.push(c.row);}
+            const rows=scope==='VERIFIED'?allRows.filter(r=>r.classicHistoryVerified):allRows;
+            const prospective=rows.filter(r=>r.classicHistorySource==='PROSPECTIVE').length,retrospective=rows.length-prospective;
+            return {rows,allRows,scope,prospective,retrospective,invalid,duplicates,diagnostic:prepared.diagnostic,zone:prepared.zone};
         }
         function getModelStatsHistoryView(){
-            const archived=document.getElementById('classicHistoryModeV87')?.value==='ARCHIVE';
-            if(archived)return {classic:false,rows:modelPredictionRecords};
-            if(!isArea1Admin())return {classic:true,rows:[],prospective:0,retrospective:0,diagnostic:'Acceso reservado al administrador.'};
+            const mode=document.getElementById('classicHistoryModeV87')?.value;
+            if(mode==='ARCHIVE')return {classic:false,rows:modelPredictionRecords};
+            const scope=mode==='VERIFIED'?'VERIFIED':'ALL';
+            if(!isArea1Admin())return {classic:true,rows:[],allRows:[],scope,prospective:0,retrospective:0,diagnostic:'Acceso reservado al administrador.'};
             const clock=document.getElementById('betagsCalClockV862')?.value==='DAY'?'DAY':'LOCAL';
-            try{return {classic:true,...buildClassicHistoricalView(modelPredictionRecords,clock)};}
-            catch(e){return {classic:true,rows:[],prospective:0,retrospective:0,error:String(e.message||e),diagnostic:'Reconstrucción no disponible. El archivo original no se ha alterado.'};}
+            try{return {classic:true,...buildClassicHistoricalView(modelPredictionRecords,clock,Date.now(),scope)};}
+            catch(e){return {classic:true,rows:[],allRows:[],scope,prospective:0,retrospective:0,error:String(e.message||e),diagnostic:'Reconstrucción no disponible. El archivo original no se ha alterado.'};}
         }
         function renderModelPredictionStats() {
             const summary=document.getElementById('modelPredictionStatsSummary');
@@ -10627,7 +10642,9 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             if(diagnostic){
                 const total=modelPredictionRecords.filter(r=>r.status==='SETTLED'&&(selected==='ALL'||String(r.league||'Sin competición').trim()===selected)).length;
                 const retro=settled.filter(r=>r.classicHistorySource==='RETROSPECTIVE').length,pro=settled.filter(r=>r.classicHistorySource==='PROSPECTIVE').length;
-                diagnostic.textContent=view.classic?(view.error?'Error de reconstrucción: '+view.error+' · Archivo guardado intacto.':`ORIGINAL BETAGS · ${settled.length} de ${total} liquidados incluidos · ${retro} reconstruidos retrospectivamente · ${pro} pronósticos originales congelados verificados · ${total-settled.length} no elegibles en esta vista · ${pending} pendientes excluidos. ${view.diagnostic||''}${view.invalid?' · '+view.invalid+' registros no reconstruibles después del filtro.':''}`):'ARCHIVO · Probabilidades históricas congeladas, de las distintas versiones. No se modifica ningún registro.';
+                const reconstructed=(view.allRows||[]).filter(r=>selected==='ALL'||String(r.league||'Sin competición').trim()===selected);
+                const verified=reconstructed.filter(r=>r.classicHistoryVerified).length, uncertain=reconstructed.length-verified;
+                diagnostic.textContent=view.classic?(view.error?'Error de reconstrucción: '+view.error+' · Archivo guardado intacto.':`ORIGINAL BETAGS · ${view.scope==='VERIFIED'?'SOLO PREPARTIDO VERIFICADO (según cronología asumida)':'HISTORIAL COMPLETO DESCRIPTIVO'} · ${settled.length} evaluados de ${total} liquidados · ${reconstructed.length} reconstruibles (${verified} verificados según cronología, ${uncertain} no verificados / fuera del corte) · ${total-reconstructed.length} no reconstruibles o duplicados · ${retro} retrospectivos y ${pro} snapshots originales verificados en esta vista · ${pending} pendientes excluidos. ${selected==='ALL'?`Descartes descriptivos: ${view.invalid||0} inválidos, ${view.duplicates||0} duplicados. `:''}${view.scope==='ALL'&&uncertain?'ADVERTENCIA: incluye datos sin garantía prepartido; no mide rendimiento predictivo verificado. ':''}Diagnóstico cronológico global (informativo): ${view.diagnostic||''}`):'ARCHIVO · Probabilidades históricas congeladas, de las distintas versiones. No se modifica ningún registro.';
             }
             const pct=v=>Number.isFinite(v)?`${(v*100).toFixed(1)}%`:'—';
             const fmt=v=>Number.isFinite(v)?v.toFixed(4):'—';
@@ -10664,7 +10681,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             });
             const oneX=marketMetrics[0];
             const cards=[
-                ['Pronósticos evaluados',String(settled.length),view.classic?'Original BETAGS · muestra elegible':'Marcadores registrados'],
+                ['Pronósticos evaluados',String(settled.length),view.classic?(view.scope==='VERIFIED'?'Original BETAGS · verificados':'Original BETAGS · descriptivo completo'):'Marcadores registrados'],
                 ['Pendientes',String(pending),'No incluidos en métricas'],
                 ['Selecciones evaluadas','7','Todas las opciones, en cada partido válido'],
                 ['Brier 1X2',fmt(oneX.brier),'Menor es mejor']
@@ -10746,7 +10763,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             reliability.innerHTML=reliabilityHtml||'<div class="text-[9px] text-slate-500">Todavía no hay probabilidades válidas para construir los tramos de confiabilidad por selección.</div>';
             const note=document.getElementById('modelPredictionStatsNote');
             if(note){
-                if(view.classic)note.textContent='Vista de solo lectura: media geométrica + Dixon-Coles dinámico, sin calibración adicional. Los reconstruidos son backtesting retrospectivo; los nuevos snapshots verificados se identifican por separado. Se excluyen capturas no verificables, duplicados y partidos del día actual o posteriores. La zona local es un supuesto si está seleccionada. No se reescriben probabilidades, cuotas, EV de apuestas ni marcadores; esta vista no alimenta otros calibradores ni filtros de apuestas.';
+                if(view.classic)note.textContent='Vista de solo lectura: media geométrica + Dixon-Coles dinámico, sin calibración adicional. '+(view.scope==='VERIFIED'?'Solo incluye capturas elegibles según la cronología deportiva (zona local asumida si se selecciona).':'Incluye todos los liquidados reconstruibles, incluso del día actual y con fechas o capturas no verificadas. Es una evaluación descriptiva; puede contener información posterior al inicio y no demuestra precisión predictiva ni rentabilidad. Usa la vista verificada para evaluar evidencia prepartido.')+' Se omiten duplicados y datos inválidos. No se reescriben probabilidades, cuotas, EV ni marcadores; esta vista no alimenta calibradores ni filtros de apuestas.';
                 else if(!settled.length)note.textContent='Aún no hay pronósticos resueltos en esta selección. Guarda pronósticos y registra sus marcadores finales para comenzar a medir el comportamiento de Poisson.';
                 else note.textContent=`Muestra: ${settled.length} partidos resueltos${selected==='ALL'?' en todas las competiciones':` de ${selected}`}. Las métricas se calculan con probabilidades originales congeladas. Estos resultados alimentan exclusivamente la calibración independiente de pronósticos cuando se activa; nunca se mezclan con la calibración de apuestas reales ni modifican los registros históricos.`;
             }
@@ -12415,7 +12432,7 @@ document.addEventListener('keydown', function(event) {
             <div id="modelPredictionStatsPanel" class="area1-admin-only hidden glass-card rounded-2xl p-3.5 space-y-3 border border-cyan-500/30">
                 <div class="flex items-start justify-between gap-2">
                     <div><h3 class="text-sm font-black text-white flex items-center gap-2"><i class="fa-solid fa-chart-line text-cyan-300"></i> Rendimiento histórico de Poisson</h3>
-                    <p class="text-[9px] text-slate-400 mt-1">V8.7 · Estadísticas unificadas Original BETAGS. Reconstrucción de solo lectura con GF/GC guardados y Dixon-Coles dinámico. Puedes consultar el archivo original sin modificarlo.</p></div>
+                    <p class="text-[9px] text-slate-400 mt-1">V8.7.1 · Original BETAGS: historial descriptivo completo o solo prepartido verificado. Reconstrucción de solo lectura con GF/GC guardados y Dixon-Coles dinámico.</p></div>
                     <span id="modelStatsSampleBadge" class="shrink-0 text-[9px] font-black rounded-lg px-2 py-1 bg-cyan-500/10 text-cyan-200 border border-cyan-500/25">0 evaluados</span>
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
@@ -12424,12 +12441,12 @@ document.addEventListener('keydown', function(event) {
                     <span id="modelStatsPendingHint" class="text-[9px] text-slate-500 ml-auto">Los pendientes no entran en las métricas.</span>
                 </div>
                 <div class="rounded-xl border border-emerald-500/30 bg-emerald-950/15 p-3 space-y-2">
-                    <div class="text-[10px] font-black text-emerald-300">ORIGINAL BETAGS · RECONSTRUCCIÓN HISTÓRICA V8.7</div>
+                    <div class="text-[10px] font-black text-emerald-300">ORIGINAL BETAGS · RECONSTRUCCIÓN HISTÓRICA V8.7.1</div>
                     <label for="classicHistoryModeV87" class="block text-[9px] text-slate-400">Fuente de las estadísticas (no cambia el historial)</label>
-                    <select id="classicHistoryModeV87" onchange="renderModelPredictionStats()" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-2 text-xs text-slate-200"><option value="CLASSIC" selected>Original BETAGS · reconstrucción unificada</option><option value="ARCHIVE">Archivo · probabilidades históricas guardadas</option></select>
+                    <select id="classicHistoryModeV87" onchange="renderModelPredictionStats()" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-2 text-xs text-slate-200"><option value="CLASSIC" selected>Original BETAGS · historial completo (descriptivo)</option><option value="VERIFIED">Original BETAGS · solo prepartido verificado</option><option value="ARCHIVE">Archivo · probabilidades históricas guardadas</option></select>
                     <div class="flex flex-wrap gap-2"><button type="button" onclick="renderModelPredictionStats()" class="rounded-lg border border-cyan-500/30 px-3 py-2 text-[10px] text-cyan-200 font-bold">Comprobar / actualizar reconstrucción</button><button type="button" onclick="if(isArea1Admin()) BetagsStorageV8.exportBackup()" class="rounded-lg border border-emerald-500/30 px-3 py-2 text-[10px] text-emerald-200 font-bold">Exportar respaldo JSON</button></div>
                     <p id="classicHistoryDiagnosticV87" class="text-[9px] text-slate-300 break-words" role="status">Calculando muestra elegible…</p>
-                    <p class="text-[8px] text-slate-400">No se guardan copias de probabilidades reconstruidas: se calculan al consultar. Los pendientes mantienen el pronóstico con el que se guardaron y entran en la vista Original al liquidarse y cumplir el filtro de fecha. Las apuestas y las demás herramientas siguen usando sus datos guardados.</p>
+                    <p class="text-[8px] text-slate-400">No se guardan copias de probabilidades reconstruidas. Los pendientes conservan sus datos y entran en el historial completo al liquidarse si son reconstruibles, incluso el mismo día. El filtro temporal permanece en la vista verificada y el entrenamiento. Las apuestas y las demás herramientas usan sus datos guardados.</p>
                 </div>
                 <div id="modelPredictionStatsSummary" class="grid grid-cols-2 sm:grid-cols-4 gap-2"></div>
                 <div class="rounded-xl border border-indigo-500/30 overflow-hidden">
@@ -12451,7 +12468,7 @@ document.addEventListener('keydown', function(event) {
             <div id="leagueCalibrationRanking" class="area1-admin-only hidden glass-card rounded-2xl p-3.5 space-y-3 border border-emerald-500/30">
                 <div class="flex items-start justify-between gap-2"><div><h3 class="text-sm font-black text-white"><i class="fa-solid fa-ranking-star text-emerald-300 mr-1"></i> Ligas mejor calibradas</h3><p class="text-[9px] text-slate-400 mt-1">Compara la probabilidad media guardada contra la frecuencia observada en los marcadores reales. Menor brecha absoluta (más cerca de 0 pp) significa mejor calibración.</p></div><span class="text-[8px] font-black rounded-lg px-2 py-1 bg-emerald-500/10 text-emerald-200 border border-emerald-500/25">RANKING</span></div>
                 <div class="flex flex-wrap items-center gap-2"><label for="leagueCalibrationMinSample" class="text-[9px] text-slate-400 font-bold">Muestra mínima por liga</label><select id="leagueCalibrationMinSample" onchange="renderLeagueCalibrationRanking()" class="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-[9px] text-slate-200"><option value="10">10 partidos</option><option value="15">15 partidos</option><option value="20">20 partidos</option><option value="30">30 partidos</option></select><span id="leagueCalibrationSampleCount" class="text-[8px] text-slate-500 ml-auto">0 partidos</span></div>
-                <div class="rounded-lg border border-amber-500/20 bg-amber-950/10 p-2 text-[8px] text-amber-100/80">Se usa la misma fuente seleccionada en Rendimiento histórico: Original BETAGS reconstruido o archivo guardado. No se incluyen pendientes ni apuestas registradas. En 1X2 se promedian las tres brechas absolutas; en goles y BTTS se contrasta la probabilidad de Sí/Over con su frecuencia real (la opción contraria es complementaria).</div>
+                <div class="rounded-lg border border-amber-500/20 bg-amber-950/10 p-2 text-[8px] text-amber-100/80">Se usa la misma fuente seleccionada en Rendimiento histórico: Original BETAGS completo, solo verificado o archivo guardado. La vista completa es descriptiva y puede incluir capturas no prepartido. No se incluyen pendientes ni apuestas registradas. En 1X2 se promedian las tres brechas absolutas; en goles y BTTS se contrasta la probabilidad de Sí/Over con su frecuencia real (la opción contraria es complementaria).</div>
                 <div id="leagueCalibrationRankingBodyV87" class="space-y-3"></div>
             </div>
             <details id="modelPredictionLogDetails" class="area1-admin-only hidden glass-card rounded-2xl border border-slate-700/80 group">
