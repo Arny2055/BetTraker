@@ -790,8 +790,8 @@ body > div[id$="Modal"] h3{font-size:15px;line-height:1.35;}
                         <span class="text-xs font-black text-white" id="statCurrentStreak">0 (Neutral)</span>
                     </div>
                     <div class="bg-slate-900/90 p-2 rounded-xl border border-slate-800">
-                        <span class="block text-[8px] uppercase text-slate-400 font-bold">Max Drawdown Caja</span>
-                        <span class="text-xs font-black text-rose-400" id="statMaxDD">$0.00 (0%)</span>
+                        <span class="block text-[8px] uppercase text-slate-400 font-bold">DD máximo sin flujos</span>
+                        <span class="text-xs font-black text-rose-400" id="statMaxDD">$0.00 (0%)</span><span id="statCurrentDDV879" class="block text-[8px] text-slate-400" title="Drawdown del capital inicial más P&amp;L; excluye depósitos y retiros. Orden por fecha de apuesta, no por hora real de liquidación.">Actual: —</span>
                     </div>
                     <div class="bg-slate-900/90 p-2 rounded-xl border border-slate-800">
                         <span class="block text-[8px] uppercase text-slate-400 font-bold">Stake Sugerido</span>
@@ -1486,7 +1486,7 @@ body > div[id$="Modal"] h3{font-size:15px;line-height:1.35;}
                     <div class="bg-slate-900/90 p-2.5 rounded-xl border border-slate-800 text-center"><span class="text-[9px] uppercase font-bold text-slate-400 block">Beneficio Neto</span><span class="text-sm font-black text-emerald-400 block mt-1" id="dashNetProfit">$0.00</span></div>
                     <div class="bg-slate-900/90 p-2.5 rounded-xl border border-amber-500/30 bg-amber-950/20 text-center"><span class="text-[9px] uppercase font-bold text-amber-400 block">Riesgo Pendiente</span><span class="text-sm font-black text-amber-300 block mt-1" id="dashPendingRisk">$0.00</span></div>
                     <div class="bg-slate-900/90 p-2.5 rounded-xl border border-slate-800 text-center"><span class="text-[9px] uppercase font-bold text-slate-400 block">Yield</span><span class="text-sm font-black text-gold-400 block mt-1" id="dashYield">0.0%</span></div>
-                    <div class="bg-slate-900/90 p-2.5 rounded-xl border border-slate-800 text-center"><span class="text-[9px] uppercase font-bold text-slate-400 block">Win Rate</span><span class="text-sm font-black text-emerald-400 block mt-1" id="dashWinRate">0.0%</span></div>
+                    <div class="bg-slate-900/90 p-2.5 rounded-xl border border-slate-800 text-center"><span class="text-[9px] uppercase font-bold text-slate-400 block" title="Acierto de partes resueltas; media liquidación cuenta 0.5, nulas excluidas.">Win Rate efectivo</span><span class="text-sm font-black text-emerald-400 block mt-1" id="dashWinRate">0.0%</span></div>
                 </div>
 
                 <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -4458,7 +4458,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             document.getElementById('editBetIndex').value = "-1";
             document.getElementById('logIsParlay').value = "false";
             document.getElementById('logBetModalTitle').innerText = "Registrar Apuesta";
-            document.getElementById('logDate').value = new Date().toISOString().slice(0, 10);
+            document.getElementById('logDate').value = modelPredictionLocalDate();
             document.getElementById('logLeague').value = activeLeague;
             document.getElementById('logMatch').value = `${homeName} vs ${awayName}`;
             document.getElementById('logMarket').value = market || 'Ganador Partido';
@@ -4473,7 +4473,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             calculateClvDisplay();
             const dynamicBankroll = getActiveAvailableBankroll();
             const stakePct = parseFloat(document.getElementById('globalStakePct').value) || 2.0;
-            document.getElementById('logStake').value = Math.max(1, Math.round(Math.max(0, dynamicBankroll) * (stakePct / 100)));
+            document.getElementById('logStake').value = Math.floor(Math.max(0, dynamicBankroll) * Math.max(0,stakePct) ) / 100;
             document.getElementById('logBookmaker').value = "Bet365";
             document.getElementById('logStatus').value = "PENDING";
             document.getElementById('logParallelOption').value = "original_only";
@@ -4494,6 +4494,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const item = betLogData[index];
             if (!item) return;
             document.getElementById('editBetIndex').value = index;
+            document.getElementById('editBetIndex').dataset.ledgerEditId=String(item.id);
             document.getElementById('logIsParlay').value = item.isParlay ? "true" : "false";
             document.getElementById('logBetModalTitle').innerText = item.isParlay ? "Editar Parlay" : "Editar Apuesta";
             document.getElementById('logDate').value = item.date || new Date().toISOString().slice(0, 10);
@@ -4696,6 +4697,9 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 const pp=Number(v('logProb')), q=Number(v('logBookieOdds'));
                 if(!Number.isFinite(pp)||pp<=0||pp>=100||!Number.isFinite(q)||q<=1){showToast('Probabilidad o cuota inválida.');return;}
             }
+            const formV879=id=>document.getElementById(id).value;
+            const manualOdds=ledgerNumberV879(formV879('logBookieOdds')),manualProb=ledgerNumberV879(formV879('logProb')),manualClose=formV879('logClosingOdds');
+            if(!(manualOdds>1)||!Number.isFinite(manualProb)||manualProb<0||manualProb>100||(manualClose.trim()!==''&&!(ledgerNumberV879(manualClose)>1))||!ledgerDateV879(formV879('logDate'))||!['logLeague','logMatch','logMarket','logSelection'].every(id=>formV879(id).trim())||!['PENDING','WON','LOST','VOID','HALF_WON','HALF_LOST'].includes(formV879('logStatus'))){showToast('Revisa fecha, partido, mercado, selección, probabilidad (0–100), cuota real y cierre opcional. No se guardó.');return;}
             const stakeToSave=kmcValueV877('logStake');
             if(!Number.isFinite(stakeToSave)||stakeToSave<=0){showToast('Stake inválido o cero. No se guardó ninguna apuesta.');return;}
             if (betSaveInProgress) {
@@ -4715,7 +4719,9 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const clv = (closingOdds > 1 && bookieOdds > 1) ? ((bookieOdds / closingOdds - 1) * 100) : null;
             const parallelOption = document.getElementById('logParallelOption').value;
             const sendToParallel = (parallelOption === 'both');
+            if(index>=0&&(!betLogData[index]||String(betLogData[index].id)!==document.getElementById('editBetIndex').dataset.ledgerEditId)){showToast('Registro cambió de posición. Abre la apuesta nuevamente.');return;}
             const betRecord = {
+                ...(index>=0?betLogData[index]:{}),
                 id: index >= 0 ? betLogData[index].id : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
                 bankrollId: index >= 0 ? (betLogData[index].bankrollId || bankrollsData[0].id) : activeBankrollId,
                 isParlay,
@@ -4933,6 +4939,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         }
 
         function updateBetStatusDirect(index, newStatus) {
+            if(!betLogData[index]||!['PENDING','WON','LOST','VOID','HALF_WON','HALF_LOST'].includes(newStatus))return;
+            if(betLogData[index].status===newStatus)return;
             betLogData[index].status = newStatus;
             const betId = betLogData[index].id;
             const pIdx = parallelBetLogData.findIndex(b => b.id === betId);
@@ -4952,29 +4960,13 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         function updateParallelTrackerMetrics() {
             const tableBody = document.getElementById('parallelBetsTableBody');
             if (!tableBody) return;
-            let totalCount = parallelBetLogData.length;
-            let netProfit = 0, totalStaked = 0, wonCount = 0, closedCount = 0;
-            parallelBetLogData.forEach(bet => {
-                if (bet.status !== 'PENDING') {
-                    closedCount++;
-                    const stake = parseFloat(bet.stake) || 0;
-                    const odds = parseFloat(bet.bookieOdds) || 1;
-                    let pnl = 0;
-                    if (bet.status === 'WON') { pnl = stake * (odds - 1); wonCount++; totalStaked += stake; }
-                    else if (bet.status === 'LOST') { pnl = -stake; totalStaked += stake; }
-                    else if (bet.status === 'HALF_WON') { pnl = (stake / 2) * (odds - 1); wonCount += 0.5; totalStaked += stake; }
-                    else if (bet.status === 'HALF_LOST') { pnl = -(stake / 2); totalStaked += stake; }
-                    netProfit += pnl;
-                }
-            });
-            const yieldVal = totalStaked > 0 ? (netProfit / totalStaked) * 100 : 0;
-            const winRateVal = closedCount > 0 ? (wonCount / closedCount) * 100 : 0;
+            const m=ledgerStatsV879(parallelBetLogData),totalCount=parallelBetLogData.length,netProfit=m.pnl,yieldVal=m.yield,winRateVal=m.winRate;
             document.getElementById('parallelTotalCount').innerText = totalCount;
             const pNetEl = document.getElementById('parallelNetProfit');
             pNetEl.innerText = (netProfit >= 0 ? '+$' : '-$') + Math.abs(netProfit).toFixed(2);
             pNetEl.className = netProfit >= 0 ? "text-sm font-black text-teal-400 block mt-1" : "text-sm font-black text-rose-400 block mt-1";
-            document.getElementById('parallelYield').innerText = yieldVal.toFixed(1) + '%';
-            document.getElementById('parallelWinRate').innerText = winRateVal.toFixed(1) + '%';
+            document.getElementById('parallelYield').innerText = yieldVal==null?'—':yieldVal.toFixed(1) + '%';
+            document.getElementById('parallelWinRate').innerText = winRateVal==null?'—':winRateVal.toFixed(1) + '%';
             if (parallelBetLogData.length === 0) { tableBody.innerHTML = `<tr><td colspan="10" class="p-4 text-center text-slate-500 italic">Sin apuestas en paralela.</td></tr>`; return; }
             let html = '';
             parallelBetLogData.forEach((bet, idx) => {
@@ -4988,17 +4980,19 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 let statusBadge = `<span class="text-amber-400 font-bold">Pendiente</span>`;
                 if (bet.status === 'WON') statusBadge = `<span class="text-emerald-400 font-bold">Ganada</span>`;
                 else if (bet.status === 'LOST') statusBadge = `<span class="text-rose-400 font-bold">Perdida</span>`;
+                else if (bet.status === 'HALF_WON') statusBadge = '<span class="text-emerald-400">½ Ganada</span>';
+                else if (bet.status === 'HALF_LOST') statusBadge = '<span class="text-rose-400">½ Perdida</span>';
                 else if (bet.status === 'VOID') statusBadge = `<span class="text-slate-400 font-bold">Nula</span>`;
-                const clvBadge = getClvBadge(bet.clv);
+                const clvBadge = getClvBadge(ledgerClvV879(bet));
                 html += `
                     <tr>
-                        <td class="p-1.5 text-center text-slate-400 font-mono">${bet.date}</td>
-                        <td class="p-1.5 font-bold text-white">${bet.league}</td>
-                        <td class="p-1.5 font-bold text-slate-300">${bet.match}</td>
-                        <td class="p-1.5 font-bold text-teal-300">${bet.market} - ${bet.selection}</td>
-                        <td class="p-1.5 text-center text-emerald-400 font-bold">@${bet.bookieOdds}</td>
+                        <td class="p-1.5 text-center text-slate-400 font-mono">${escapeModelPredictionHtml(bet.date)}</td>
+                        <td class="p-1.5 font-bold text-white">${escapeModelPredictionHtml(bet.league)}</td>
+                        <td class="p-1.5 font-bold text-slate-300">${escapeModelPredictionHtml(bet.match)}</td>
+                        <td class="p-1.5 font-bold text-teal-300">${escapeModelPredictionHtml(bet.market)} - ${escapeModelPredictionHtml(bet.selection)}</td>
+                        <td class="p-1.5 text-center text-emerald-400 font-bold">@${escapeModelPredictionHtml(bet.bookieOdds)}</td>
                         <td class="p-1.5 text-center font-bold ${clvBadge.cls}">${clvBadge.text}</td>
-                        <td class="p-1.5 text-center font-bold text-white">$${bet.stake}</td>
+                        <td class="p-1.5 text-center font-bold text-white">$${escapeModelPredictionHtml(bet.stake)}</td>
                         <td class="p-1.5 text-center">${statusBadge}</td>
                         <td class="p-1.5 text-center font-black ${pnl > 0 ? 'text-teal-400' : (pnl < 0 ? 'text-rose-400' : 'text-slate-400')}">${pnl > 0 ? '+$' + pnl.toFixed(2) : (pnl < 0 ? '-$' + Math.abs(pnl).toFixed(2) : '$0.00')}</td>
                         <td class="p-1.5 text-center"><button onclick="deleteParallelBet(${idx})" class="text-rose-400 hover:text-rose-300"><i class="fa-solid fa-trash"></i></button></td>
@@ -5052,11 +5046,11 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
 
         function exportParallelBetsCSV() {
             if (parallelBetLogData.length === 0) { showToast("Sin datos."); return; }
-            let csv = "Fecha,Liga,Partido,Mercado,Seleccion,Cuota,Cierre,CLV_Pct,Stake,Estado\n";
-            parallelBetLogData.forEach(b => { csv += `"${b.date}","${b.league}","${b.match}","${b.market}","${b.selection}",${b.bookieOdds},${b.closingOdds || ''},${b.clv || ''},${b.stake},"${b.status}"\n`; });
-            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            let csv = "Fecha,Liga,Partido,Mercado,Seleccion,Cuota,Cierre,CLV_Pct,Stake,Estado,Beneficio\r\n";
+            parallelBetLogData.forEach(b=>{csv += [b.date,b.league,b.match,b.market,b.selection,b.bookieOdds,b.closingOdds,ledgerClvV879(b),b.stake,b.status,b.status==='PENDING'?'':auditBetProfit(b).toFixed(2)].map(ledgerCsvCellV879).join(',')+'\r\n';});
+            const blob = new Blob(['\ufeff'+csv], { type: 'text/csv;charset=utf-8;' });
             const url = URL.createObjectURL(blob);
-            const link = document.createElement("a"); link.href = url; link.download = `paralela_${new Date().toISOString().slice(0,10)}.csv`; document.body.appendChild(link); link.click(); document.body.removeChild(link);
+            const link = document.createElement("a"); link.href = url; link.download = `paralela_${new Date().toISOString().slice(0,10)}.csv`; document.body.appendChild(link); link.click(); document.body.removeChild(link); setTimeout(()=>URL.revokeObjectURL(url),1000);
         }
 
         function updateMarketFilterDropdown() {
@@ -5094,6 +5088,21 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         let betagsAuditLastRows = [];
         let betagsAuditLastSummary = null;
 
+        // V8.7.9 · Bitácora: métricas puras, sin modificar registros.
+        function ledgerNumberV879(v) { return (typeof v==='number'||typeof v==='string'&&v.trim()!=='')&&Number.isFinite(Number(v))?Number(v):NaN; }
+        function ledgerDateV879(v) { const d=String(v||''); if(!/^\d{4}-\d{2}-\d{2}$/.test(d))return false; const t=new Date(d+'T00:00:00Z'); return Number.isFinite(t.getTime())&&t.toISOString().slice(0,10)===d; }
+        function ledgerTimeV879(b) { const t=ledgerNumberV879(b.timestamp); if(t>0)return t; const m=String(b.id??'').match(/^(\d{10,16})(?:-|$)/); return m?Number(m[1]):0; }
+        function ledgerChronoV879(rows) { return rows.slice().reverse().sort((a,b)=>String(a.date||'').localeCompare(String(b.date||''))||((ledgerTimeV879(a)&&ledgerTimeV879(b))?ledgerTimeV879(a)-ledgerTimeV879(b):0)); }
+        function ledgerClvV879(b) { const o=ledgerNumberV879(b.bookieOdds),c=ledgerNumberV879(b.closingOdds); return o>1&&c>1?(o/c-1)*100:null; }
+        function ledgerStatsV879(rows) {
+            let pnl=0,stake=0,pendingRisk=0,pending=0,closed=0,wins=0,decisions=0,voids=0,invalid=0;
+            for(const b of rows){const a=ledgerNumberV879(b.stake),o=ledgerNumberV879(b.bookieOdds),known=['PENDING','WON','LOST','HALF_WON','HALF_LOST','VOID'].includes(b.status); if(!(a>0)||!(o>1)||!known)invalid++; if(!known)continue; const amount=parseFloat(b.stake)||0;
+                if(b.status==='PENDING'){pending++;pendingRisk+=amount;continue;} closed++; if(b.status==='VOID'){voids++;continue;}
+                stake+=amount;const odds=parseFloat(b.bookieOdds)||1;pnl+=b.status==='WON'?amount*(odds-1):b.status==='LOST'?-amount:b.status==='HALF_WON'?amount/2*(odds-1):-amount/2; const weight=b.status.startsWith('HALF_')?.5:1;decisions+=weight;if(b.status==='WON'||b.status==='HALF_WON')wins+=weight;
+            } return {pnl,stake,pendingRisk,pending,closed,wins,decisions,voids,invalid,yield:stake?pnl/stake*100:null,winRate:decisions?wins/decisions*100:null};
+        }
+        function ledgerDrawdownV879(rows,initial){let equity=initial,peak=initial,max=0,maxPct=0,current=0,currentPct=0;for(const b of ledgerChronoV879(rows)){if(!['WON','LOST','HALF_WON','HALF_LOST'].includes(b.status))continue;equity+=auditBetProfit(b);peak=Math.max(peak,equity);current=Math.max(0,peak-equity);currentPct=peak>0?100*current/peak:0;max=Math.max(max,current);maxPct=Math.max(maxPct,currentPct);}return {current,currentPct,max,maxPct};}
+        function ledgerCsvCellV879(v){let x=String(v??'');if(typeof v==='string'&&/^[\s]*[=+@\-]/.test(x)&&!/^[-+]?\d+(?:\.\d+)?$/.test(x.trim()))x="'"+x;return '"'+x.replace(/"/g,'""')+'"';}
         function auditBetProfit(bet) {
             const stake = Math.max(0, Number(bet.stake) || 0);
             const odds = Math.max(1, Number(bet.bookieOdds) || 1);
@@ -5142,11 +5151,11 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const grossLosses = Math.abs(settled.reduce((s, b) => s + Math.min(0, auditBetProfit(b)), 0));
             const oddsRows = binary.filter(b => Number(b.bookieOdds) > 1);
             const avgOdds = oddsRows.length ? oddsRows.reduce((s, b) => s + Number(b.bookieOdds), 0) / oddsRows.length : null;
-            const evRows = settled.filter(b => Number.isFinite(Number(b.ev)));
+            const evRows = settled.filter(b => Number.isFinite(ledgerNumberV879(b.ev)));
             const avgEv = evRows.length ? evRows.reduce((s, b) => s + Number(b.ev), 0) / evRows.length : null;
             const clvRows = settled.filter(b => Number(b.closingOdds) > 1 && Number(b.bookieOdds) > 1);
-            const clvs = clvRows.map(b => Number.isFinite(Number(b.clv)) ? Number(b.clv) : ((Number(b.bookieOdds) / Number(b.closingOdds) - 1) * 100));
-            const ordered = settled.slice().sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')) || (Number(a.id) || 0) - (Number(b.id) || 0));
+            const clvs = clvRows.map(ledgerClvV879).filter(Number.isFinite);
+            const ordered = ledgerChronoV879(settled);
             let cumulative = 0, peak = 0, maxDrawdown = 0, losingStreak = 0, maxLosingStreak = 0;
             ordered.forEach(b => {
                 const result = auditBetProfit(b);
@@ -5169,7 +5178,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         }
 
         function auditGroupRows(rows, keyFn) {
-            const groups = {};
+            const groups = Object.create(null);
             rows.forEach(b => { const key = keyFn(b) || 'Sin clasificar'; (groups[key] ||= []).push(b); });
             return Object.entries(groups).map(([name, group]) => ({ name, ...auditAggregate(group) })).sort((a,b)=>b.n-a.n);
         }
@@ -5205,6 +5214,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const fmt = v => v == null || !Number.isFinite(v) ? '—' : v.toFixed(2);
             const wrRange = stats.interval ? `${(stats.interval.low*100).toFixed(1)}–${(stats.interval.high*100).toFixed(1)}% IC95` : 'Sin muestra';
             kpis.innerHTML = [
+                auditKpiCard('INTEGRIDAD BITÁCORA', ledgerStatsV879(allBankBets).invalid, 'Registros con cuota, stake o estado inválidos', 'text-amber-300'),
+                auditKpiCard('FECHAS / IDs', `${allBankBets.filter(b=>!ledgerDateV879(b.date)).length} / ${allBankBets.length-new Set(allBankBets.map(b=>String(b.id))).size}`, 'Fechas inválidas / IDs repetidos (sin borrar)'),
                 auditKpiCard('APUESTAS LIQUIDADAS', stats.n, `${stats.binaryN} binarias evaluables`),
                 auditKpiCard('WIN RATE', stats.winRate == null ? '—' : stats.winRate.toFixed(1)+'%', wrRange, 'text-emerald-300'),
                 auditKpiCard('YIELD REAL', stats.yield == null ? '—' : (stats.yield>0?'+':'')+stats.yield.toFixed(2)+'%', 'P&L / stake liquidado', stats.yield>=0?'text-emerald-300':'text-rose-300'),
@@ -5253,11 +5264,11 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         }
 
         function exportBetagsAuditCSV() {
-            if (!betagsAuditLastRows.length) runBetagsAudit();
+            runBetagsAudit();
             const rows = betagsAuditLastRows;
             if (!rows.length) { showToast('No hay apuestas liquidadas para exportar.'); return; }
             const cols = ['date','league','match','market','selection','prob','bookieOdds','stake','status','ev','closingOdds','clv'];
-            const esc = v => '"' + String(v == null ? '' : v).replace(/"/g,'""') + '"';
+            const esc = ledgerCsvCellV879;
             const csv = [cols.join(','), ...rows.map(r=>cols.map(k=>esc(r[k])).join(','))].join('\r\n');
             const blob = new Blob(['\ufeff'+csv], {type:'text/csv;charset=utf-8;'});
             const url = URL.createObjectURL(blob); const a = document.createElement('a');
@@ -5283,7 +5294,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 return matchMarket && matchSelection;
             });
 
-            const cronoBets = currentBankBets.slice().reverse();
+            const cronoBets = ledgerChronoV879(currentBankBets);
+            const metrics=ledgerStatsV879(filteredBets);
             const timelineEvents = [];
             let betSeqIdx = 0;
 
@@ -5291,17 +5303,17 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 const stake = parseFloat(bet.stake) || 0;
                 const odds = parseFloat(bet.bookieOdds) || 1;
                 if (bet.status === 'PENDING') {
-                    if (filteredBets.includes(bet)) { totalRiskPending += stake; countPending++; }
+                    /* Los pendientes se agregan una sola vez en metrics. */
                 } else {
                     betSeqIdx++;
                     let pnl = 0;
-                    if (bet.status === 'WON') { pnl = stake * (odds - 1); totalStakedClosed += stake; }
-                    else if (bet.status === 'LOST') { pnl = -stake; totalStakedClosed += stake; }
-                    else if (bet.status === 'HALF_WON') { pnl = (stake / 2) * (odds - 1); totalStakedClosed += stake; }
-                    else if (bet.status === 'HALF_LOST') { pnl = -(stake / 2); totalStakedClosed += stake; }
+                    if (bet.status === 'WON') { pnl = stake * (odds - 1);  }
+                    else if (bet.status === 'LOST') { pnl = -stake;  }
+                    else if (bet.status === 'HALF_WON') { pnl = (stake / 2) * (odds - 1);  }
+                    else if (bet.status === 'HALF_LOST') { pnl = -(stake / 2);  }
                     timelineEvents.push({
                         eventType: 'BET', date: bet.date || '1970-01-01',
-                        timestamp: typeof bet.id === 'number' ? bet.id : 0, seq: betSeqIdx,
+                        timestamp: ledgerTimeV879(bet), seq: betSeqIdx,
                         delta: pnl, label: `#${betSeqIdx}`,
                         title: `${bet.match || 'Partido'} (${bet.selection || bet.market || 'Pick'})`,
                         detail: `${pnl >= 0 ? '+$' : '-$'}${Math.abs(pnl).toFixed(2)} (${bet.status})`
@@ -5309,22 +5321,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 }
             });
 
-            filteredBets.forEach(bet => {
-                if (bet.status !== 'PENDING') {
-                    countClosed++;
-                    const stake = parseFloat(bet.stake) || 0;
-                    const odds = parseFloat(bet.bookieOdds) || 1;
-                    if (bet.status === 'WON') wonCount++;
-                    else if (bet.status === 'HALF_WON') wonCount += 0.5;
-                    let pnl = 0;
-                    if (bet.status === 'WON') pnl = stake * (odds - 1);
-                    else if (bet.status === 'LOST') pnl = -stake;
-                    else if (bet.status === 'HALF_WON') pnl = (stake / 2) * (odds - 1);
-                    else if (bet.status === 'HALF_LOST') pnl = -(stake / 2);
-                    totalProfitClosed += pnl;
-                }
-            });
-
+            totalProfitClosed=metrics.pnl; totalStakedClosed=metrics.stake; totalRiskPending=metrics.pendingRisk; countPending=metrics.pending; countClosed=metrics.closed;
             const activeBoxTxs = boxTransactionsLog.filter(tx => (tx.bankrollId || bankrollsData[0].id) === activeBankrollId);
             activeBoxTxs.forEach((tx, txIdx) => {
                 const amt = parseFloat(tx.amount) || 0;
@@ -5354,7 +5351,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 currentBankrollArr.push({ y: runningChartBank, label: ev.label, eventType: ev.eventType, title: ev.title, detail: ev.detail, date: ev.date });
             });
 
-            const globalCronoBets = currentBankBets.slice().reverse();
+            const globalCronoBets = ledgerChronoV879(currentBankBets);
             let currentStreakCount = 0;
             let streakType = 'NONE';
             let globalPeakBank = initialBank + totalDeposited - totalWithdrawn;
@@ -5381,11 +5378,11 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 }
             });
 
-            const currentDrawdownVal = globalPeakBank > currentGlobalBank ? globalPeakBank - currentGlobalBank : 0;
-            const currentDDPct = globalPeakBank > 0 ? (currentDrawdownVal / globalPeakBank) * 100 : 0;
+            const dd=ledgerDrawdownV879(currentBankBets,initialBank);
+            const currentDrawdownVal=dd.current, currentDDPct=dd.currentPct;
             const currentBankroll = fin.availableBalance;
             const yieldVal = totalStakedClosed > 0 ? (totalProfitClosed / totalStakedClosed) * 100 : 0;
-            const winRateVal = countClosed > 0 ? (wonCount / countClosed) * 100 : 0;
+            const winRateVal = metrics.winRate;
 
             document.getElementById('summaryBankroll').innerText = `$${currentBankroll.toFixed(2)}`;
             if (document.getElementById('summaryInitialCapital')) document.getElementById('summaryInitialCapital').innerText = `$${initialBank.toFixed(0)}`;
@@ -5407,8 +5404,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 document.getElementById('dashNetProfit').className = totalProfitClosed >= 0 ? "text-sm font-black text-emerald-400 block mt-1" : "text-sm font-black text-rose-400 block mt-1";
             }
             if (document.getElementById('dashPendingRisk')) document.getElementById('dashPendingRisk').innerText = `$${totalRiskPending.toFixed(2)}`;
-            if (document.getElementById('dashYield')) document.getElementById('dashYield').innerText = yieldVal.toFixed(1) + '%';
-            if (document.getElementById('dashWinRate')) document.getElementById('dashWinRate').innerText = winRateVal.toFixed(1) + '%';
+            if (document.getElementById('dashYield')) document.getElementById('dashYield').innerText = metrics.yield==null?'—':yieldVal.toFixed(1) + '%';
+            if (document.getElementById('dashWinRate')) document.getElementById('dashWinRate').innerText = winRateVal==null?'—':winRateVal.toFixed(1) + '%';
             if (document.getElementById('badgePendingCount')) document.getElementById('badgePendingCount').innerText = countPending;
             if (document.getElementById('badgeClosedCount')) document.getElementById('badgeClosedCount').innerText = countClosed;
             if (document.getElementById('pendingSummaryText')) document.getElementById('pendingSummaryText').innerText = `Riesgo Total: $${totalRiskPending.toFixed(2)}`;
@@ -5465,8 +5462,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             // === CLV KPI CARDS ===
             let totalClv = 0, clvCount = 0, positiveClvCount = 0, bestClv = -Infinity, worstClv = Infinity;
             filteredBets.forEach(b => {
-                const clvVal = parseFloat(b.clv);
-                if (!isNaN(clvVal) && b.clv !== '' && b.clv !== null) {
+                const clvVal = ledgerClvV879(b);
+                if (Number.isFinite(clvVal)) {
                     totalClv += clvVal;
                     clvCount++;
                     if (clvVal > 0) positiveClvCount++;
@@ -5501,7 +5498,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             }
             const dashBestClvEl = document.getElementById('dashBestClv');
             if (dashBestClvEl) {
-                if (clvCount > 0 && isFinite(bestClv)) dashBestClvEl.innerText = '+' + bestClv.toFixed(2) + '%';
+                if (clvCount > 0 && isFinite(bestClv)) dashBestClvEl.innerText = (bestClv>=0?'+':'') + bestClv.toFixed(2) + '%';
                 else dashBestClvEl.innerText = '-';
             }
             const dashWorstClvEl = document.getElementById('dashWorstClv');
@@ -5512,7 +5509,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
 
             const streakLabel = streakType === 'LOSS' ? `🔥 ${currentStreakCount} Derrotas` : (streakType === 'WIN' ? `⭐ ${currentStreakCount} Victorias` : 'Neutral');
             if (document.getElementById('statCurrentStreak')) document.getElementById('statCurrentStreak').innerText = streakLabel;
-            if (document.getElementById('statMaxDD')) document.getElementById('statMaxDD').innerText = `-$${currentDrawdownVal.toFixed(0)} (${currentDDPct.toFixed(1)}%)`;
+            if (document.getElementById('statMaxDD')) document.getElementById('statMaxDD').innerText = `-$${dd.max.toFixed(2)} (${dd.maxPct.toFixed(1)}%)`;
+            if(document.getElementById('statCurrentDDV879'))document.getElementById('statCurrentDDV879').textContent=`Actual: $${currentDrawdownVal.toFixed(2)} (${currentDDPct.toFixed(1)}%)`;
 
             const sugStakeEl = document.getElementById('statSuggestedStakePct');
             const mitSection = document.getElementById('lossMitigationSection');
@@ -5520,7 +5518,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const mitIcon = document.getElementById('lossMitigationIcon');
             const stopLossAlertBox = document.getElementById('lossMitigationAlert');
 
-            if (streakType === 'LOSS' && currentStreakCount >= 3) {
+            if (streakType === 'LOSS' && currentStreakCount >= 3 && !(currentDDPct>=10&&!stopLossDismissedToday)) {
                 sugStakeEl.innerText = "1.0% (Mitigación)";
                 sugStakeEl.className = "text-xs font-black text-amber-400";
                 mitBadge.innerText = "Estado: Alerta de Racha";
@@ -5539,7 +5537,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             } else {
                 sugStakeEl.innerText = `${document.getElementById('globalStakePct').value}% (Normal)`;
                 sugStakeEl.className = "text-xs font-black text-emerald-400";
-                mitBadge.innerText = "Estado: Seguro";
+                mitBadge.innerText = "Estado: Normal";
                 mitBadge.className = "text-[9px] font-black bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded-full border border-emerald-500/30";
                 mitSection.className = "glass-card rounded-2xl p-3 space-y-2 border border-emerald-500/40 bg-gradient-to-r from-slate-900 via-emerald-950/30 to-slate-900 transition-all";
                 mitIcon.className = "fa-solid fa-shield-cat text-emerald-400 text-xs";
@@ -5569,11 +5567,11 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
 
             // Solo apuestas con CLV numérico
             const betsWithClv = (bets || [])
-                .filter(b => b.clv !== undefined && b.clv !== null && b.clv !== '' && !isNaN(parseFloat(b.clv)))
+                .filter(b => Number.isFinite(ledgerClvV879(b)))
                 .slice()
                 .sort((a, b) => {
                     if (a.date !== b.date) return (a.date || '').localeCompare(b.date || '');
-                    return (a.id || 0) - (b.id || 0);
+                    return ledgerTimeV879(a)-ledgerTimeV879(b);
                 });
 
             if (betsWithClv.length === 0) {
@@ -5596,7 +5594,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             }
 
             const labels = betsWithClv.map((b, i) => `#${i + 1}`);
-            const clvPerBet = betsWithClv.map(b => parseFloat(b.clv));
+            const clvPerBet = betsWithClv.map(ledgerClvV879);
             const cumulative = [];
             let acc = 0;
             clvPerBet.forEach(v => { acc += v; cumulative.push(+acc.toFixed(3)); });
@@ -5619,7 +5617,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                             order: 2
                         },
                         {
-                            label: 'CLV acumulado (%)',
+                            label: 'Suma CLV (pp)',
                             data: cumulative,
                             type: 'line',
                             borderColor: '#c084fc',
@@ -5652,7 +5650,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                                     if (context.dataset.yAxisID === 'y') {
                                         return `${b ? `${b.selection || ''} @${b.bookieOdds} → ${b.closingOdds}` : ''} | CLV: ${context.parsed.y.toFixed(2)}%`;
                                     }
-                                    return `CLV acumulado: ${context.parsed.y.toFixed(2)}%`;
+                                    return `Suma CLV: ${context.parsed.y.toFixed(2)} pp`;
                                 }
                             }
                         }
@@ -5667,9 +5665,9 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                         },
                         y2: {
                             position: 'right',
-                            ticks: { color: '#c084fc', font: { size: 9 }, callback: v => v + '%' },
+                            ticks: { color: '#c084fc', font: { size: 9 }, callback: v => v + ' pp' },
                             grid: { display: false },
-                            title: { display: true, text: 'Acumulado', color: '#c084fc', font: { size: 9 } }
+                            title: { display: true, text: 'Suma CLV (pp)', color: '#c084fc', font: { size: 9 } }
                         }
                     }
                 }
@@ -5690,8 +5688,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                         <span class="font-black ${avgClv >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${avgClv >= 0 ? '+' : ''}${avgClv.toFixed(2)}%</span>
                     </div>
                     <div class="bg-slate-950/60 p-1.5 rounded-lg border border-fuchsia-500/30">
-                        <span class="block text-[8px] uppercase text-slate-400 font-bold">CLV Acumulado</span>
-                        <span class="font-black ${totalClv >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${totalClv >= 0 ? '+' : ''}${totalClv.toFixed(1)}%</span>
+                        <span class="block text-[8px] uppercase text-slate-400 font-bold">Suma CLV (pp)</span>
+                        <span class="font-black ${totalClv >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${totalClv >= 0 ? '+' : ''}${totalClv.toFixed(1)} pp</span>
                     </div>
                     <div class="bg-slate-950/60 p-1.5 rounded-lg border border-amber-500/30">
                         <span class="block text-[8px] uppercase text-slate-400 font-bold">Beat Close</span>
@@ -5721,13 +5719,13 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const tableBody = document.getElementById('leaguePerformanceTableBody');
             const badgeEl = document.getElementById('leaguePerformanceBadge');
             if (!tableBody) return;
-            const leagueMap = {};
+            const leagueMap = Object.create(null);
             bankBets.forEach(bet => {
                 const leagueName = bet.league || 'Sin Liga';
                 if (!leagueMap[leagueName]) leagueMap[leagueName] = { name: leagueName, count: 0, closedCount: 0, wonCount: 0, profit: 0, staked: 0 };
                 leagueMap[leagueName].count++;
-                if (bet.status !== 'PENDING') {
-                    leagueMap[leagueName].closedCount++;
+                if (['WON','LOST','HALF_WON','HALF_LOST'].includes(bet.status)) {
+                    leagueMap[leagueName].closedCount += bet.status.startsWith('HALF_')?.5:1;
                     const stake = parseFloat(bet.stake) || 0;
                     const odds = parseFloat(bet.bookieOdds) || 1;
                     let pnl = 0;
@@ -5744,9 +5742,9 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             leaguesArray.sort((a, b) => b.profit - a.profit);
             let html = '';
             leaguesArray.forEach(l => {
-                const winRate = l.closedCount > 0 ? (l.wonCount / l.closedCount) * 100 : 0;
+                const winRate = l.closedCount > 0 ? (l.wonCount / l.closedCount) * 100 : null;
                 const yieldVal = l.staked > 0 ? (l.profit / l.staked) * 100 : 0;
-                html += `<tr><td class="p-1.5 font-bold text-white"><i class="fa-solid fa-futbol text-emerald-400 mr-1"></i>${l.name}</td><td class="p-1.5 text-center font-bold text-slate-300">${l.count}</td><td class="p-1.5 text-center font-bold text-indigo-300">${winRate.toFixed(0)}%</td><td class="p-1.5 text-center font-bold ${yieldVal >= 0 ? 'text-gold-400' : 'text-rose-400'}">${yieldVal.toFixed(1)}%</td><td class="p-1.5 text-center font-black ${l.profit >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${l.profit >= 0 ? '+$' : '-$'}${Math.abs(l.profit).toFixed(2)}</td></tr>`;
+                html += `<tr><td class="p-1.5 font-bold text-white"><i class="fa-solid fa-futbol text-emerald-400 mr-1"></i>${escapeModelPredictionHtml(l.name)}</td><td class="p-1.5 text-center font-bold text-slate-300">${l.count}</td><td class="p-1.5 text-center font-bold text-indigo-300">${winRate==null?'—':winRate.toFixed(0)+'%'}</td><td class="p-1.5 text-center font-bold ${yieldVal >= 0 ? 'text-gold-400' : 'text-rose-400'}">${yieldVal.toFixed(1)}%</td><td class="p-1.5 text-center font-black ${l.profit >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${l.profit >= 0 ? '+$' : '-$'}${Math.abs(l.profit).toFixed(2)}</td></tr>`;
             });
             tableBody.innerHTML = html;
         }
@@ -6242,13 +6240,14 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             const badgeEl = document.getElementById('bestEvRangeBadge');
             if (!gridContainer) return;
             const ranges = [
+                { label: 'EV negativo', min: -Infinity, max: 0, profit: 0, staked: 0, count: 0, won: 0, resolved:0 },
                 { label: '0% - 5%', min: 0, max: 5, profit: 0, staked: 0, count: 0, won: 0 },
                 { label: '5% - 10%', min: 5, max: 10, profit: 0, staked: 0, count: 0, won: 0 },
                 { label: '10% - 15%', min: 10, max: 15, profit: 0, staked: 0, count: 0, won: 0 },
-                { label: '15%+', min: 15, max: 999, profit: 0, staked: 0, count: 0, won: 0 }
+                { label: '15%+', min: 15, max: Infinity, profit: 0, staked: 0, count: 0, won: 0 }
             ];
             closedBets.forEach(bet => {
-                const evVal = parseFloat(bet.ev) || 0;
+                const evVal = ledgerNumberV879(bet.ev); if(!Number.isFinite(evVal))return;
                 const stake = parseFloat(bet.stake) || 0;
                 const odds = parseFloat(bet.bookieOdds) || 1;
                 let pnl = 0, isWon = false;
@@ -6257,29 +6256,29 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 else if (bet.status === 'HALF_WON') { pnl = (stake / 2) * (odds - 1); isWon = true; }
                 else if (bet.status === 'HALF_LOST') pnl = -(stake / 2);
                 for (let r of ranges) {
-                    if (evVal >= r.min && evVal < r.max) { r.profit += pnl; r.staked += stake; r.count++; if (isWon) r.won++; break; }
+                    if (evVal >= r.min && evVal < r.max) { r.profit += pnl; r.staked += stake; r.count++; r.resolved=(r.resolved||0)+(bet.status.startsWith('HALF_')?.5:1); if (isWon) r.won+=bet.status==='HALF_WON'?.5:1; break; }
                 }
             });
             let bestRange = null, maxProfit = -Infinity;
             ranges.forEach(r => { if (r.count > 0 && r.profit > maxProfit) { maxProfit = r.profit; bestRange = r; } });
             if (bestRange && maxProfit > 0) {
-                badgeEl.innerText = `Mejor: EV ${bestRange.label} (+$${bestRange.profit.toFixed(1)})`;
+                badgeEl.innerText = `Mayor P&L histórico: EV ${bestRange.label} (+$${bestRange.profit.toFixed(1)})`;
                 badgeEl.className = "text-[9px] font-black bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded-full border border-emerald-500/30";
             } else {
-                badgeEl.innerText = closedBets.length === 0 ? "Sin apuestas" : "Sin rango rentable";
+                badgeEl.innerText = closedBets.length === 0 ? "Sin apuestas" : "Sin rango con P&L positivo";
                 badgeEl.className = "text-[9px] font-black bg-slate-800 text-slate-400 px-2 py-0.5 rounded-full border border-slate-700";
             }
             let html = '';
             ranges.forEach(r => {
                 const yieldVal = r.staked > 0 ? (r.profit / r.staked) * 100 : 0;
-                const winRate = r.count > 0 ? (r.won / r.count) * 100 : 0;
+                const winRate = r.resolved > 0 ? (r.won / r.resolved) * 100 : 0;
                 const isBest = bestRange && bestRange.label === r.label && r.profit > 0;
                 html += `<div class="bg-slate-900/90 p-2.5 rounded-xl border ${isBest ? 'border-emerald-500/60 bg-emerald-950/20' : 'border-slate-800'} space-y-1 text-center"><div class="flex justify-between items-center text-[9px] font-bold text-slate-400"><span>EV ${r.label}</span><span class="text-[8px] bg-slate-800 px-1 rounded text-slate-300">${r.count} bets</span></div><div class="text-xs font-black ${r.profit >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${r.profit >= 0 ? '+$' : '-$'}${Math.abs(r.profit).toFixed(1)}</div><div class="flex justify-between text-[8px] text-slate-400 pt-0.5 border-t border-slate-800"><span>Yield: <b class="${yieldVal >= 0 ? 'text-gold-400' : 'text-rose-400'}">${yieldVal.toFixed(1)}%</b></span><span>WR: <b>${winRate.toFixed(0)}%</b></span></div></div>`;
             });
             gridContainer.innerHTML = html;
         }
 
-        function changeCalendarMonth(direction) { currentCalendarDate.setMonth(currentCalendarDate.getMonth() + direction); updateTrackerMetrics(); }
+        function changeCalendarMonth(direction) { currentCalendarDate.setDate(1); currentCalendarDate.setMonth(currentCalendarDate.getMonth() + direction); updateTrackerMetrics(); }
 
         function renderCalendarView(bankBets) {
             const year = currentCalendarDate.getFullYear();
@@ -6346,11 +6345,13 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                     let statusBadge = `<span class="text-amber-400 font-bold">Pendiente</span>`;
                     if (bet.status === 'WON') statusBadge = `<span class="text-emerald-400 font-bold">Ganada (+$${pnl.toFixed(2)})</span>`;
                     else if (bet.status === 'LOST') statusBadge = `<span class="text-rose-400 font-bold">Perdida (-$${stake.toFixed(2)})</span>`;
+                    else if (bet.status === 'HALF_WON') statusBadge = `<span class="text-emerald-400">½ Ganada (+$${pnl.toFixed(2)})</span>`;
+                    else if (bet.status === 'HALF_LOST') statusBadge = `<span class="text-rose-400">½ Perdida (-$${Math.abs(pnl).toFixed(2)})</span>`;
                     else if (bet.status === 'VOID') statusBadge = `<span class="text-slate-400 font-bold">Nula</span>`;
                     const typeTag = bet.isParlay ? '<span class="bg-gold-500/20 text-gold-300 text-[8px] px-1.5 py-0.2 rounded font-black mr-1">PARLAY</span>' : '';
-                    const clvBadge = getClvBadge(bet.clv);
-                    const clvLine = (bet.clv !== undefined && bet.clv !== '') ? `<span class="font-bold ${clvBadge.cls}">CLV ${clvBadge.text}</span> | ` : '';
-                    html += `<div class="bg-slate-900/90 p-3 rounded-xl border border-slate-800 space-y-1 text-xs"><div class="flex justify-between items-center font-bold text-white"><span>${typeTag}${bet.match}</span><span class="text-[10px] text-slate-400">${bet.league}</span></div><div class="text-[11px] text-emerald-300 font-semibold">${bet.market} - ${bet.selection}</div><div class="flex justify-between items-center text-[10px] pt-1 border-t border-slate-800"><span>Cuota @${bet.bookieOdds} | Stake $${bet.stake} | ${clvLine}${statusBadge}</span></div></div>`;
+                    const clvBadge = getClvBadge(ledgerClvV879(bet));
+                    const clvLine = (ledgerClvV879(bet)!==null) ? `<span class="font-bold ${clvBadge.cls}">CLV ${clvBadge.text}</span> | ` : '';
+                    html += `<div class="bg-slate-900/90 p-3 rounded-xl border border-slate-800 space-y-1 text-xs"><div class="flex justify-between items-center font-bold text-white"><span>${typeTag}${escapeModelPredictionHtml(bet.match)}</span><span class="text-[10px] text-slate-400">${escapeModelPredictionHtml(bet.league)}</span></div><div class="text-[11px] text-emerald-300 font-semibold">${escapeModelPredictionHtml(bet.market)} - ${escapeModelPredictionHtml(bet.selection)}</div><div class="flex justify-between items-center text-[10px] pt-1 border-t border-slate-800"><span>Cuota @${escapeModelPredictionHtml(bet.bookieOdds)} | Stake $${escapeModelPredictionHtml(bet.stake)} | ${clvLine}${statusBadge}</span></div></div>`;
                 });
                 contentContainer.innerHTML = html;
             }
@@ -6365,7 +6366,7 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
             if (!pendingTbody || !closedTbody) return;
             const pendingBets = [], closedBets = [];
             bankBets.forEach((bet) => {
-                const originalIdx = betLogData.findIndex(b => b.id === bet.id);
+                const originalIdx = betLogData.indexOf(bet);
                 const betWithIndex = { ...bet, originalIdx };
                 if (bet.status === 'PENDING') pendingBets.push(betWithIndex);
                 else closedBets.push(betWithIndex);
@@ -6377,10 +6378,10 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 const dateA = String(a.date || '');
                 const dateB = String(b.date || '');
                 if (dateA !== dateB) return dateB.localeCompare(dateA);
-                const timeA = Number(a.timestamp) || 0;
-                const timeB = Number(b.timestamp) || 0;
+                const timeA = ledgerTimeV879(a);
+                const timeB = ledgerTimeV879(b);
                 if (timeA !== timeB) return timeB - timeA;
-                return (Number(b.originalIdx) || 0) - (Number(a.originalIdx) || 0);
+                return (Number(a.originalIdx) || 0) - (Number(b.originalIdx) || 0);
             };
             pendingBets.sort(newestFirst);
             closedBets.sort(newestFirst);
@@ -6393,8 +6394,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                     const potReturn = stake * odds;
                     const evVal = parseFloat(bet.ev) || 0;
                     const typeTag = bet.isParlay ? '<span class="bg-gold-500/20 text-gold-300 text-[8px] px-1 py-0.2 rounded font-black mr-1">PARLAY</span>' : '';
-                    const clvBadge = getClvBadge(bet.clv);
-                    htmlP += `<tr class="bg-amber-950/10 hover:bg-amber-900/20"><td class="p-1.5 text-center text-slate-400 font-mono">${bet.date}</td><td class="p-1.5 font-bold text-white"><span class="text-[9px] text-slate-400 block">${bet.league}</span>${typeTag}${bet.market}</td><td class="p-1.5 font-bold text-amber-300"><span class="text-[9px] text-slate-400 block truncate max-w-[150px]">${bet.match}</span>${bet.selection}</td><td class="p-1.5 text-center font-bold">${bet.prob}%</td><td class="p-1.5 text-center text-emerald-400 font-bold">@${bet.bookieOdds}</td><td class="p-1.5 text-center font-bold ${evVal >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${evVal >= 0 ? '+' : ''}${bet.ev}%</td><td class="p-1.5 text-center font-bold ${clvBadge.cls}">${clvBadge.text}</td><td class="p-1.5 text-center font-bold text-white">$${bet.stake}</td><td class="p-1.5 text-center font-bold text-emerald-300">$${potReturn.toFixed(2)}</td><td class="p-1.5 text-center"><select onchange="updateBetStatusDirect(${bet.originalIdx}, this.value)" class="bg-amber-950/80 border border-amber-500/40 rounded text-[9px] font-black p-0.5 text-amber-300 focus:outline-none"><option value="PENDING" selected>⌛ Pendiente</option><option value="WON">✅ Ganada</option><option value="LOST">❌ Perdida</option><option value="VOID">↩️ Nula</option><option value="HALF_WON">½ Ganada</option><option value="HALF_LOST">½ Perdida</option></select></td><td class="p-2 text-center bet-actions-cell"><div class="bet-actions-menu-wrap"><button type="button" class="bet-actions-trigger" aria-label="Abrir acciones" title="Acciones" onclick="toggleBetActionsMenu(event, this)"><i class="fa-solid fa-ellipsis-vertical" aria-hidden="true"></i></button><div class="bet-actions-popup"><button type="button" class="menu-share" onclick="closeBetActionsMenus(); shareBetCard(${bet.originalIdx})"><i class="fa-solid fa-share-nodes"></i> Compartir</button><button type="button" class="menu-edit" onclick="closeBetActionsMenus(); editBetInLog(${bet.originalIdx})"><i class="fa-solid fa-pen-to-square"></i> Editar</button><button type="button" class="menu-delete" onclick="closeBetActionsMenus(); deleteBetFromLog(${bet.originalIdx})"><i class="fa-solid fa-trash"></i> Borrar</button></div></div></td></tr>`;
+                    const clvBadge = getClvBadge(ledgerClvV879(bet));
+                    htmlP += `<tr class="bg-amber-950/10 hover:bg-amber-900/20"><td class="p-1.5 text-center text-slate-400 font-mono">${escapeModelPredictionHtml(bet.date)}</td><td class="p-1.5 font-bold text-white"><span class="text-[9px] text-slate-400 block">${escapeModelPredictionHtml(bet.league)}</span>${typeTag}${escapeModelPredictionHtml(bet.market)}</td><td class="p-1.5 font-bold text-amber-300"><span class="text-[9px] text-slate-400 block truncate max-w-[150px]">${escapeModelPredictionHtml(bet.match)}</span>${escapeModelPredictionHtml(bet.selection)}</td><td class="p-1.5 text-center font-bold">${escapeModelPredictionHtml(bet.prob)}%</td><td class="p-1.5 text-center text-emerald-400 font-bold">@${escapeModelPredictionHtml(bet.bookieOdds)}</td><td class="p-1.5 text-center font-bold ${evVal >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${evVal >= 0 ? '+' : ''}${escapeModelPredictionHtml(bet.ev)}%</td><td class="p-1.5 text-center font-bold ${clvBadge.cls}">${clvBadge.text}</td><td class="p-1.5 text-center font-bold text-white">$${escapeModelPredictionHtml(bet.stake)}</td><td class="p-1.5 text-center font-bold text-emerald-300">$${potReturn.toFixed(2)}</td><td class="p-1.5 text-center"><select onchange="updateBetStatusDirect(${bet.originalIdx}, this.value)" class="bg-amber-950/80 border border-amber-500/40 rounded text-[9px] font-black p-0.5 text-amber-300 focus:outline-none"><option value="PENDING" selected>⌛ Pendiente</option><option value="WON">✅ Ganada</option><option value="LOST">❌ Perdida</option><option value="VOID">↩️ Nula</option><option value="HALF_WON">½ Ganada</option><option value="HALF_LOST">½ Perdida</option></select></td><td class="p-2 text-center bet-actions-cell"><div class="bet-actions-menu-wrap"><button type="button" class="bet-actions-trigger" aria-label="Abrir acciones" title="Acciones" onclick="toggleBetActionsMenu(event, this)"><i class="fa-solid fa-ellipsis-vertical" aria-hidden="true"></i></button><div class="bet-actions-popup"><button type="button" class="menu-share" onclick="closeBetActionsMenus(); shareBetCard(${bet.originalIdx})"><i class="fa-solid fa-share-nodes"></i> Compartir</button><button type="button" class="menu-edit" onclick="closeBetActionsMenus(); editBetInLog(${bet.originalIdx})"><i class="fa-solid fa-pen-to-square"></i> Editar</button><button type="button" class="menu-delete" onclick="closeBetActionsMenus(); deleteBetFromLog(${bet.originalIdx})"><i class="fa-solid fa-trash"></i> Borrar</button></div></div></td></tr>`;
                 });
                 pendingTbody.innerHTML = htmlP;
             }
@@ -6411,8 +6412,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                     else if (bet.status === 'HALF_LOST') pnl = -(stake / 2);
                     const evVal = parseFloat(bet.ev) || 0;
                     const typeTag = bet.isParlay ? '<span class="bg-gold-500/20 text-gold-300 text-[8px] px-1 py-0.2 rounded font-black mr-1">PARLAY</span>' : '';
-                    const clvBadge = getClvBadge(bet.clv);
-                    htmlC += `<tr><td class="p-1.5 text-center text-slate-400 font-mono">${bet.date}</td><td class="p-1.5 font-bold text-white"><span class="text-[9px] text-slate-400 block">${bet.league}</span>${typeTag}${bet.market}</td><td class="p-1.5 font-bold text-emerald-300"><span class="text-[9px] text-slate-400 block truncate max-w-[150px]">${bet.match}</span>${bet.selection}</td><td class="p-1.5 text-center">${bet.prob}%</td><td class="p-1.5 text-center text-emerald-400 font-bold">@${bet.bookieOdds}</td><td class="p-1.5 text-center font-bold ${evVal >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${evVal >= 0 ? '+' : ''}${bet.ev}%</td><td class="p-1.5 text-center font-bold ${clvBadge.cls}">${clvBadge.text}</td><td class="p-1.5 text-center font-bold text-white">$${bet.stake}</td><td class="p-1.5 text-center"><select onchange="updateBetStatusDirect(${bet.originalIdx}, this.value)" class="bg-inputBg border border-slate-700 rounded text-[9px] font-bold p-0.5 text-white focus:outline-none"><option value="PENDING">⌛ Pendiente</option><option value="WON" ${bet.status === 'WON' ? 'selected' : ''}>✅ Ganada</option><option value="LOST" ${bet.status === 'LOST' ? 'selected' : ''}>❌ Perdida</option><option value="VOID" ${bet.status === 'VOID' ? 'selected' : ''}>↩️ Nula</option><option value="HALF_WON" ${bet.status === 'HALF_WON' ? 'selected' : ''}>½ Ganada</option><option value="HALF_LOST" ${bet.status === 'HALF_LOST' ? 'selected' : ''}>½ Perdida</option></select></td><td class="p-1.5 text-center font-black ${pnl > 0 ? 'text-emerald-400' : (pnl < 0 ? 'text-rose-400' : 'text-slate-400')}">${pnl > 0 ? '+$' + pnl.toFixed(2) : (pnl < 0 ? '-$' + Math.abs(pnl).toFixed(2) : '$0.00')}</td><td class="p-2 text-center bet-actions-cell"><div class="bet-actions-menu-wrap"><button type="button" class="bet-actions-trigger" aria-label="Abrir acciones" title="Acciones" onclick="toggleBetActionsMenu(event, this)"><i class="fa-solid fa-ellipsis-vertical" aria-hidden="true"></i></button><div class="bet-actions-popup"><button type="button" class="menu-share" onclick="closeBetActionsMenus(); shareBetCard(${bet.originalIdx})"><i class="fa-solid fa-share-nodes"></i> Compartir</button><button type="button" class="menu-edit" onclick="closeBetActionsMenus(); editBetInLog(${bet.originalIdx})"><i class="fa-solid fa-pen-to-square"></i> Editar</button><button type="button" class="menu-delete" onclick="closeBetActionsMenus(); deleteBetFromLog(${bet.originalIdx})"><i class="fa-solid fa-trash"></i> Borrar</button></div></div></td></tr>`;
+                    const clvBadge = getClvBadge(ledgerClvV879(bet));
+                    htmlC += `<tr><td class="p-1.5 text-center text-slate-400 font-mono">${escapeModelPredictionHtml(bet.date)}</td><td class="p-1.5 font-bold text-white"><span class="text-[9px] text-slate-400 block">${escapeModelPredictionHtml(bet.league)}</span>${typeTag}${escapeModelPredictionHtml(bet.market)}</td><td class="p-1.5 font-bold text-emerald-300"><span class="text-[9px] text-slate-400 block truncate max-w-[150px]">${escapeModelPredictionHtml(bet.match)}</span>${escapeModelPredictionHtml(bet.selection)}</td><td class="p-1.5 text-center">${escapeModelPredictionHtml(bet.prob)}%</td><td class="p-1.5 text-center text-emerald-400 font-bold">@${escapeModelPredictionHtml(bet.bookieOdds)}</td><td class="p-1.5 text-center font-bold ${evVal >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${evVal >= 0 ? '+' : ''}${escapeModelPredictionHtml(bet.ev)}%</td><td class="p-1.5 text-center font-bold ${clvBadge.cls}">${clvBadge.text}</td><td class="p-1.5 text-center font-bold text-white">$${escapeModelPredictionHtml(bet.stake)}</td><td class="p-1.5 text-center"><select onchange="updateBetStatusDirect(${bet.originalIdx}, this.value)" class="bg-inputBg border border-slate-700 rounded text-[9px] font-bold p-0.5 text-white focus:outline-none"><option value="PENDING">⌛ Pendiente</option><option value="WON" ${bet.status === 'WON' ? 'selected' : ''}>✅ Ganada</option><option value="LOST" ${bet.status === 'LOST' ? 'selected' : ''}>❌ Perdida</option><option value="VOID" ${bet.status === 'VOID' ? 'selected' : ''}>↩️ Nula</option><option value="HALF_WON" ${bet.status === 'HALF_WON' ? 'selected' : ''}>½ Ganada</option><option value="HALF_LOST" ${bet.status === 'HALF_LOST' ? 'selected' : ''}>½ Perdida</option></select></td><td class="p-1.5 text-center font-black ${pnl > 0 ? 'text-emerald-400' : (pnl < 0 ? 'text-rose-400' : 'text-slate-400')}">${pnl > 0 ? '+$' + pnl.toFixed(2) : (pnl < 0 ? '-$' + Math.abs(pnl).toFixed(2) : '$0.00')}</td><td class="p-2 text-center bet-actions-cell"><div class="bet-actions-menu-wrap"><button type="button" class="bet-actions-trigger" aria-label="Abrir acciones" title="Acciones" onclick="toggleBetActionsMenu(event, this)"><i class="fa-solid fa-ellipsis-vertical" aria-hidden="true"></i></button><div class="bet-actions-popup"><button type="button" class="menu-share" onclick="closeBetActionsMenus(); shareBetCard(${bet.originalIdx})"><i class="fa-solid fa-share-nodes"></i> Compartir</button><button type="button" class="menu-edit" onclick="closeBetActionsMenus(); editBetInLog(${bet.originalIdx})"><i class="fa-solid fa-pen-to-square"></i> Editar</button><button type="button" class="menu-delete" onclick="closeBetActionsMenus(); deleteBetFromLog(${bet.originalIdx})"><i class="fa-solid fa-trash"></i> Borrar</button></div></div></td></tr>`;
                 });
                 closedTbody.innerHTML = htmlC;
             }
@@ -6517,11 +6518,11 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         function exportBetsCSV() {
             const activeBankBets = betLogData.filter(b => (b.bankrollId || bankrollsData[0].id) === activeBankrollId);
             if (activeBankBets.length === 0) { showToast("Sin datos."); return; }
-            let csv = "Fecha,Es_Parlay,Liga,Partido,Mercado,Seleccion,Prob_Pct,Cuota_Justa,Cuota_Casa,Cuota_Cierre,CLV_Pct,EV_Pct,Stake,Casa,Estado\n";
-            activeBankBets.forEach(b => { csv += `"${b.date}",${b.isParlay || false},"${b.league}","${b.match}","${b.market}","${b.selection}",${b.prob},${b.fairOdds},${b.bookieOdds},${b.closingOdds || ''},${b.clv || ''},${b.ev},${b.stake},"${b.bookmaker}","${b.status}"\n`; });
-            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            let csv = "Fecha,Es_Parlay,Liga,Partido,Mercado,Seleccion,Prob_Pct,Cuota_Justa,Cuota_Casa,Cuota_Cierre,CLV_Pct,EV_Pct,Stake,Casa,Estado,Beneficio\r\n";
+            activeBankBets.forEach(b=>{csv += [b.date,b.isParlay||false,b.league,b.match,b.market,b.selection,b.prob,b.fairOdds,b.bookieOdds,b.closingOdds,ledgerClvV879(b),b.ev,b.stake,b.bookmaker,b.status,b.status==='PENDING'?'':auditBetProfit(b).toFixed(2)].map(ledgerCsvCellV879).join(',')+'\r\n';});
+            const blob = new Blob(['\ufeff'+csv], { type: 'text/csv;charset=utf-8;' });
             const url = URL.createObjectURL(blob);
-            const link = document.createElement("a"); link.href = url; link.download = `bets_${new Date().toISOString().slice(0,10)}.csv`; document.body.appendChild(link); link.click(); document.body.removeChild(link);
+            const link = document.createElement("a"); link.href = url; link.download = `bets_${new Date().toISOString().slice(0,10)}.csv`; document.body.appendChild(link); link.click(); document.body.removeChild(link); setTimeout(()=>URL.revokeObjectURL(url),1000);
         }
 
         function toggleTrackerModal(show) {
@@ -8287,8 +8288,8 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
         // no conservar. Nunca usa coincidencias parciales de nombres.
         function settleA1LinkedPendingBets(record, homeGoals, awayGoals) {
             if (!record || !Array.isArray(betLogData)) return 0;
-            homeGoals = Number(homeGoals);
-            awayGoals = Number(awayGoals);
+            homeGoals = a1StrictScoreV872(homeGoals);
+            awayGoals = a1StrictScoreV872(awayGoals);
             if (!Number.isInteger(homeGoals) || !Number.isInteger(awayGoals) || homeGoals < 0 || awayGoals < 0) return 0;
             const predictionId = String(record.id ?? '');
             const norm = value => normalizeBetDuplicateField(value || '');
@@ -8302,13 +8303,14 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
 
             allLists.forEach(list => list.forEach(bet => {
                 if (!bet || bet.status !== 'PENDING' || bet.isParlay) return;
+                if(!ledgerDateV879(record.matchDate)||String(bet.date||'')!==String(record.matchDate)||norm(bet.match)!==expectedMatch||norm(bet.league)!==expectedLeague)return;
                 const origin = bet.preselectorOrigin;
                 const explicitLink = !!(origin && ['area1_pending_geometric','area1_ai_adjusted'].includes(origin.source) &&
                     String(origin.predictionId ?? '') === predictionId &&
                     (origin.source !== 'area1_ai_adjusted' || (norm(bet.match) === expectedMatch && norm(bet.league) === expectedLeague &&
                         norm(bet.market) === norm(origin.aiMarket) && norm(bet.selection) === norm(origin.aiSelectionLabel) && String(bet.date || '') === String(origin.aiDate || ''))));
                 const exactFallbackLink = !origin && norm(bet.league) === expectedLeague &&
-                    norm(bet.match) === expectedMatch;
+                    norm(bet.match) === expectedMatch && (!Array.isArray(modelPredictionRecords)||modelPredictionRecords.filter(r=>r&&r.matchDate===record.matchDate&&norm(r.league||'Sin competición')===expectedLeague&&norm(`${r.home||''} vs ${r.away||''}`)===expectedMatch).length===1);
                 if (!explicitLink && !exactFallbackLink) return;
                 const uniqueKey = String(bet.id ?? `${norm(bet.match)}|${norm(bet.selection)}|${bet.date || ''}`);
                 if (processed.has(uniqueKey)) return;
@@ -8321,20 +8323,20 @@ GP	W	D	L	GF	GA	GD	Pts	PPG
                 // 1X2: liquida Local / Empate / Visitante contra el marcador real.
                 // Se limita al mercado 1X2 para no confundir selecciones homónimas
                 // de otros mercados ni alterar la liquidación de Over/Under y BTTS.
-                const is1x2Market = market.includes('1x2') || market.includes('resultado final');
+                const is1x2Market = (market.includes('1x2') || market.includes('resultado final'))&&!/\bht\b|primera mitad|primer tiempo/.test(market);
                 if (is1x2Market && ['local', 'local gana', 'home', 'home win', 'homewin', '1'].includes(selection)) {
                     won = homeGoals > awayGoals;
                 } else if (is1x2Market && ['empate', 'empate x', 'empate (x)', 'x', 'draw'].includes(selection)) {
                     won = homeGoals === awayGoals;
                 } else if (is1x2Market && ['visitante', 'visitante gana', 'visita', 'away', 'away win', 'awaywin', '2'].includes(selection)) {
                     won = awayGoals > homeGoals;
-                } else if (['over 2.5', 'mas de 2.5', 'mas de 2.5 goles', 'over 2.5 goles'].includes(selection)) {
+                } else if (/over|under|goles|total/.test(market)&&!/\bht\b|primera mitad|primer tiempo|asiatic|handicap|equipo/.test(market)&&['over 2.5', 'mas de 2.5', 'mas de 2.5 goles', 'over 2.5 goles'].includes(selection)) {
                     won = totalGoals >= 3;
-                } else if (['under 2.5', 'menos de 2.5', 'menos de 2.5 goles', 'under 2.5 goles'].includes(selection)) {
+                } else if (/over|under|goles|total/.test(market)&&!/\bht\b|primera mitad|primer tiempo|asiatic|handicap|equipo/.test(market)&&['under 2.5', 'menos de 2.5', 'menos de 2.5 goles', 'under 2.5 goles'].includes(selection)) {
                     won = totalGoals <= 2;
-                } else if (['ambos anotan si', 'btts si', 'ambos equipos anotan si'].includes(selection)) {
+                } else if (/ambos anotan|btts|ambos equipos anotan/.test(market)&&!/\bht\b|primera mitad|primer tiempo/.test(market)&&['ambos anotan si', 'btts si', 'ambos equipos anotan si'].includes(selection)) {
                     won = btts;
-                } else if (['ambos anotan no', 'btts no', 'ambos equipos anotan no'].includes(selection)) {
+                } else if (/ambos anotan|btts|ambos equipos anotan/.test(market)&&!/\bht\b|primera mitad|primer tiempo/.test(market)&&['ambos anotan no', 'btts no', 'ambos equipos anotan no'].includes(selection)) {
                     won = !btts;
                 }
                 if (won === null) return;
