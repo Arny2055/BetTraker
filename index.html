@@ -2351,7 +2351,7 @@ GP W D L GF GA GD Pts PPG
         async function updateArea1RoleUI() {
             if (!await BetagsStorageV8.startup()) return;
             const admin = isArea1Admin();
-            if(!admin)aiAuditClearV896();
+            if(!admin){aiAuditClearV896();lambdaLabClearV898();}
             document.querySelectorAll('.area1-admin-only').forEach(el => {
                 el.classList.toggle('hidden', !admin);
             });
@@ -10514,6 +10514,93 @@ async function aiAuditRunV896(){const status=aiAuditElV896('aiAuditStatusV896'),
     try{const {data,error}=await supabaseClient.auth.getSession(),session=data?.session;if(error||!session?.access_token||String(session.user?.id)!==owner||!same())throw Error('Sesión no disponible.');const headers={Authorization:'Bearer '+session.access_token,apikey:SUPABASE_KEY,'Content-Type':'application/json'};const request=async payload=>{const q=await fetch(SUPABASE_URL+'/functions/v1/betags-intelligence',{method:'POST',headers,body:JSON.stringify(payload),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(110000)});const result=await q.json();if(!q.ok||result?.ok!==true)throw Error(result?.error||'HTTP '+q.status);return result;};const diag=await request({action:'diagnostic'});if(diag.ai_audit_version!=='1'||diag.gemini_research_configured!==true)throw Error('Instala primero el servidor del auditor.');if(!same()||aiAuditCurrentV896()!==s)throw Error('Los datos cambiaron.');const r=s.report;status.textContent='Gemini está interpretando las métricas agregadas…';sent=true;const result=await request({action:'audit_history',confirm_paid:true,mode:r.mode,min:r.min,n:r.evaluated,groups:r.candidates});if(!same()||aiAuditCurrentV896()!==s)throw Error('Los datos o la sesión cambiaron.');if(result.version!=='ai_audit_v1'||result.usage_saved!==true||!Array.isArray(result.findings)||result.findings.length>6)throw Error('Respuesta o registro de consumo inválido.');const ids=new Map(r.candidates.map(x=>[x.id,x])),seen=new Set();for(const f of result.findings){if(!f||!ids.has(f.id)||seen.has(f.id)||!Object.hasOwn(aiAuditTestsV896,f.test))throw Error('Hallazgo inválido.');seen.add(f.id);}s.ai={model:result.model,findings:result.findings,usage:result.usage};const out=aiAuditElV896('aiAuditFindingsV896');aiAuditLineV896(out,'b','IA · HIPÓTESIS Y PRUEBAS PROPUESTAS (no ejecutadas)','text-violet-200');for(const [i,f] of result.findings.entries()){const g=ids.get(f.id),row=document.createElement('div');row.className='rounded-lg border border-violet-500/30 p-2';aiAuditLineV896(row,'b',`${i+1}. ${g.label} · ${aiAuditNamesV896[aiAuditKeysV896.indexOf(g.market)]}`,'text-white');aiAuditLineV896(row,'p',aiAuditMetricTextV896(g),'text-slate-300');aiAuditLineV896(row,'p',aiAuditTestsV896[f.test],'text-violet-200');out.appendChild(row);}if(!result.findings.length)aiAuditLineV896(out,'p','IA no priorizó hipótesis adicionales. Conserva el informe local.');status.textContent='Interpretación completa. No se modificó ningún modelo ni registro.';
     }catch(e){if(same())status.textContent='Auditor: '+String(e.message||e)+(sent?' Puede haber consumo. Se conserva la auditoría local.':' Sin llamada de pago.');}finally{betagsAiResearchBusy=false;button.disabled=false;if(same())refreshBetagsWalletV895(true);}}
 
+// BETAGS V8.9.8 — Adaptive Lambda Lab. Solo lectura. Sin API ni persistencia.
+var lambdaLabStateV898=null;
+const lambdaLabV898=(()=>{
+ const keys=['homeWin','draw','awayWin','over25','under25','bttsYes','bttsNo'];
+ const names={M0:'Geométrica + DC (original)',M1:'Aritmética + DC',M2:'Mezcla fija + DC',M3:'Mezcla dinámica + DC',M4:'Geométrica regularizada + DC',M5:'Aritmética regularizada + DC',M6:'Mezcla regularizada + DC',REF:'Frecuencia entrenamiento'};
+ const clip=p=>Math.max(1e-12,Math.min(1-1e-12,p)),sum=a=>a.reduce((s,v)=>s+v,0),round=x=>Number(x.toFixed(8));
+ const idOf=r=>String(r.id||[r.matchDate,r.league,r.home,r.away].map(v=>String(v||'').trim().toLowerCase()).join('|'));
+ const timestamp=s=>typeof s==='string'&&/T.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(s)?Date.parse(s):NaN;
+ function prepare(records,now){
+  const view=buildClassicHistoricalView(records,'LOCAL',now,'VERIFIED'),strict=window.BetagsCalibrationV7Core.prepareRows(records,'STRICT','LOCAL',now),byId=new Map(strict.rows.map(r=>[r.id,r]));
+  const rows=[];let excluded=0;
+  for(const r of view.rows){const x=window.BetagsAdaptiveMath.inputs(r),h=r.actualHomeGoals,a=r.actualAwayGoals,id=idOf(r),c=byId.get(id),capture=timestamp(r.analyzedAt),settled=timestamp(r.settledAt);
+   if(!x||!poissonValidStatsV887(x)||!c||c.d!==r.matchDate||c.h!==h||c.a!==a||!c.x.every((v,i)=>v===x[i])||!Number.isFinite(capture)||!Number.isFinite(settled)||settled<=capture||settled>now||!poissonAuditV887(r.probabilities).valid){excluded++;continue;}
+   const [gfH,gcH,gfA,gcA]=x,gh=Math.sqrt(gfH*gcA),ga=Math.sqrt(gfA*gcH),ah=(gfH+gcA)/2,aa=(gfA+gcH)/2;
+   rows.push({id,day:c.d,capture,settled,h,a,gh,ga,ah,aa,y:[+(h>a),+(h===a),+(h<a),+(h+a>=3),+(h+a<3),+(h>0&&a>0),+(h===0||a===0)],original:keys.map(k=>r.probabilities[k])});
+  }
+  rows.sort((a,b)=>a.day.localeCompare(b.day)||a.id.localeCompare(b.id));return {rows,excluded,verified:view.rows.length,diagnostic:strict.diagnostic,zone:strict.zone};
+ }
+ // Boundaries chosen using only dates and availability, never scores or match results.
+ function split(rows){
+  if(!rows.length)return {status:'insufficient',n:0,days:0,minimum:{matches:[200,70,70],days:[3,2,2]},reason:'Sin partidos elegibles.'};
+  const n=rows.length,min=[200,70,70],minDays=[3,2,2],bounds=[0];for(let i=1;i<n;i++)if(rows[i].day!==rows[i-1].day)bounds.push(i);bounds.push(n);
+  const suffix=Array(n+1).fill(Infinity);for(let i=n-1;i>=0;i--)suffix[i]=Math.min(rows[i].capture,suffix[i+1]);
+  const cutoff=i=>Math.min(suffix[i],new Date(rows[i].day+'T00:00:00').getTime());
+  const eligible=(r,t)=>r.settled<t;
+  const counts=(end,t)=>{let count=0,days=0,last='';for(let k=0;k<end;k++)if(eligible(rows[k],t)){count++;if(rows[k].day!==last){days++;last=rows[k].day;}}return {count,days};};
+  const train=new Map();for(let u=1;u<bounds.length-1;u++){const i=bounds[u];train.set(i,counts(i,cutoff(i)));}
+  let best=null;
+  for(let v=2;v<bounds.length-1;v++){const j=bounds[v];if(n-j<min[2]||bounds.length-1-v<minDays[2])continue;
+   const t=cutoff(j),prefix=[0],dayPrefix=[0];for(let u=0;u<v;u++){let k=0;for(let z=bounds[u];z<bounds[u+1];z++)if(eligible(rows[z],t))k++;prefix.push(prefix[u]+k);dayPrefix.push(dayPrefix[u]+(k>0?1:0));}
+   for(let u=1;u<v;u++){const i=bounds[u],a=train.get(i),b=prefix[v]-prefix[u],d=dayPrefix[v]-dayPrefix[u];if(a.count<min[0]||a.days<minDays[0]||b<min[1]||d<minDays[1])continue;
+    const cost=(i/n-.5)**2+(j/n-.7)**2;if(!best||cost<best.cost-1e-12||Math.abs(cost-best.cost)<1e-12&&a.count+b>best.kept)best={i,j,cost,kept:a.count+b};
+   }
+  }
+  if(!best)return {status:'insufficient',n,days:bounds.length-1,minimum:{matches:min,days:minDays},reason:'No hay tres bloques cronológicos con las muestras mínimas y resultados disponibles antes de la siguiente captura. No se reduce la protección temporal.'};
+  const {i,j}=best,tc=cutoff(i),vc=cutoff(j),parts=[rows.slice(0,i).filter(r=>eligible(r,tc)),rows.slice(i,j).filter(r=>eligible(r,vc)),rows.slice(j)];
+  const describe=a=>({n:a.length,days:new Set(a.map(r=>r.day)).size,from:a[0].day,to:a[a.length-1].day});
+  return {status:'ok',parts,summary:{target:[.5,.2,.3],raw:[i,j-i,n-j],used:parts.map(describe),purged:[i-parts[0].length,j-i-parts[1].length,0],validation_first_day:rows[i].day,test_first_day:rows[j].day,train_results_before:new Date(tc).toISOString(),validation_results_before:new Date(vc).toISOString(),adjusted:Math.abs(i/n-.5)>.01||Math.abs(j/n-.7)>.01}};
+ }
+ function context(rows){const n=rows.length,goals=sum(rows.map(r=>r.h+r.a)),home=sum(rows.map(r=>r.h));const p=keys.map((_,i)=>(sum(rows.map(r=>r.y[i]))+1)/(n+(i<3?3:2)));return {mu:goals/n,share:goals?home/goals:.5,reference:p};}
+ // One coherent score matrix for all seven markets; common weight for both teams.
+ function lambdas(r,m,c){let w=m.alpha??0;if(m.id==='M3'){const t=Math.max(0,Math.min(1,(r.gh+r.ga-2)/1.5));w=m.low+(m.high-m.low)*t;}
+  let h=(1-w)*r.gh+w*r.ah,a=(1-w)*r.ga+w*r.aa;
+  if(m.beta!=null){const total=h+a,adjusted=c.mu+m.beta*(total-c.mu),share=total>0?h/total:c.share;h=adjusted*share;a=adjusted*(1-share);}
+  return [h,a];
+ }
+ function predict(r,m,c){if(m.id==='REF')return c.reference;if(m.id==='M0')return r.original;const [h,a]=lambdas(r,m,c),p=poissonMarketsV887(poissonMatrixV887(h,a,poissonDynamicRhoV887(h,a)).matrix);if(!poissonAuditV887(p).valid)throw Error('Probabilidad experimental inválida');return keys.map(k=>p[k]);}
+ function errors(p,y){const b=keys.map((_,i)=>(p[i]-y[i])**2),l=keys.map((_,i)=>-y[i]*Math.log(clip(p[i]))-(1-y[i])*Math.log(1-clip(p[i]))),bc=[sum(b.slice(0,3)),b[3],b[5]],lc=[-Math.log(clip(p[y.slice(0,3).indexOf(1)])),l[3],l[5]];return {b,l,bc,lc,brier:(bc[0]/2+bc[1]+bc[2])/3,loss:sum(lc)/3};}
+ function metrics(rows,m,c,detail=false){let brier=0,loss=0,bc=[0,0,0],lc=[0,0,0],per=keys.map(()=>({p:0,y:0,brier:0,loss:0})),items=[];for(const r of rows){const p=predict(r,m,c),e=errors(p,r.y);brier+=e.brier;loss+=e.loss;for(let i=0;i<3;i++){bc[i]+=e.bc[i];lc[i]+=e.lc[i];}if(detail){for(let i=0;i<7;i++){per[i].p+=p[i];per[i].y+=r.y[i];per[i].brier+=e.b[i];per[i].loss+=e.l[i];}items.push({day:r.day,brier:e.brier,loss:e.loss,bc:e.bc,lc:e.lc});}}
+  const n=rows.length;return {n,brier:brier/n,loss:loss/n,families:['1X2','O/U 2.5','BTTS'].map((family,i)=>({family,brier:bc[i]/n,loss:lc[i]/n})),...(detail?{markets:per.map((v,i)=>({market:keys[i],p:v.p/n,obs:v.y/n,gap:(v.p-v.y)/n,brier:v.brier/n,loss:v.loss/n})),items}: {})};}
+ function grid(){const a=[.25,.5,.75],betas=[.25,.5,.75],g=[{id:'M0'},{id:'M1',alpha:1}];for(const alpha of a)g.push({id:'M2',alpha});for(const low of [0,.5,1])for(const high of [0,.5,1])if(low!==high)g.push({id:'M3',low,high});for(const beta of betas){g.push({id:'M4',alpha:0,beta},{id:'M5',alpha:1,beta});for(const alpha of a)g.push({id:'M6',alpha,beta});}return g;}
+ const order=(a,b)=>a.metrics.loss-b.metrics.loss||a.metrics.brier-b.metrics.brier||JSON.stringify(a.model).localeCompare(JSON.stringify(b.model));
+ function bootstrap(candidate,base,seed=898,iterations=2000){const map=new Map();for(let i=0;i<base.length;i++){const a=candidate[i],b=base[i];if(a.day!==b.day)throw Error('Parejas inválidas');if(!map.has(b.day))map.set(b.day,{n:0,d:Array(8).fill(0)});const z=map.get(b.day);z.n++;const delta=[a.brier-b.brier,a.loss-b.loss,...a.bc.map((v,j)=>v-b.bc[j]),...a.lc.map((v,j)=>v-b.lc[j])];delta.forEach((v,j)=>z.d[j]+=v);}
+  const groups=[...map.values()],days=groups.length;if(days<10)return {days,iterations:0,intervals:null,reason:'Menos de 10 fechas test: bootstrap agrupado no suficientemente informativo.'};
+  let state=seed>>>0;const random=()=>{state=(Math.imul(state,1664525)+1013904223)>>>0;return state/4294967296;};const draws=Array.from({length:8},()=>[]);
+  for(let i=0;i<iterations;i++){let n=0;const d=Array(8).fill(0);for(let j=0;j<days;j++){const z=groups[Math.floor(random()*days)];n+=z.n;z.d.forEach((v,k)=>d[k]+=v);}d.forEach((v,k)=>draws[k].push(v/n));}
+  const quant=(a,p)=>{const k=(a.length-1)*p,i=Math.floor(k);return a[i]+(a[Math.min(i+1,a.length-1)]-a[i])*(k-i);};const labels=['brier','loss','brier_1x2','brier_ou','brier_btts','loss_1x2','loss_ou','loss_btts'];return {days,iterations,intervals:Object.fromEntries(draws.map((a,i)=>{a.sort((x,y)=>x-y);return [labels[i],[quant(a,.025),quant(a,.975)]];})),note:'IC percentil 95% exploratorio, agrupado por fecha; no corrige comparaciones múltiples ni dependencia entre fechas.'};}
+ function run(records,now=Date.now()){
+  const p=prepare(records,now),s=split(p.rows),meta={version:'adaptive_lambda_lab_v1',generated_at:new Date(now).toISOString(),scope:'retrospective_exploratory_strict_availability',zone:p.zone,n:p.rows.length,verified:p.verified,excluded:p.excluded,diagnostic:p.diagnostic,selection_rule:'Minimizar LogLoss medio de 3 familias en entrenamiento; en validación escoger menor LogLoss entre familias que mejoren a M0 en LogLoss (>=0.00001) sin empeorar Brier compuesto. Sin mejora, M0. Test no modifica selección.',note:'Histórico ya inspeccionado; holdout temporal interno, no confirmación prospectiva. Sin cuotas ni rentabilidad. No modifica modelo, registros ni calibración.'};
+  if(s.status!=='ok')return {...meta,...s};
+  const [tr,va,te]=s.parts,c=context(tr),candidates=grid(),fitted=new Map();
+  for(const model of candidates){const item={model,metrics:metrics(tr,model,c)};const prior=fitted.get(model.id);if(!prior||order(item,prior)<0)fitted.set(model.id,item);}
+  const families=[...fitted.values()].map(z=>({model:z.model,train:z.metrics,validation:metrics(va,z.model,c)}));const base=families.find(z=>z.model.id==='M0').validation;
+  const accepted=families.filter(z=>z.model.id!=='M0'&&z.validation.loss<=base.loss-.00001&&z.validation.brier<=base.brier+1e-12).sort((a,b)=>order({model:a.model,metrics:a.validation},{model:b.model,metrics:b.validation}));const chosen=accepted[0]?.model||{id:'M0'};
+  // Test only for the locked validation winner and fixed controls; no training or selection follows.
+  const testModels=[{id:'M0'},{id:'M1',alpha:1},{id:'REF'}];if(!testModels.some(m=>m.id===chosen.id))testModels.push(chosen);
+  const evaluations=testModels.map(model=>({model,...metrics(te,model,c,true)})),testBase=evaluations[0],testChosen=evaluations.find(z=>z.model.id===chosen.id),testRef=evaluations.find(z=>z.model.id==='REF');
+  const deltas={brier:testChosen.brier-testBase.brier,loss:testChosen.loss-testBase.loss};const ci=chosen.id==='M0'?null:bootstrap(testChosen.items,testBase.items);
+  const status=chosen.id==='M0'?'no_validation_gain':deltas.loss>=0||deltas.brier>0?'not_reproduced':testChosen.loss>=testRef.loss||testChosen.brier>testRef.brier?'below_reference':!ci?.intervals?'positive_insufficient_dates':ci.intervals.loss[1]>=0||ci.intervals.brier[1]>=0?'positive_inconclusive':'positive_exploratory';
+  const clean=z=>{const {items,...rest}=z;return rest;};
+  return {...meta,status,split:s.summary,training_context:c,grid_count:candidates.length,model_names:names,validation:families.map(z=>({...z,eligible:z.model.id!=='M0'&&accepted.some(a=>a.model.id===z.model.id)})),selected:chosen,test:evaluations.map(clean),test_delta_vs_original:deltas,test_paired_ci:ci,reference_fit:'Laplace, solo entrenamiento; sin reentrenar en validación o test',metric_definition:'LogLoss promedio de 1X2 multiclase, O/U y BTTS; Brier compuesto = (Brier 1X2/2 + Brier O/U + Brier BTTS)/3. Brier 1X2 de familia sin normalizar.'};
+ }
+ return Object.freeze({run,split,prepare,context,lambdas,predict,errors,metrics,grid,bootstrap,names});
+})();
+function lambdaLabClearV898(message='Laboratorio sin ejecutar. No modifica datos.'){lambdaLabStateV898=null;const out=document.getElementById('lambdaLabResultsV898'),status=document.getElementById('lambdaLabStatusV898');out?.replaceChildren();if(status)status.textContent=message;}
+function lambdaLabCurrentV898(){const s=lambdaLabStateV898;if(!s)return null;if(!isArea1Admin()||s.owner!==String(currentUser?.id)||s.signature!==aiAuditSignatureV896(modelPredictionRecords)){lambdaLabClearV898('Datos o sesión modificados. Ejecuta el laboratorio de nuevo.');return null;}return s;}
+function lambdaLabPaintV898(r){const out=document.getElementById('lambdaLabResultsV898');out.replaceChildren();const add=(p,t,s,c)=>aiAuditLineV896(p,t,s,c),f=v=>Number.isFinite(v)?v.toFixed(6):'—';add(out,'p',`N ${r.n} · elegibles ${r.verified} · descartes adicionales ${r.excluded} · ${r.zone}`,'text-slate-300');add(out,'p',r.note,'text-amber-200');if(!r.split){add(out,'p',r.reason,'text-amber-200');return;}
+ const labels=['Entrenamiento','Validación','Test'];r.split.used.forEach((x,i)=>add(out,'p',`${labels[i]}: ${x.n} partidos · ${x.days} fechas · ${x.from} → ${x.to} · purgados ${r.split.purged[i]}`,'text-slate-200'));add(out,'p',`Corte resultados entrenamiento: ${r.split.train_results_before} · validación: ${r.split.validation_results_before}. Media goles entrenamiento: ${f(r.training_context.mu)}. ${r.grid_count} configuraciones predefinidas.`,'text-slate-400 break-words');
+ const v=document.createElement('details');v.className='rounded-lg border border-slate-700 p-2 space-y-1';add(v,'summary','Entrenamiento y validación · 7 familias','text-cyan-200 cursor-pointer font-bold');for(const z of r.validation){add(v,'p',`${z.model.id} ${r.model_names[z.model.id]} · ${JSON.stringify(z.model)} · Train LL ${f(z.train.loss)} · Val LL ${f(z.validation.loss)} · Val Brier ${f(z.validation.brier)}${z.eligible?' · elegible':''}`,'text-slate-300 break-words');}out.appendChild(v);
+ add(out,'b',`Modelo fijado ANTES de test: ${r.selected.id} · ${r.model_names[r.selected.id]}`,'text-cyan-100');add(out,'p',JSON.stringify(r.selected),'text-slate-300');
+ const statuses={no_validation_gain:'Sin mejora en validación: conservar M0.',not_reproduced:'La mejora no se reprodujo en test.',below_reference:'No supera la frecuencia de entrenamiento en ambas métricas.',positive_insufficient_dates:'Mejora descriptiva; pocas fechas para intervalo emparejado.',positive_inconclusive:'Mejora descriptiva; intervalos compatibles con ausencia de mejora.',positive_exploratory:'Mejora exploratoria; requiere validación prospectiva.'};add(out,'p',statuses[r.status]||r.status,'text-amber-200 font-bold');
+ for(const z of r.test){const box=document.createElement('div');box.className='rounded-lg border border-cyan-700/40 p-2 space-y-1';add(box,'b',`${z.model.id} · ${r.model_names[z.model.id]} · N ${z.n}`,'text-cyan-100');add(box,'p',`TEST · LogLoss ${f(z.loss)} · Brier compuesto ${f(z.brier)}`,'text-white');for(const q of z.families)add(box,'p',`${q.family} · Brier ${f(q.brier)} · LogLoss ${f(q.loss)}`,'text-slate-300');const details=document.createElement('details');add(details,'summary','7 selecciones · calibración y errores','cursor-pointer text-slate-300');for(const q of z.markets)add(details,'p',`${aiAuditNamesV896[aiAuditKeysV896.indexOf(q.market)]} · media ${(q.p*100).toFixed(2)}% / real ${(q.obs*100).toFixed(2)}% · brecha ${(q.gap*100).toFixed(2)} pp · Brier ${f(q.brier)} · LL ${f(q.loss)}`,'text-slate-300');box.appendChild(details);out.appendChild(box);}
+ add(out,'p',`Δ test seleccionado − original · Brier ${f(r.test_delta_vs_original.brier)} · LL ${f(r.test_delta_vs_original.loss)} (negativo mejora).`,'text-slate-200');const ci=r.test_paired_ci;if(ci?.intervals){for(const k of ['brier','loss'])add(out,'p',`IC 95% Δ ${k}: ${ci.intervals[k].map(f).join(' a ')} · ${ci.days} fechas`,'text-slate-300');}else if(ci)add(out,'p',ci.reason,'text-amber-200');add(out,'p',r.metric_definition,'text-slate-400');}
+async function lambdaLabRunV898(){const status=document.getElementById('lambdaLabStatusV898'),btn=document.getElementById('lambdaLabRunV898');if(btn.disabled)return;lambdaLabClearV898();if(!isArea1Admin())return status.textContent='Acceso reservado al propietario A1.';const owner=String(currentUser.id),records=Array.isArray(modelPredictionRecords)?modelPredictionRecords:[],signature=aiAuditSignatureV896(records);btn.disabled=true;status.textContent='Calculando laboratorio local…';try{await new Promise(resolve=>setTimeout(resolve,40));if(!isArea1Admin()||String(currentUser?.id)!==owner||signature!==aiAuditSignatureV896(modelPredictionRecords))throw Error('Sesión o datos modificados.');const report=lambdaLabV898.run(records);if(!isArea1Admin()||String(currentUser?.id)!==owner||signature!==aiAuditSignatureV896(modelPredictionRecords))throw Error('Sesión o datos modificados.');lambdaLabStateV898={owner,signature,report};lambdaLabPaintV898(report);status.textContent=report.split?'Laboratorio completo. Sin cambios en Poisson.':'Muestra cronológica insuficiente; no se seleccionó modelo.';}catch(e){lambdaLabClearV898('Laboratorio no disponible: '+String(e.message||e));}finally{btn.disabled=false;}}
+function lambdaLabExportV898(){const s=lambdaLabCurrentV898();if(!s)return;const url=URL.createObjectURL(new Blob([JSON.stringify(s.report,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='BETAGS_ADAPTIVE_LAMBDA_LAB_'+s.report.generated_at.slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+
+
         function renderA1PendingMarkets() {
             loadA1PendingOddsTargets();
             const gapFilterEl = document.getElementById('a1PendingLeagueGapFilter');
@@ -11113,6 +11200,7 @@ async function aiAuditRunV896(){const status=aiAuditElV896('aiAuditStatusV896'),
             catch(e){return {classic:true,rows:[],allRows:[],scope,prospective:0,retrospective:0,error:String(e.message||e),diagnostic:'Reconstrucción no disponible. El archivo original no se ha alterado.'};}
         }
         function renderModelPredictionStats() {
+            if(lambdaLabStateV898){try{lambdaLabCurrentV898();}catch(_){lambdaLabClearV898("Datos modificados. Actualiza el laboratorio.");}}
             if(aiAuditStateV896){try{aiAuditCurrentV896();}catch(_){aiAuditClearV896("Datos modificados. Actualiza la auditoría.");}}
             const summary=document.getElementById('modelPredictionStatsSummary');
             const marketBody=document.getElementById('modelPredictionStatsMarkets');
@@ -12952,7 +13040,7 @@ document.addEventListener('keydown', function(event) {
                     <p class="text-[8px] text-slate-400">No se guardan copias de probabilidades reconstruidas. Los pendientes conservan sus datos y entran en el historial completo al liquidarse si son reconstruibles, incluso el mismo día. El filtro temporal permanece en la vista verificada y el entrenamiento. Las apuestas y las demás herramientas usan sus datos guardados.</p>
                 </div>
                 <details id="aiAuditPanelV896" class="area1-admin-only hidden rounded-xl border border-violet-500/40 bg-violet-950/20 p-3 space-y-2">
-                    <summary class="cursor-pointer text-xs font-black text-violet-200">BETAGS AI AUDITOR · V8.9.7</summary>
+                    <summary class="cursor-pointer text-xs font-black text-violet-200">BETAGS AI AUDITOR · V8.9.8</summary>
                     <p class="text-[9px] text-slate-300">Auditoría de Poisson y probabilidades congeladas. Solo lectura, sin recalibración automática. La IA propone pruebas; los cálculos son locales.</p>
                     <div class="grid grid-cols-2 gap-2"><label class="text-[9px] text-slate-300">Fuente<select id="aiAuditModeV896" onchange="aiAuditClearV896()" class="block w-full bg-slate-950 rounded-lg border border-slate-700 p-2 text-white"><option value="classic">Original V887 reconstruido</option><option value="archive">Archivo operativo guardado</option></select></label><label class="text-[9px] text-slate-300">Mínimo por grupo<select id="aiAuditMinV896" onchange="aiAuditClearV896()" class="block w-full bg-slate-950 rounded-lg border border-slate-700 p-2 text-white"><option>70</option><option>100</option><option>200</option></select></label></div>
                     <p class="text-[9px] text-slate-400">Solo capturas elegibles por cronología del dispositivo; excluye hoy, pendientes y duplicados. Alertas: |brecha| ≥5 pp; cambio reciente de brecha ≥5 pp o aumento Brier ≥0.02. Umbrales exploratorios.</p>
@@ -12960,6 +13048,15 @@ document.addEventListener('keydown', function(event) {
                     <button type="button" id="aiAuditRunV896" onclick="aiAuditRunV896()" class="w-full rounded-lg border border-violet-400/60 bg-violet-600/35 py-3 text-[10px] font-black text-violet-100 disabled:opacity-50">2 · INTERPRETAR CON GEMINI FLASH-LITE</button>
                     <button type="button" onclick="aiAuditExportV896()" class="w-full rounded-lg border border-slate-600 py-2 text-[9px] text-slate-300">EXPORTAR INFORME JSON</button>
                     <p id="aiAuditStatusV896" role="status" class="text-[10px] text-violet-200 break-words">Sin auditoría. No se modifican registros.</p>
+                    <details id="lambdaLabPanelV898" class="rounded-xl border border-cyan-500/40 bg-cyan-950/20 p-3 space-y-2">
+                        <summary class="cursor-pointer text-xs font-black text-cyan-200">ADAPTIVE LAMBDA LAB · V8.9.8 (EXPERIMENTAL)</summary>
+                        <p class="text-[9px] text-slate-300">Compara siete familias GF/GC con una sola distribución de marcadores por modelo. Entrenamiento/validación/test nominal 50/20/30 por fechas completas. Solo resultados efectivamente liquidados antes de las capturas siguientes. Si no hay muestra suficiente, no se selecciona modelo.</p>
+                        <p class="text-[9px] text-amber-200">No activa modelos, no modifica A1, no recalibra Poisson y no mide rentabilidad. El histórico ya fue explorado; el test interno no es confirmación prospectiva.</p>
+                        <button type="button" id="lambdaLabRunV898" onclick="lambdaLabRunV898()" class="w-full rounded-lg border border-cyan-500/50 bg-cyan-900/40 py-3 text-[10px] font-black text-cyan-100 disabled:opacity-50">EJECUTAR LABORATORIO LOCAL · SIN CONSUMO IA</button>
+                        <button type="button" onclick="lambdaLabExportV898()" class="w-full rounded-lg border border-slate-600 py-2 text-[9px] text-slate-300">EXPORTAR RESULTADOS DEL LABORATORIO JSON</button>
+                        <p id="lambdaLabStatusV898" role="status" class="text-[10px] text-cyan-200 break-words">Laboratorio sin ejecutar. No modifica datos.</p>
+                        <div id="lambdaLabResultsV898" class="space-y-2 text-[9px]"></div>
+                    </details>
                     <div id="aiAuditFindingsV896" class="space-y-2 text-[10px]"></div><div id="aiAuditMetricsV896" class="space-y-2 text-[9px]"></div>
                 </details>
                 <div id="modelPredictionStatsSummary" class="grid grid-cols-2 sm:grid-cols-4 gap-2"></div>
