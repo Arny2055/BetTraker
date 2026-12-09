@@ -10395,7 +10395,7 @@ function aiAuditClearV896(message='Sin auditoría. No se modifican registros.'){
     aiAuditStateV896=null;for(const id of ['aiAuditMetricsV896','aiAuditFindingsV896'])aiAuditElV896(id)?.replaceChildren();const s=aiAuditElV896('aiAuditStatusV896');if(s)s.textContent=message;
 }
 function aiAuditMetricsV896(rows,k){let ps=0,ys=0,bs=0,ll=0;for(const r of rows){const p=r.p[k],y=r.y[k],q=Math.min(1-1e-12,Math.max(1e-12,p));ps+=p;ys+=y;bs+=(p-y)**2;ll-=y*Math.log(q)+(1-y)*Math.log(1-q);}const n=rows.length;if(!n)return null;const round=x=>Math.round(x*1e6)/1e6;const f=ys/n,z=1.96,d=1+z*z/n,center=(f+z*z/(2*n))/d,half=z*Math.sqrt(f*(1-f)/n+z*z/(4*n*n))/d;return {n,w:ys,p:round(ps/n),obs:round(f),gap:round((ps-ys)/n),brier:round(bs/n),loss:round(ll/n),wilson:[round(Math.max(0,center-half)),round(Math.min(1,center+half))]};}
-function aiAuditSignatureV896(records){return JSON.stringify(records.map(r=>r?[r.id,r.status,r.matchDate,r.kickoff,r.analyzedAt,r.settledAt,r.fingerprint,r.league,r.home,r.away,r.actualHomeGoals,r.actualAwayGoals,r.modelVersion,r.inputs,r.lambdas,r.probabilities]:null));}
+function aiAuditSignatureV896(records){return JSON.stringify(records.map(r=>r?[r.id,r.status,r.matchDate,r.kickoff,r.analyzedAt,r.settledAt,r.fingerprint,r.league,r.home,r.away,r.actualHomeGoals,r.actualAwayGoals,r.modelVersion,r.inputs,r.lambdas,r.probabilities,r.homeGF,r.homeGA,r.awayGF,r.awayGA]:null));}
 function aiAuditAggregateV896(rows,min){
     const groups=[];let next=0;const add=(type,label,list,k,prev=null)=>{if(list.length<min||prev&&prev.length<min)return;const m=aiAuditMetricsV896(list,k),prior=prev?aiAuditMetricsV896(prev,k):null;groups.push({id:'g'+(++next),type,label:String(label).slice(0,160),market:aiAuditKeysV896[k],...m,...(prior?{prior}: {})});};
     const bucket=(fn)=>{const m=new Map();for(const r of rows){const key=fn(r);if(key==null)continue;if(!m.has(key))m.set(key,[]);m.get(key).push(r);}return [...m].sort((a,b)=>String(a[0]).localeCompare(String(b[0])));};
@@ -10421,6 +10421,74 @@ function aiAuditPairedV896(rows,min){
     for(const [label,list] of buckets){if(list.length<min)continue;const independent=list.map(r=>({p:r.independent,y:r.y}));for(let k=0;k<7;k++){const dc=aiAuditMetricsV896(list,k),base=aiAuditMetricsV896(independent,k);groups.push({label,market:aiAuditKeysV896[k],n:dc.n,dc_brier:dc.brier,independent_brier:base.brier,dc_loss:dc.loss,independent_loss:base.loss,delta_brier:Number((dc.brier-base.brier).toFixed(6)),delta_loss:Number((dc.loss-base.loss).toFixed(6))});}}
     return {n:valid.length,groups};
 }
+// BETAGS V8.9.7 — comparison only, no training, no API, no persistence.
+function aiAuditLambdaCompareV897(viewRows,min){
+    const variants=['geometric_independent','arithmetic_independent','geometric_dc','arithmetic_dc'];
+    const valid=[];let excluded=0;
+    for(const r of viewRows){
+        try{
+            const x=window.BetagsAdaptiveMath.inputs(r);
+            if(!Array.isArray(x)||!poissonValidStatsV887(x)||!poissonAuditV887(r.probabilities).valid)throw Error('Entrada inválida');
+            const [gfH,gcH,gfA,gcA]=x,gh=Math.sqrt(gfH*gcA),ga=Math.sqrt(gfA*gcH),ah=(gfH+gcA)/2,aa=(gfA+gcH)/2;
+            const h=r.actualHomeGoals,a=r.actualAwayGoals;
+            if(![h,a].every(v=>Number.isSafeInteger(v)&&v>=0))throw Error('Marcador inválido');
+            const y=[+(h>a),+(h===a),+(h<a),+(h+a>=3),+(h+a<3),+(h>0&&a>0),+(h===0||a===0)];
+            const prob=(l,v,rho)=>{const p=poissonMarketsV887(poissonMatrixV887(l,v,rho).matrix);if(!poissonAuditV887(p).valid)throw Error('Probabilidades inválidas');return aiAuditKeysV896.map(k=>p[k]);};
+            const rhoG=poissonDynamicRhoV887(gh,ga),rhoA=poissonDynamicRhoV887(ah,aa);
+            const p={geometric_independent:prob(gh,ga,0),arithmetic_independent:prob(ah,aa,0),geometric_dc:prob(gh,ga,rhoG),arithmetic_dc:prob(ah,aa,rhoA)};
+            if(p.geometric_dc.some((v,i)=>Math.abs(v-r.probabilities[aiAuditKeysV896[i]])>1e-9))throw Error('Referencia geométrica no coincide');
+            valid.push({y,p,gh,ga,ah,aa,rhoG,rhoA,league:String(r.league||'Sin competición').trim()||'Sin competición'});
+        }catch(_){excluded++;}
+    }
+    const round=x=>Number(x.toFixed(6));
+    const band=t=>t<2?'λ geométrica total <2':t<2.5?'λ geométrica total 2–<2.5':t<3?'λ geométrica total 2.5–<3':t<3.5?'λ geométrica total 3–<3.5':'λ geométrica total ≥3.5';
+    const buckets=new Map();
+    const put=(type,label,r)=>{const key=JSON.stringify([type,label]);if(!buckets.has(key))buckets.set(key,{type,label,list:[]});buckets.get(key).list.push(r);};
+    for(const r of valid){put('global','Global',r);put('lambda',band(r.gh+r.ga),r);put('league',r.league,r);}
+    const groups=[];let omitted_groups=0;
+    for(const {type,label,list} of buckets.values()){
+        if(list.length<min){omitted_groups++;continue;}
+        const avg=fn=>round(list.reduce((s,r)=>s+fn(r),0)/list.length);
+        const models=Object.fromEntries(variants.map(v=>[v,list.map(r=>({p:r.p[v],y:r.y}))]));
+        const markets=aiAuditKeysV896.map((market,k)=>{
+            const metrics=Object.fromEntries(variants.map(v=>[v,aiAuditMetricsV896(models[v],k)]));
+            const delta=(a,g)=>({brier:round(metrics[a].brier-metrics[g].brier),loss:round(metrics[a].loss-metrics[g].loss)});
+            return {market,n:list.length,metrics,delta_independent:delta('arithmetic_independent','geometric_independent'),delta_dynamic_dc:delta('arithmetic_dc','geometric_dc')};
+        });
+        // Proper multiclass scoring for the mutually exclusive 1X2 outcomes (unscaled Brier 0–2).
+        const one_x_two=Object.fromEntries(variants.map(v=>{let b=0,ll=0;for(const r of list){const p=r.p[v];for(let k=0;k<3;k++)b+=(p[k]-r.y[k])**2;ll-=Math.log(Math.max(1e-12,p[r.y.slice(0,3).indexOf(1)]));}return [v,{brier:round(b/list.length),loss:round(ll/list.length)}];}));
+        groups.push({type,label,n:list.length,mean_lambdas:{geometric_home:avg(r=>r.gh),geometric_away:avg(r=>r.ga),geometric_total:avg(r=>r.gh+r.ga),arithmetic_home:avg(r=>r.ah),arithmetic_away:avg(r=>r.aa),arithmetic_total:avg(r=>r.ah+r.aa),rho_geometric:avg(r=>r.rhoG),rho_arithmetic:avg(r=>r.rhoA)},one_x_two,markets});
+    }
+    const order=['λ geométrica total <2','λ geométrica total 2–<2.5','λ geométrica total 2.5–<3','λ geométrica total 3–<3.5','λ geométrica total ≥3.5'];
+    groups.sort((a,b)=>['global','lambda','league'].indexOf(a.type)-['global','lambda','league'].indexOf(b.type)||(a.type==='lambda'&&b.type==='lambda'?order.indexOf(a.label)-order.indexOf(b.label):a.label.localeCompare(b.label)));
+    return {version:'paired_lambda_formulas_v1',scope:'verified_retrospective',n:valid.length,excluded,min,omitted_groups,variants,groups,delta_convention:'arithmetic_minus_geometric',note:'Mismos partidos y GF/GC; independiente aísla la fórmula (rho=0); DC dinámico usa la misma regla V887 recalculada para cada fórmula. Bandas comunes de lambda geométrica. Comparación descriptiva sin test independiente.'};
+}
+function aiAuditLambdaPaintV897(out,report){
+    const root=document.createElement('details');root.open=true;root.className='rounded-xl border border-indigo-500/50 bg-indigo-950/20 p-2 space-y-2';
+    aiAuditLineV896(root,'summary','GEOMÉTRICA VS ARITMÉTICA · V8.9.7','cursor-pointer font-black text-indigo-200');
+    if(!report||report.error){aiAuditLineV896(root,'p',report?.error||'Disponible en Original V887 reconstruido.','text-amber-200');out.appendChild(root);return;}
+    aiAuditLineV896(root,'p',`N emparejado ${report.n} · excluidos del comparador ${report.excluded} · mínimo ${report.min} · grupos pequeños omitidos ${report.omitted_groups}. Cálculo local; no consume IA.`,'text-slate-300');
+    aiAuditLineV896(root,'p','G = geométrica · A = aritmética. Primero ρ=0 para aislar la fórmula; después DC dinámico con la misma regla para cada modelo. Menor Brier/LogLoss es mejor. Δ=A−G; negativo favorece A, positivo favorece G. No implica significación ni rentabilidad.','text-slate-400');
+    if(!report.groups.length)aiAuditLineV896(root,'p','Muestra insuficiente para el mínimo elegido.','text-amber-200');
+    const fmt=x=>x.toFixed(6),pct=x=>(100*x).toFixed(2)+'%',signed=x=>(x>0?'+':'')+fmt(x);
+    for(const group of report.groups){
+        const section=document.createElement('details');section.open=group.type==='global';section.className='rounded-lg border border-slate-700 p-2 space-y-2';
+        aiAuditLineV896(section,'summary',`${group.label} · ${group.n} partidos`,'cursor-pointer font-bold text-indigo-100');
+        const l=group.mean_lambdas;
+        aiAuditLineV896(section,'p',`λ total media G ${l.geometric_total.toFixed(3)} / A ${l.arithmetic_total.toFixed(3)} · ρ medio dinámico G ${l.rho_geometric.toFixed(4)} / A ${l.rho_arithmetic.toFixed(4)}`,'text-slate-300');
+        for(const [title,g,a,delta] of [['Sin Dixon-Coles','geometric_independent','arithmetic_independent','delta_independent'],['Con Dixon-Coles dinámico','geometric_dc','arithmetic_dc','delta_dynamic_dc']]){
+            aiAuditLineV896(section,'b',title,'text-indigo-200');
+            const x=group.one_x_two;
+            aiAuditLineV896(section,'p',`1X2 conjunto (Brier multiclase 0–2): G ${fmt(x[g].brier)} / A ${fmt(x[a].brier)} · LogLoss G ${fmt(x[g].loss)} / A ${fmt(x[a].loss)}`,'text-slate-300');
+            const wrap=document.createElement('div');wrap.className='overflow-x-auto';const table=document.createElement('table');table.className='w-full text-left text-[9px] whitespace-nowrap';const head=document.createElement('thead');const hr=document.createElement('tr');for(const t of ['Selección','Real','Prob. G / A','Brecha G / A (pp)','Brier G / A','LogLoss G / A','Δ Brier / LogLoss'])aiAuditLineV896(hr,'th',t,'p-1 text-slate-400');head.appendChild(hr);table.appendChild(head);const body=document.createElement('tbody');
+            for(const m of group.markets){const G=m.metrics[g],A=m.metrics[a],d=m[delta],tr=document.createElement('tr');tr.className='border-t border-slate-800';const cells=[aiAuditNamesV896[aiAuditKeysV896.indexOf(m.market)],pct(G.obs),pct(G.p)+' / '+pct(A.p),(G.gap*100).toFixed(2)+' / '+(A.gap*100).toFixed(2),fmt(G.brier)+' / '+fmt(A.brier),fmt(G.loss)+' / '+fmt(A.loss),signed(d.brier)+' / '+signed(d.loss)];for(const c of cells)aiAuditLineV896(tr,'td',c,'p-1 text-slate-200');body.appendChild(tr);}
+            table.appendChild(body);wrap.appendChild(table);section.appendChild(wrap);
+        }
+        root.appendChild(section);
+    }
+    aiAuditLineV896(root,'p','Las bandas se definen con λ geométrica para que ambos modelos usen exactamente los mismos partidos. Las siete selecciones incluyen pares complementarios; no sumarlas como observaciones independientes. JSON incluye todos los grupos.','text-slate-400');out.appendChild(root);
+}
+
 function aiAuditBuildV896(records,mode,min,now=Date.now()){
     if(!['classic','archive'].includes(mode)||![70,100,200].includes(min))throw Error('Configuración de auditoría inválida.');
     const view=buildClassicHistoricalView(records,'LOCAL',now,'VERIFIED');
@@ -10430,11 +10498,13 @@ function aiAuditBuildV896(records,mode,min,now=Date.now()){
         let independent=null;if(mode==='classic'&&Number.isFinite(lh+la)){const base=poissonMarketsV887(poissonMatrixV887(lh,la,0).matrix);if(poissonAuditV887(base).valid)independent=aiAuditKeysV896.map(k=>base[k]);}
         rows.push({independent,day:r.matchDate,league:String(r.league||'Sin competición').trim()||'Sin competición',model:mode==='archive'?String(original.modelVersion||q.engine?.version||'Versión no identificada'):'Original BETAGS V887 reconstruido',total:lh+la,diff:Math.abs(lh-la),p:aiAuditKeysV896.map(k=>q[k]),y:[+(h>a),+(h===a),+(h<a),+(h+a>=3),+(h+a<3),+(h>0&&a>0),+(h===0||a===0)]});}
     const settled=records.filter(r=>r?.status==='SETTLED').length,aggregate=aiAuditAggregateV896(rows,min);
-    return {version:'ai_audit_v1',mode,min,generated_at:new Date(now).toISOString(),zone:view.zone,diagnostic:view.diagnostic,total:records.length,settled,verified:view.rows.length,evaluated:rows.length,invalid_reconstruction:view.invalid,duplicates:view.duplicates,invalid_frozen:invalidFrozen,unknown_lambda:unknownLambda,classic_prospective:prospective,paired_dc:mode==='classic'?aiAuditPairedV896(rows,min):null,...aggregate};
+    let paired_lambda_formulas=null;if(mode==='classic'){try{paired_lambda_formulas=aiAuditLambdaCompareV897(view.rows,min);}catch(_){paired_lambda_formulas={error:'Comparador no disponible; auditoría original intacta.'};}}
+    return {version:'ai_audit_v1',mode,min,generated_at:new Date(now).toISOString(),zone:view.zone,diagnostic:view.diagnostic,total:records.length,settled,verified:view.rows.length,evaluated:rows.length,invalid_reconstruction:view.invalid,duplicates:view.duplicates,invalid_frozen:invalidFrozen,unknown_lambda:unknownLambda,classic_prospective:prospective,paired_dc:mode==='classic'?aiAuditPairedV896(rows,min):null,...aggregate,paired_lambda_formulas};
 }
 function aiAuditLineV896(el,tag,text,cls=''){const n=document.createElement(tag);n.textContent=text;n.className=cls;el.appendChild(n);return n;}
 function aiAuditMetricTextV896(g){const pct=x=>(x*100).toFixed(1)+'%',pp=x=>(x>=0?'+':'')+(x*100).toFixed(1)+' pp';return `N ${g.n} · media ${pct(g.p)} / observada ${pct(g.obs)} · brecha ${pp(g.gap)} · Brier ${g.brier.toFixed(4)} · LogLoss ${g.loss.toFixed(4)} · Wilson frecuencia 95% ${pct(g.wilson[0])}–${pct(g.wilson[1])}`+(g.prior?` · anterior N ${g.prior.n}, brecha ${pp(g.prior.gap)}, Brier ${g.prior.brier.toFixed(4)} · Δ Brier ${(g.brier-g.prior.brier).toFixed(4)}`:'');}
 function aiAuditPaintV896(s){const out=aiAuditElV896('aiAuditMetricsV896');out.replaceChildren();const r=s.report;aiAuditLineV896(out,'p',`A1: ${r.total} · liquidados: ${r.settled} · prepartido elegibles: ${r.verified} · evaluados: ${r.evaluated} · excluidos: ${r.settled-r.evaluated} · sin λ válida: ${r.unknown_lambda}.`,'font-bold text-violet-200');aiAuditLineV896(out,'p',r.diagnostic,'text-slate-400');aiAuditLineV896(out,'p',r.mode==='classic'?`Reconstrucción retrospectiva: ${r.evaluated-r.classic_prospective}; coincidentes con captura V887 verificada: ${r.classic_prospective}. No equivale a test prospectivo.`:'Probabilidades operativas congeladas; el resumen global puede mezclar versiones. Comparaciones entre versiones no son causales.','text-amber-200');aiAuditLineV896(out,'p',`Grupos con N ≥${r.min}: ${r.groups.length} · señales exploratorias: ${r.flagged} · enviables a IA: ${r.candidates.length} · ventanas reciente/anterior: ${r.recent_n}/${r.prior_n}. Brecha = probabilidad − frecuencia; no es prueba de rentabilidad ni significación. Se exploran grupos correlacionados.`,'text-slate-300');
+    try{aiAuditLambdaPaintV897(out,r.paired_lambda_formulas);}catch(_){aiAuditLineV896(out,'p','No se pudo visualizar el comparador; auditoría original intacta.','text-amber-200');}
     const candidates=new Set(r.candidates.map(x=>x.id));const displayed=[...r.groups.filter(g=>g.type==='global'),...r.candidates.filter(g=>g.type!=='global'),...r.groups.filter(g=>g.type!=='global'&&!candidates.has(g.id))].slice(0,100);for(const g of displayed){const row=document.createElement('div');row.className='rounded-lg border border-slate-700 p-2';aiAuditLineV896(row,'b',`${g.label} · ${aiAuditNamesV896[aiAuditKeysV896.indexOf(g.market)]}${candidates.has(g.id)?' · REVISAR':''}`,'text-slate-100');aiAuditLineV896(row,'p',aiAuditMetricTextV896(g),'text-slate-300 break-words');out.appendChild(row);}if(r.groups.length>100)aiAuditLineV896(out,'p','Vista limitada a 100 grupos. El JSON incluye todos.','text-slate-400');
     if(r.paired_dc){const pair=document.createElement('details');pair.className='rounded-lg border border-cyan-700/50 p-2 space-y-1';aiAuditLineV896(pair,'summary',`Dixon-Coles vs Poisson independiente · ${r.paired_dc.n} partidos emparejados`,'text-cyan-200 cursor-pointer font-bold');aiAuditLineV896(pair,'p','Mismas lambdas geométricas y partidos; solo cambia ρ. Δ = DC − independiente (negativo favorece DC en esa métrica). Comparación retrospectiva, no test independiente ni cambio del modelo.','text-slate-400');for(const g of r.paired_dc.groups){aiAuditLineV896(pair,'p',`${g.label} · ${aiAuditNamesV896[aiAuditKeysV896.indexOf(g.market)]} · N ${g.n} · Brier DC ${g.dc_brier.toFixed(4)} / ρ=0 ${g.independent_brier.toFixed(4)} · Δ ${g.delta_brier.toFixed(4)} · Δ LogLoss ${g.delta_loss.toFixed(4)}`,'text-slate-300 break-words');}out.appendChild(pair);}}
 function aiAuditLocalV896(){const status=aiAuditElV896('aiAuditStatusV896');if(betagsAiResearchBusy)return status.textContent='Ya hay una consulta IA en curso.';aiAuditClearV896();if(!isArea1Admin())return status.textContent='Acceso reservado al propietario de A1.';try{const records=Array.isArray(modelPredictionRecords)?modelPredictionRecords:[],mode=aiAuditElV896('aiAuditModeV896').value,min=Number(aiAuditElV896('aiAuditMinV896').value);const report=aiAuditBuildV896(records,mode,min);aiAuditStateV896={owner:String(currentUser.id),signature:aiAuditSignatureV896(records),report,ai:null};aiAuditPaintV896(aiAuditStateV896);status.textContent=report.evaluated<min?'Muestra insuficiente. No se realiza consulta IA.':report.candidates.length?'Auditoría local completa. Puedes solicitar interpretación IA.':'Auditoría local completa. No hay señales que superen los umbrales exploratorios.';}catch(e){status.textContent='Auditoría no disponible: '+String(e.message||e);}}
@@ -12882,7 +12952,7 @@ document.addEventListener('keydown', function(event) {
                     <p class="text-[8px] text-slate-400">No se guardan copias de probabilidades reconstruidas. Los pendientes conservan sus datos y entran en el historial completo al liquidarse si son reconstruibles, incluso el mismo día. El filtro temporal permanece en la vista verificada y el entrenamiento. Las apuestas y las demás herramientas usan sus datos guardados.</p>
                 </div>
                 <details id="aiAuditPanelV896" class="area1-admin-only hidden rounded-xl border border-violet-500/40 bg-violet-950/20 p-3 space-y-2">
-                    <summary class="cursor-pointer text-xs font-black text-violet-200">BETAGS AI AUDITOR · V8.9.6</summary>
+                    <summary class="cursor-pointer text-xs font-black text-violet-200">BETAGS AI AUDITOR · V8.9.7</summary>
                     <p class="text-[9px] text-slate-300">Auditoría de Poisson y probabilidades congeladas. Solo lectura, sin recalibración automática. La IA propone pruebas; los cálculos son locales.</p>
                     <div class="grid grid-cols-2 gap-2"><label class="text-[9px] text-slate-300">Fuente<select id="aiAuditModeV896" onchange="aiAuditClearV896()" class="block w-full bg-slate-950 rounded-lg border border-slate-700 p-2 text-white"><option value="classic">Original V887 reconstruido</option><option value="archive">Archivo operativo guardado</option></select></label><label class="text-[9px] text-slate-300">Mínimo por grupo<select id="aiAuditMinV896" onchange="aiAuditClearV896()" class="block w-full bg-slate-950 rounded-lg border border-slate-700 p-2 text-white"><option>70</option><option>100</option><option>200</option></select></label></div>
                     <p class="text-[9px] text-slate-400">Solo capturas elegibles por cronología del dispositivo; excluye hoy, pendientes y duplicados. Alertas: |brecha| ≥5 pp; cambio reciente de brecha ≥5 pp o aumento Brier ≥0.02. Umbrales exploratorios.</p>
