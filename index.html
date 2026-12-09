@@ -720,6 +720,21 @@ body > div[id$="Modal"] h3{font-size:15px;line-height:1.35;}
                     </div>
                     <button type="button" onclick="renderA1PendingMarkets()" class="shrink-0 text-[9px] font-black bg-amber-500/10 border border-amber-400/30 text-amber-200 rounded-lg px-2.5 py-2"><i class="fa-solid fa-rotate mr-1"></i>ACTUALIZAR</button>
                 </div>
+                <!-- A1 Smart Scanner V1: independent priority view -->
+                <div id="a1PriorityPanelV1" class="rounded-xl border border-teal-500/40 bg-teal-950/25 p-3 space-y-2">
+                    <h3 class="text-[11px] font-black text-teal-200"><i class="fa-solid fa-brain mr-1"></i>BETAGS AI SMART SCANNER · PRIORIDAD DEL DÍA</h3>
+                    <p class="text-[9px] text-slate-300">Gemini Flash-Lite · todos los pendientes de hoy (hora México, no iniciados). Clasificación preliminar sin búsqueda web. No altera probabilidades ni selecciona apuestas. Los filtros manuales de liga se suspenden solo mientras la vista prioritaria está activa.</p>
+                    <div class="grid grid-cols-2 gap-2">
+                        <label class="text-[9px] text-slate-300">Máximo de partidos<select id="a1PriorityLimitV1" onchange="a1PriorityApplyV1()" class="block w-full rounded-lg bg-slate-900 border border-slate-700 p-2 text-white"><option>5</option><option selected>10</option><option>15</option><option>20</option></select></label>
+                        <label class="text-[9px] text-slate-300">Puntuación mínima<select id="a1PriorityMinV1" onchange="a1PriorityApplyV1()" class="block w-full rounded-lg bg-slate-900 border border-slate-700 p-2 text-white"><option>40</option><option selected>50</option><option>60</option><option>70</option><option>75</option><option>80</option></select></label>
+                    </div>
+                    <button type="button" id="a1PriorityRunV1" onclick="a1PriorityRunV1()" class="w-full rounded-lg bg-teal-600/30 border border-teal-400/60 text-teal-100 py-3 text-[10px] font-black disabled:opacity-50">ANALIZAR TODOS LOS PENDIENTES DE HOY</button>
+                    <div class="grid grid-cols-2 gap-2"><button type="button" onclick="a1PriorityApplyV1()" class="rounded-lg bg-teal-950 border border-teal-700 text-teal-100 py-2 text-[9px] font-black">SOLO PRIORITARIOS</button><button type="button" onclick="a1PriorityShowAllV1()" class="rounded-lg bg-slate-800 border border-slate-600 text-white py-2 text-[9px] font-black">MOSTRAR TODOS (FILTROS ORIGINALES)</button></div>
+                    <button type="button" onclick="a1PriorityExportV1()" class="w-full rounded-lg border border-slate-600 text-slate-300 py-2 text-[9px]">EXPORTAR CLASIFICACIÓN JSON</button>
+                    <p id="a1PriorityStatusV1" role="status" class="text-[9px] text-teal-100 break-words">Sin clasificación. Se conserva A1 completo.</p>
+                    <div id="a1PriorityResultsV1" class="space-y-1 text-[9px] text-slate-300"></div>
+                    <p class="text-[8px] text-slate-400">Score heurístico, no calibrado: señal relativa 20 + tamaño histórico 25 + campos válidos 20 + potencial contextual IA 35. No mide fiabilidad ni rentabilidad. La investigación profunda sigue disponible en cada tarjeta; no se lanza automáticamente.</p>
+                </div>
                 <details id="a1PendingLeagueSelectorPanel" class="rounded-xl border border-amber-500/25 bg-slate-950/55 overflow-hidden">
                     <summary class="cursor-pointer list-none flex items-center justify-between gap-2 px-3 py-2.5 text-[10px] font-black text-amber-200">
                         <span><i class="fa-solid fa-earth-europe mr-1.5"></i>LIGAS QUE QUIERO MOSTRAR</span>
@@ -9716,10 +9731,85 @@ function contextFeasibilityTextV890(f){return 'Auditoría contextual: '+f.possib
             const reasons={busy:'Otra investigación está en curso según Supabase.',duplicate:'El partido sigue dentro del bloqueo de 3 minutos.',daily_limit:'Alcanzaste el límite diario de 100 consultas en Supabase (se renueva a las 00:00 UTC).',monthly_limit:'Alcanzaste el límite mensual de 10,000 consultas en Supabase (se renueva el primer día del mes a las 00:00 UTC).',invalid:'La reserva fue rechazada por datos inválidos.'};
             const m=/^Consulta bloqueada: (busy|duplicate|daily_limit|monthly_limit|invalid)$/.exec(raw);
             if(status===429&&m)return {blocked:true,detail:reasons[m[1]]};
-            const early={400:['Ninguna selección puede alcanzar 60% con el máximo ajuste de +5 pp. No se reservó cupo ni se consultó ningún proveedor IA.','Acción o confirmación inválida','Perfil IA no permitido','Datos A1 incompletos','Hora prepartido no verificable o demasiado próxima (mínimo dos minutos)','Introduce al menos una cuota real','Sin viabilidad matemática a las cuotas aportadas, incluso con +5 pp. No se reservó cupo ni se consultó OpenAI.','El partido está demasiado próximo; no se llamó a OpenAI.'],403:['Usuario no autorizado'],405:['Método no permitido'],413:['Solicitud demasiado grande'],503:['Clave Gemini no configurada. No se consultó ningún proveedor.','Configuración incompleta','Control de consumo no configurado','No se pudo reservar el cupo. Ejecuta el SQL de control. No se consultó OpenAI.']};
+            const early={400:['Ninguna selección puede alcanzar 60% con el máximo ajuste de +5 pp. No se reservó cupo ni se consultó ningún proveedor IA.','Acción o confirmación inválida','Perfil IA no permitido','Datos A1 incompletos','Hora prepartido no verificable o demasiado próxima (mínimo dos minutos)','Introduce al menos una cuota real','Sin viabilidad matemática a las cuotas aportadas, incluso con +5 pp. No se reservó cupo ni se consultó OpenAI.','El partido está demasiado próximo; no se llamó a OpenAI.'],403:['Usuario no autorizado'],405:['Método no permitido'],413:['Solicitud demasiado grande'],503:['Registro del saldo no disponible. No se consultó ningún proveedor IA.','Clave Gemini no configurada. No se consultó ningún proveedor.','Configuración incompleta','Control de consumo no configurado','No se pudo reservar el cupo. Ejecuta el SQL de control. No se consultó OpenAI.']};
             if((early[status]||[]).includes(raw))return {blocked:true,detail:raw.replace(/OpenAI/g,'ningún proveedor IA')};
             if(status===401)return {blocked:true,detail:'Sesión rechazada (HTTP 401). Vuelve a iniciar sesión.'};
             return {blocked:false,detail:raw||'Respuesta inesperada del servidor (HTTP '+status+').'};
+        }
+        // AI wallet is separate from the betting bankroll and does not call a model.
+        let betagsWalletCacheV895=null, betagsWalletReadV895=null, betagsWalletWriteV895=false;
+        const betagsWalletUsdV895=new Intl.NumberFormat('es-MX',{style:'currency',currency:'USD',currencyDisplay:'narrowSymbol'});
+        function betagsWalletProviderV895(profile){return String(profile).startsWith('gemini_')?'gemini':'openai';}
+        function betagsWalletLabelV895(provider,row,state){
+            const name=provider==='gemini'?'Google Gemini':'OpenAI';
+            if(state!=='ready')return {line:'Saldo IA · '+name,detail:state==='error'?'No disponible':'Consultando…',note:''};
+            if(!row)return {line:'Saldo IA · '+name,detail:'Sin configurar',note:''};
+            if(!Number.isFinite(row.budget_usd)||!Number.isFinite(row.spent_usd)||!Number.isSafeInteger(row.unknown_charges)||row.unknown_charges<0)return {line:'Saldo IA · '+name,detail:'No disponible',note:''};
+            const rest=row.budget_usd-row.spent_usd, amount=betagsWalletUsdV895.format(rest)+' USD';
+            return {line:'Saldo IA estimado · '+name,detail:row.unknown_charges?'Hasta '+amount:amount,
+                note:[rest<0?'Presupuesto superado':'',row.unknown_charges?row.unknown_charges+' investigaciones con costo por confirmar':'',provider==='gemini'?'Tokens; no incluye cargos de búsqueda de Google':''].filter(Boolean).join(' · ')};
+        }
+        function paintBetagsWalletV895(){
+            const cache=betagsWalletCacheV895?.owner===String(currentUser?.id)?betagsWalletCacheV895:null;
+            document.querySelectorAll('[data-betags-wallet]').forEach(el=>{
+                const selector=document.getElementById(el.dataset.betagsWallet);
+                const provider=betagsWalletProviderV895(selector?.value||'gemini_lite'), row=cache?.rows?.[provider];
+                const view=betagsWalletLabelV895(provider,row,cache?.state);
+                el.querySelector('[data-wallet-label]').textContent=view.line;
+                el.querySelector('[data-wallet-value]').textContent=view.detail;
+                el.querySelector('[data-wallet-note]').textContent=view.note;
+                const details=el.querySelector('[data-wallet-calls]');
+                const entries=Object.entries(row?.calls_by_model||{}).filter(([,n])=>Number.isSafeInteger(n)&&n>=0);
+                details.textContent=entries.length?'Llamadas registradas: '+entries.map(([model,n])=>model+' '+n).join(' · '):'';
+                el.querySelector('button').disabled=betagsWalletWriteV895||cache?.state!=='ready';
+            });
+        }
+        async function fetchBetagsWalletV895(payload,owner){
+            const {data:auth,error}=await supabaseClient.auth.getSession(), session=auth?.session;
+            if(error||!session?.access_token||String(session.user?.id)!==owner||String(currentUser?.id)!==owner||!isArea1Admin())throw Error('Sesión no disponible.');
+            const r=await fetch(SUPABASE_URL+'/functions/v1/betags-intelligence',{method:'POST',
+                headers:{Authorization:'Bearer '+session.access_token,apikey:SUPABASE_KEY,'Content-Type':'application/json'},
+                body:JSON.stringify(payload),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(14000)});
+            const data=await r.json();
+            if(!r.ok||data?.ok!==true||!data.wallet||typeof data.wallet!=='object'||Array.isArray(data.wallet))throw Error('Saldo de IA no disponible.');
+            return data.wallet;
+        }
+        async function refreshBetagsWalletV895(force=false){
+            if(!supabaseClient||!currentUser||!isArea1Admin())return;
+            const owner=String(currentUser.id);
+            if(betagsWalletReadV895?.owner===owner){
+                if(!force)return betagsWalletReadV895.promise;
+                await betagsWalletReadV895.promise;
+                if(String(currentUser?.id)!==owner)return;
+                if(betagsWalletReadV895?.owner===owner)return betagsWalletReadV895.promise;
+            }
+            if(!force&&betagsWalletCacheV895?.owner===owner&&Date.now()-betagsWalletCacheV895.time<15000){paintBetagsWalletV895();return;}
+            const request={owner,promise:null};
+            request.promise=(async()=>{
+                try{const rows=await fetchBetagsWalletV895({action:'wallet_read'},owner);
+                    if(String(currentUser?.id)===owner)betagsWalletCacheV895={owner,rows,state:'ready',time:Date.now()};
+                }catch(_){if(String(currentUser?.id)===owner)betagsWalletCacheV895={owner,state:'error',time:0};}
+                finally{if(betagsWalletReadV895===request)betagsWalletReadV895=null;paintBetagsWalletV895();}
+            })();
+            betagsWalletReadV895=request;
+            return request.promise;
+        }
+        async function setBetagsWalletV895(button){
+            if(!currentUser||!isArea1Admin()||betagsWalletWriteV895)return;
+            const owner=String(currentUser.id), panel=button.closest('[data-betags-wallet]');
+            const provider=betagsWalletProviderV895(document.getElementById(panel?.dataset.betagsWallet)?.value||'gemini_lite');
+            const row=betagsWalletCacheV895?.owner===owner?betagsWalletCacheV895.rows?.[provider]:null;
+            const raw=window.prompt('Presupuesto total de '+(provider==='gemini'?'Google Gemini':'OpenAI')+' en USD. '+(row?'El consumo registrado no se reinicia.':'El registro comienza al guardar. No incluye consumo anterior.'),row?String(row.budget_usd):'');
+            if(raw===null)return;
+            const value=raw.trim().replace(',','.');
+            if(!/^\d{1,6}(?:\.\d{1,2})?$/.test(value)||Number(value)>100000){showToast('Introduce un importe entre 0 y 100,000 USD, con hasta dos decimales.');return;}
+            betagsWalletWriteV895=true;paintBetagsWalletV895();
+            try{
+                if(betagsWalletReadV895?.owner===owner)await betagsWalletReadV895.promise;
+                const rows=await fetchBetagsWalletV895({action:'wallet_config',provider,budget_usd:Number(value)},owner);
+                if(String(currentUser?.id)===owner)betagsWalletCacheV895={owner,rows,state:'ready',time:Date.now()};
+            }catch(_){if(String(currentUser?.id)===owner)showToast('No se pudo confirmar el presupuesto. Vuelve a abrir la tarjeta para comprobarlo.');}
+            finally{betagsWalletWriteV895=false;paintBetagsWalletV895();}
         }
         async function researchA1AIWithApi(matchId) {
             const id=String(matchId), status=()=>document.getElementById('a1-ai-status-'+id);
@@ -9805,7 +9895,7 @@ function contextFeasibilityTextV890(f){return 'Auditoría contextual: '+f.possib
                 if(!paidSent)block(detail);
                 else {show(detail+' Puede haber consumo. No se reintentó automáticamente.');setBetagsAiAttemptV884(id,'error','INVESTIGACIÓN SIN RESPUESTA UTILIZABLE',detail,'Puede haber consumo de '+provider+'. Revisa el registro antes de repetir.',geminiDiagnostic);}
             }}
-            finally{clearTimeout(timer);betagsAiResearchBusy=false;betagsAiActiveMatchV883=null;if(paidSent&&sameUser()){betagsAiCooldownsV883.delete(id);await refreshBetagsAiCooldownV883(id,true);}paintBetagsAiCooldownV883(id);}
+            finally{clearTimeout(timer);betagsAiResearchBusy=false;betagsAiActiveMatchV883=null;if(paidSent&&sameUser()){betagsAiCooldownsV883.delete(id);await Promise.all([refreshBetagsAiCooldownV883(id,true),refreshBetagsWalletV895(true)]);}paintBetagsAiCooldownV883(id);}
         }
         function generateA1AIPrompt(matchId) {
             try {
@@ -10258,6 +10348,42 @@ function contextFeasibilityTextV890(f){return 'Auditoría contextual: '+f.possib
                 buildA1PendingOddsMarket('🎯 AMBOS MARCAN',['bttsYes','bttsNo'],['Sí','No'],parsed,model,originalProbabilities)
             ].join('');
         }
+        // A1 Smart Scanner: transient, owner-scoped view only. No writes to predictions.
+        let a1PriorityStateV1=null;
+        const a1PriorityKeysV1=['homeWin','draw','awayWin','over25','under25','bttsYes','bttsNo'];
+        const a1PriorityFocusV1={bajas:'Verificar bajas y sanciones',rotacion:'Investigar posible rotación',descanso:'Verificar descanso y calendario',tactica:'Investigar planteamientos tácticos',motivacion:'Verificar contexto competitivo',cobertura:'Localizar fuentes pertinentes',desconocido:'Contexto por determinar'};
+        function a1PriorityDayV1(now=Date.now()){return new Date(now-6*3600000).toISOString().slice(0,10);}
+        function a1PriorityStartV1(r){const d=String(r.matchDate||''), t=String(r.kickoff||'').trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?$/i);if(!/^\d{4}-\d{2}-\d{2}$/.test(d)||!t)return NaN;const day=Date.parse(d+'T00:00:00Z');if(!Number.isFinite(day)||new Date(day).toISOString().slice(0,10)!==d)return NaN;let h=+t[1],m=+t[2],s=+(t[3]||0);if(t[4]){if(h<1||h>12)return NaN;h=h%12+(t[4].toUpperCase()==='PM'?12:0);}return h>23||m>59||s>59?NaN:day+(h+6)*3600000+m*60000+s*1000;}
+        function a1PrioritySigV1(r){return JSON.stringify([r.id,r.status,r.league,r.home,r.away,r.matchDate,r.kickoff,r.inputs,r.probabilities,r.lambdas,r.modelVersion]);}
+        function a1PrioritySnapshotV1(now=Date.now()){
+            const day=a1PriorityDayV1(now), rows=[], source=new Map(), hist=new Map(), seenHistory=new Set(), seen=new Set();let today=0,omitted=0;
+            const records=Array.isArray(modelPredictionRecords)?modelPredictionRecords:[];
+            for(const r of records){if(!r||r.status!=='SETTLED'||!(String(r.matchDate||'')<day)||!/^\d{4}-\d{2}-\d{2}$/.test(String(r.matchDate||''))||!Number.isFinite(Date.parse(r.settledAt))||Date.parse(r.settledAt)>now||![r.actualHomeGoals,r.actualAwayGoals].every(x=>Number.isSafeInteger(x)&&x>=0))continue;const league=normalizeA1BacktestLeague(r.league||''), key=modelPredictionFingerprint(r);if(!league||seenHistory.has(key))continue;seenHistory.add(key);hist.set(league,(hist.get(league)||0)+1);}
+            const cache=getA1PendingReliabilityHistoryCache();
+            for(const r of records){if(!r||r.status==='SETTLED'||r.matchDate!==day)continue;today++;
+                const id=String(r.id??''), gf=['homeGF','homeGA','awayGF','awayGA'].map(k=>r.inputs?.[k]);
+                if(!id||id.length>120||seen.has(id)||!a1PriorityStartV1(r)||a1PriorityStartV1(r)<=now+120000||![[r.home,120],[r.away,120],[r.league,200]].every(([x,n])=>typeof x==='string'&&x.trim()&&x.length<=n)||!gf.every(x=>(typeof x==='number'||typeof x==='string'&&x.trim()!=='')&&Number.isFinite(Number(x))&&Number(x)>=0&&Number(x)<=20)){omitted++;continue;}
+                let m;try{m=getA1PendingGeometricMarkets(r,cache);}catch(_){omitted++;continue;}
+                const p=a1PriorityKeysV1.map(k=>m?.[k]);if(!p.every(x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=1)||![[0,3],[3,5],[5,7]].every(([a,b])=>Math.abs(p.slice(a,b).reduce((s,x)=>s+x,0)-1)<.002)){omitted++;continue;}
+                seen.add(id);source.set(id,a1PrioritySigV1(r));rows.push({id,home:r.home,away:r.away,league:r.league,day,time:String(r.kickoff),gf:gf.map(Number),p,n:Math.min(100000,hist.get(normalizeA1BacktestLeague(r.league))||0)});
+            }
+            rows.sort((a,b)=>a.id.localeCompare(b.id));return {day,rows,source,today,omitted};
+        }
+        function a1PriorityActiveV1(){const s=a1PriorityStateV1;if(!s||!isArea1Admin()||s.owner!==String(currentUser?.id)||s.day!==a1PriorityDayV1()){a1PriorityStateV1=null;return null;}return s;}
+        function a1PriorityEligibleNowV1(s){const now=Date.now();return new Set((Array.isArray(modelPredictionRecords)?modelPredictionRecords:[]).filter(r=>r&&r.status!=='SETTLED'&&a1PriorityStartV1(r)>now+120000&&s.source.get(String(r.id))===a1PrioritySigV1(r)).map(r=>String(r.id)));}
+        function a1PrioritySelectionV1(s){const valid=a1PriorityEligibleNowV1(s), min=Number(document.getElementById('a1PriorityMinV1')?.value??50), max=Number(document.getElementById('a1PriorityLimitV1')?.value??10);return s.items.filter(x=>valid.has(x.id)&&x.score>=min).slice(0,max);}
+        function a1PriorityPaintV1(){const out=document.getElementById('a1PriorityResultsV1');if(!out)return;const s=a1PriorityActiveV1();out.replaceChildren();if(!s)return;const selected=a1PrioritySelectionV1(s), allValid=a1PriorityEligibleNowV1(s);const head=document.createElement('p');head.textContent=`${s.day} · ${s.items.length} evaluados de ${s.today} pendientes de hoy · ${s.omitted} excluidos por hora/datos · ${selected.length} prioritarios · ${s.items.length-allValid.size} ya no vigentes. ${s.active?'Vista prioritaria (ignora temporalmente filtros de liga).':'Vista normal.'}`;out.append(head);for(const x of selected){const r=s.rows.get(x.id),line=document.createElement('div');line.className='rounded-lg border border-teal-700/50 bg-slate-950/70 p-2';const title=document.createElement('b');title.className='block text-teal-200';title.textContent=`${x.score.toFixed(1)}/100 · ${r.home} vs ${r.away}`;const note=document.createElement('p');note.textContent=`${r.league} · ${r.time} · ${a1PriorityFocusV1[x.foco]} (hipótesis). Historial: ${r.n} · señal ${x.math}/20 · cobertura de muestra ${x.sample}/25 · datos ${x.data}/20 · IA ${x.fuentes+x.competencia+x.contexto}/35.`;line.append(title,note);out.append(line);}if(!selected.length){const p=document.createElement('p');p.textContent='Ningún partido vigente supera el umbral. No se fuerza una selección.';out.append(p);}}
+        function a1PriorityApplyV1(){const s=a1PriorityActiveV1();if(s){s.active=true;renderA1PendingMarkets();}a1PriorityPaintV1();}
+        function a1PriorityShowAllV1(){const s=a1PriorityActiveV1();if(s)s.active=false;renderA1PendingMarkets();a1PriorityPaintV1();}
+        function a1PriorityExportV1(){const s=a1PriorityActiveV1();if(!s)return;const selected=new Set(a1PrioritySelectionV1(s).map(x=>x.id));const data={version:'a1_priority_v1',day:s.day,cutoff:s.cutoff,model:'gemini-3.1-flash-lite',threshold:Number(document.getElementById('a1PriorityMinV1').value),limit:Number(document.getElementById('a1PriorityLimitV1').value),items:s.items.map(x=>({...s.rows.get(x.id),...x,selected:selected.has(x.id)}))};const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='BETAGS_prioridad_'+s.day+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+        async function a1PriorityRunV1(){const status=document.getElementById('a1PriorityStatusV1'),button=document.getElementById('a1PriorityRunV1');const say=x=>status.textContent=x;if(betagsAiResearchBusy)return say('Ya hay una consulta IA en curso.');if(!currentUser||!isArea1Admin()||!supabaseClient)return say('Inicia sesión como propietario de A1.');let snapshot;try{snapshot=a1PrioritySnapshotV1();}catch(e){return say('No se pudo preparar A1; no se llamó a IA.');}if(!snapshot.rows.length)return say('No hay partidos válidos pendientes de hoy (hora de México y mínimo 2 minutos).');const chunks=[];for(let i=0;i<snapshot.rows.length;i+=40)chunks.push(snapshot.rows.slice(i,i+40));if(!window.confirm(`Clasificar ${snapshot.rows.length} partidos con Gemini Flash-Lite en ${chunks.length} llamada(s) de pago, sin búsquedas web. Se enviarán los datos de partidos, no apuestas ni bankroll. Se usa el cupo compartido. ¿Continuar?`))return;
+            const owner=String(currentUser.id),same=()=>String(currentUser?.id)===owner&&isArea1Admin();betagsAiResearchBusy=true;button.disabled=true;let sent=0;const all=[];const cutoff=new Date().toISOString();
+            try{const {data,error}=await supabaseClient.auth.getSession(),session=data?.session;if(error||!session?.access_token||String(session.user?.id)!==owner||!same())throw Error('Sesión no disponible.');const headers={Authorization:'Bearer '+session.access_token,apikey:SUPABASE_KEY,'Content-Type':'application/json'};const request=async payload=>{const q=await fetch(SUPABASE_URL+'/functions/v1/betags-intelligence',{method:'POST',headers,body:JSON.stringify(payload),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(110000)});const result=await q.json();if(!q.ok||result?.ok!==true)throw Error(result?.error||'Respuesta HTTP '+q.status);return result;};const diag=await request({action:'diagnostic'});if(diag.a1_priority_version!=='1'||diag.gemini_research_configured!==true)throw Error('Instala primero el servidor del selector con Gemini configurado.');
+                for(const rows of chunks){if(!same())throw Error('Sesión modificada.');say(`Clasificando lote ${sent+1}/${chunks.length}…`);sent++;const result=await request({action:'priority_scan',confirm_paid:true,day:snapshot.day,rows});if(result.version!=='a1_priority_v1'||result.day!==snapshot.day||!Array.isArray(result.items)||result.items.length!==rows.length||result.usage_saved!==true)throw Error('Respuesta del selector o registro de consumo incompatible.');const expected=new Set(rows.map(r=>r.id));for(const x of result.items){if(!x||!expected.delete(x.id)||!Number.isFinite(x.score)||x.score<0||x.score>100||!Object.hasOwn(a1PriorityFocusV1,x.foco))throw Error('ID o puntuación inválidos.');all.push(x);}}
+                if(!same()||snapshot.day!==a1PriorityDayV1())throw Error('La sesión o el día cambió.');const fresh=a1PrioritySnapshotV1();if(fresh.rows.some(r=>snapshot.source.get(r.id)!==fresh.source.get(r.id)||JSON.stringify(r)!==JSON.stringify(snapshot.rows.find(x=>x.id===r.id))))throw Error('A1 cambió durante la consulta. Actualiza la selección.');all.sort((a,b)=>b.score-a.score||a.id.localeCompare(b.id));a1PriorityStateV1={owner,day:snapshot.day,cutoff,source:snapshot.source,rows:new Map(snapshot.rows.map(r=>[r.id,r])),today:snapshot.today,omitted:snapshot.omitted,items:all,active:true};say('Clasificación completa. Puntuación heurística, no probabilidad de acierto.');renderA1PendingMarkets();a1PriorityPaintV1();
+            }catch(e){if(same())say('Selector: '+String(e.message||e)+(sent?' Puede haber consumo. No se aplicaron resultados parciales.':' Sin llamada de pago.'));}finally{betagsAiResearchBusy=false;button.disabled=false;if(same())refreshBetagsWalletV895(true);}
+        }
+
         function renderA1PendingMarkets() {
             loadA1PendingOddsTargets();
             const gapFilterEl = document.getElementById('a1PendingLeagueGapFilter');
@@ -10272,6 +10398,7 @@ function contextFeasibilityTextV890(f){return 'Auditoría contextual: '+f.possib
             const notice = document.getElementById('a1PendingMarketsNotice');
             if (!root) return;
             if (!isArea1Admin()) {
+                a1PriorityStateV1=null;a1PriorityPaintV1();
                 root.innerHTML = '<p class="text-[9px] text-amber-200 text-center py-3">La consulta de partidos privados de Área 1 requiere iniciar sesión con la cuenta propietaria.</p>';
                 if (notice) notice.textContent = 'Área 1 mantiene sus permisos originales: esta vista no publica ni modifica pronósticos.';
                 if (countEl) countEl.textContent = '0';
@@ -10279,6 +10406,10 @@ function contextFeasibilityTextV890(f){return 'Auditoría contextual: '+f.possib
                 return;
             }
 
+            const priorityState=a1PriorityActiveV1();
+            const priorityView=!!priorityState?.active;
+            const priorityIds=priorityView?new Set(a1PrioritySelectionV1(priorityState).map(x=>x.id)):null;
+            a1PriorityPaintV1();
             const allPending = (Array.isArray(modelPredictionRecords) ? modelPredictionRecords : [])
                 .filter(record => record && record.status !== 'SETTLED' && record.inputs &&
                     ['homeGF','homeGA','awayGF','awayGA'].every(key => Number.isFinite(Number(record.inputs[key]))))
@@ -10287,7 +10418,7 @@ function contextFeasibilityTextV890(f){return 'Auditoría contextual: '+f.possib
             const availableLeagues = Array.from(new Set(allPending.map(record => String(record.league || 'Sin competición'))));
             renderA1PendingLeagueSelector(availableLeagues);
             const selectedLeagues = new Set(loadA1PendingSelectedLeagues() || []);
-            const selectedPending = allPending.filter(record => selectedLeagues.has(normalizeA1BacktestLeague(record.league || 'Sin competición')));
+            const selectedPending = allPending.filter(record => priorityView?priorityIds.has(String(record.id)):selectedLeagues.has(normalizeA1BacktestLeague(record.league || 'Sin competición')));
 
             const a1PendingHistoryCache = getA1PendingReliabilityHistoryCache();
             const eligibleRecords = selectedPending.map(record => {
@@ -10312,7 +10443,7 @@ function contextFeasibilityTextV890(f){return 'Auditoría contextual: '+f.possib
             Array.from(groups.keys()).forEach(league => {
                 const matchesGap = a1LeagueGapMatchesFilter(league, leagueProfitabilityForFilter, activeGapFilter);
                 const matchesName = !normalizedLeagueQuery || normalizeA1PendingLeagueSearch(league).includes(normalizedLeagueQuery) || normalizeA1PendingLeagueSearch(getA1PendingLeagueDisplayName(league)).includes(normalizedLeagueQuery);
-                if (!matchesGap || !matchesName) groups.delete(league);
+                if (!priorityView && (!matchesGap || !matchesName)) groups.delete(league);
             });
             const visibleEligibleCount = Array.from(groups.values()).reduce((sum, items) => sum + items.length, 0);
             const settledMatchesByLeague = new Map();
@@ -10331,8 +10462,9 @@ function contextFeasibilityTextV890(f){return 'Auditoría contextual: '+f.possib
                         ? `No hay ligas pendientes cuyo nombre coincida con "${leagueNameFilter.trim()}" y el filtro de brecha actual. Los registros permanecen guardados.`
                         : 'No hay partidos que coincidan con el filtro de brecha y las ligas seleccionadas (o no hay datos suficientes). Los registros permanecen guardados.'
                     : 'No has seleccionado ninguna liga. Marca al menos una para mostrar sus partidos pendientes.';
+            if(priorityView&&notice)notice.textContent=`Vista prioritaria: ${visibleEligibleCount} partidos vigentes. Filtros de liga suspendidos temporalmente. Mostrar todos recupera la vista original.`;
             if (!visibleEligibleCount) {
-                root.innerHTML = '<p class="text-[9px] text-slate-500 text-center py-4">No hay partidos para el filtro de brecha actual. Cambia el filtro o la selección de ligas.</p>';
+                root.innerHTML = priorityView?'<p class="text-[9px] text-slate-500 text-center py-4">Ningún prioritario vigente. Ajusta el umbral o vuelve a mostrar todos.</p>':'<p class="text-[9px] text-slate-500 text-center py-4">No hay partidos para el filtro de brecha actual. Cambia el filtro o la selección de ligas.</p>';
                 return;
             }
             const esc = value => escapeModelPredictionHtml(String(value ?? ''));
@@ -10426,7 +10558,16 @@ function contextFeasibilityTextV890(f){return 'Auditoría contextual: '+f.possib
                                     <label class="block text-[8px] text-slate-400 font-bold">MODO DE EVALUACIÓN</label>
                                     <select id="a1-ai-mode-${matchId}" class="w-full rounded-lg border border-violet-400/40 bg-slate-950 text-violet-100 text-[10px] p-2"><option value="context">Auditoría contextual independiente (predeterminado)</option><option value="confidence">Confianza ≥60% · todos los picks</option><option value="value">Valor esperado positivo · modo anterior</option></select>
                                     <label class="block text-[8px] text-slate-400 font-bold">PERFIL IA · SELECCIONA ANTES DE CONSULTAR</label>
-                                    <select id="a1-ai-profile-${matchId}" class="w-full rounded-lg border border-violet-400/40 bg-slate-950 text-violet-100 text-[10px] p-2"><option value="sol">Sol · Optimizado</option><option value="terra">Terra · Económico</option><option value="luna">Luna · Bajo costo (experimental)</option><option value="sol_deep">Sol · Profundo (mayor consumo)</option><optgroup label="Google Gemini · experimental"><option value="gemini_lite" selected>Gemini 3.1 Flash-Lite (predeterminado)</option><option value="gemini_35_lite">Gemini 3.5 Flash-Lite</option><option value="gemini_flash">Gemini 3.8 Flash</option><option value="gemini_carbon">Gemini 4 Carbon · híbrido (mayor costo)</option></optgroup></select>
+                                    <select id="a1-ai-profile-${matchId}" onchange="paintBetagsWalletV895();refreshBetagsWalletV895()" class="w-full rounded-lg border border-violet-400/40 bg-slate-950 text-violet-100 text-[10px] p-2"><option value="sol">Sol · Optimizado</option><option value="terra">Terra · Económico</option><option value="luna">Luna · Bajo costo (experimental)</option><option value="sol_deep">Sol · Profundo (mayor consumo)</option><optgroup label="Google Gemini · experimental"><option value="gemini_lite" selected>Gemini 3.1 Flash-Lite (predeterminado)</option><option value="gemini_35_lite">Gemini 3.5 Flash-Lite</option><option value="gemini_flash">Gemini 3.8 Flash</option><option value="gemini_carbon">Gemini 4 Carbon · híbrido (mayor costo)</option></optgroup></select>
+                                    <div data-betags-wallet="a1-ai-profile-${matchId}" class="rounded-lg border border-teal-500/40 bg-teal-950/40 text-teal-100 p-2 space-y-1">
+                                        <div class="flex flex-wrap justify-between items-center gap-x-2 gap-y-1">
+                                            <span class="text-[9px] font-bold" data-wallet-label>Saldo IA</span>
+                                            <strong class="text-xs tabular-nums" data-wallet-value aria-live="polite">Consultando…</strong>
+                                            <button type="button" onclick="setBetagsWalletV895(this)" class="text-[9px] font-bold underline disabled:opacity-50" disabled>Presupuesto IA</button>
+                                        </div>
+                                        <div class="text-[8px] text-teal-100/80" data-wallet-note></div>
+                                        <div class="text-[8px] text-teal-100/80 break-words" data-wallet-calls></div>
+                                    </div>
                                     <button type="button" id="a1-ai-api-${matchId}" onclick="researchA1AIWithApi('${matchId}')" class="w-full rounded-lg border border-violet-400/50 bg-violet-600/30 text-violet-100 text-[9px] font-black py-3 disabled:opacity-40"><i class="fa-solid fa-brain mr-1"></i>INVESTIGAR CON IA · PERFIL ELEGIDO</button>
                                     <div id="a1-ai-attempt-${matchId}" role="status" aria-live="polite" hidden></div>
                                     <div id="a1-ai-block-${matchId}" class="rounded-lg border border-amber-500/50 bg-amber-950/40 text-amber-100 p-2 text-[9px] font-bold break-words" hidden></div>
@@ -10459,7 +10600,7 @@ function contextFeasibilityTextV890(f){return 'Auditoría contextual: '+f.possib
                 matchDetails.addEventListener('toggle', () => {
                     if (!matchDetails.open) return;
                     const timerId=matchDetails.dataset.aiCooldownMatch;
-                    if(timerId)refreshBetagsAiCooldownV883(timerId);
+                    if(timerId){refreshBetagsAiCooldownV883(timerId);refreshBetagsWalletV895();}
                     const leagueContainer = matchDetails.parentElement;
                     if (!leagueContainer) return;
                     leagueContainer.querySelectorAll(':scope > details.a1-pending-match').forEach(otherMatch => {
@@ -10470,6 +10611,8 @@ function contextFeasibilityTextV890(f){return 'Auditoría contextual: '+f.possib
             // Recover already checked timers after re-render, without fetching every match.
             tickBetagsAiCooldownV883();
             eligibleRecords.forEach(({record})=>paintBetagsAiAttemptV884(record.id));
+            paintBetagsWalletV895();
+            if(root.querySelector('details.a1-pending-match[open] [data-betags-wallet]'))refreshBetagsWalletV895();
             // Recupera visualmente las evaluaciones IA locales después de volver a renderizar A1.
             eligibleRecords.forEach(({record}) => {
                 const saved = getA1AIEvaluations()[String(record.id)];
