@@ -681,8 +681,8 @@ function renderBotCenter(root,b,data,back){
  function confidenceDetail(card,r){
  const c=botConfidence(r),d=c.data||{},box=el('div');box.append(el('strong','Confianza histórica: '+c.label));
  if(c.valid&&d.version==='CONF_BT_V2'){
-  const n=d.componentes||{},f=d.fuente||{},fmt=v=>v==null?'—':botNum(v);
-  box.append(el('p','Rendimiento (50%): '+fmt(n.rendimiento)+' · Consistencia (30%): '+fmt(n.consistencia)+' · Muestra (20%): '+fmt(n.muestra),'muted'),el('p','Índice experimental por modelo, liga y familia de mercado. No equivale a probabilidad de acierto ni a rentabilidad demostrada.','muted'));
+  const n=d.componentes||{},f=({SEMANAL:'Backtesting semanal',EXPANSION:'Validación de liga',BACKTEST_CONF:'Backtesting de confianza'})[d.fuente]||'Backtesting',fmt=v=>v==null?'—':Number(v).toFixed(4);
+  box.append(el('p',f+' · Validación: '+(d.validacion_n??'—')+' · Test: '+(d.test_n??'—')+' partidos','muted'),el('p','Brier validación/test: '+fmt(d.brier_validacion)+' / '+fmt(d.brier_test)+' · Log Loss: '+fmt(d.ll_validacion)+' / '+fmt(d.ll_test),'muted'),el('p','Mejora media relativa: '+fmt(d.mejora_media_pct)+'% · Peor mejora: '+fmt(d.peor_mejora_pct)+'%','muted'));box.append(el('p','Rendimiento (50%): '+fmt(n.rendimiento)+' · Consistencia (30%): '+fmt(n.consistencia)+' · Muestra (20%): '+fmt(n.muestra),'muted'),el('p','Índice experimental por modelo, liga y familia de mercado. No equivale a probabilidad de acierto ni a rentabilidad demostrada.','muted'));
  }
  else if(!c.valid)box.append(el('p','No se asigna una puntuación sin evidencia admitida. Las alertas anteriores no se recalifican.','muted'));
  box.append(el('small','Indicador informativo, no modifica las reglas ni bloquea alertas.','muted'));card.append(fold('🛡️ Confianza · '+c.label,box));
