@@ -598,7 +598,7 @@ function compactView(root){
  const info=el('details',undefined,'technical-details'),body=el('div');info.append(el('summary','Información y metodología'),body);
  const explanatory=/^(Nuevo libro complementario|Cierre definitivo bloqueado|Cierre simulado habilitado|Esta vista conserva estados originales|Moneda y naturaleza real\/simulada no confirmadas|Muestra descriptiva escasa|Solo lectura\. Resultado deportivo preliminar|Documentación manual de apuestas|Las reglas activas se evalúan|Historial privado de evaluaciones manuales|Simulación manual sin envíos|Evaluación probabilística de pares|Datos de Supabase:|Listos = candidatos nuevos|Catálogo de preparación:|Test retrospectivo ya observado|Diferencia = error de isotónica|No usar estos intervalos|Solo lectura\. Vigencia temporal|Modelos experimentales\. No se sustituyen|No hay liquidaciones con importe|Bankroll anterior: sin perfil|Vigencia observación:)/;
  for(const n of Array.from(root.children)){if(n.tagName==='P'&&!n.classList.contains('error')&&explanatory.test(n.textContent||''))body.append(n);}
- if(body.childElementCount)root.append(info);
+ if(active.desc)body.prepend(el('p',active.desc,'muted'));if(body.childElementCount)root.append(info);
 }
 
 function renderBotStudio(root,j){
