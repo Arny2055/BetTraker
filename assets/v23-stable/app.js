@@ -620,10 +620,32 @@ function compactView(root){
  if(active.desc)body.prepend(el('p',active.desc,'muted'));if(body.childElementCount)root.append(info);
 }
 
+
+function renderBotModelPerformance(root,p,botId=null){
+ if(!p||p.estado!=='OK'||!Array.isArray(p.modelos)||!Array.isArray(p.por_bot)){if(botId===null)root.append(panel('Rendimiento por modelo',el('p','No se pudo consultar el rendimiento. Actualiza la página.','notice')));return;}
+ const names={GEO:'Poisson geométrico',ADAPTIVE:'Poisson adaptativo',DC:'Dixon-Coles',CAL_GEO:'Geométrico calibrado',REFERENCIA:'Referencia de liga'};
+ const money=v=>v==null?'—':(Number(v)>0?'+':'')+Number(v).toFixed(2)+' '+(p.moneda||'');
+ const pct=v=>v==null?'—':(Number(v)>0?'+':'')+(100*Number(v)).toFixed(1)+'%';
+ const list=el('div',undefined,'ledger-list'),rows=botId===null?p.modelos:p.por_bot.filter(x=>x.bot_id===botId);
+ if(botId===null)list.append(stats([['Selecciones',p.total],['Liquidadas',p.liquidadas],['Pendientes',p.pendientes],['Beneficio simulado',money(p.beneficio)]]));
+ for(const x of rows){
+  if(!Object.hasOwn(names,x.modelo))continue;
+  const card=el('div',undefined,'predcard'),top=el('div',undefined,'row'),name=el('strong',names[x.modelo]),profit=el('strong',money(x.beneficio));
+  if(x.beneficio!=null)profit.style.color=Number(x.beneficio)>0?'#22c55e':Number(x.beneficio)<0?'#f87171':'inherit';
+  top.style.justifyContent='space-between';top.append(name,profit);card.append(top);
+  card.append(el('p',x.liquidadas+' liquidadas · '+x.pendientes+' pendientes · '+x.ganadas+' G / '+x.perdidas+' P','muted'),el('p','Yield '+pct(x.yield)+' · Cuota media '+(x.cuota_media==null?'—':Number(x.cuota_media).toFixed(2)),'muted'));
+  if(!x.liquidadas)card.append(el('small',x.n?'Aún sin liquidaciones':'Sin registros','muted'));else if(x.liquidadas<200)card.append(el('small','Muestra insuficiente','muted'));
+  list.append(card);
+ }
+ if(botId===null){list.append(el('p','Cuotas reales archivadas · stake simulado · solo alertas confirmadas. Las muestras de cada modelo no son equivalentes. '+(p.excluidas?'Excluidas por conciliación: '+p.excluidas+'. ':''),'muted'));root.append(panel('Rendimiento por modelo',list));}
+ else if(rows.length){const detail=el('details');detail.append(el('summary','Beneficio por modelo · '+rows.reduce((n,x)=>n+x.liquidadas,0)+' liquidadas'),list);root.append(detail);}
+}
+
 function renderBotStudio(root,j){
  renderTelegramRule(root);
  if(j.estado!=='OK_BOT_STUDIO'||j.envios_habilitados!==false||j.automatico!==false||!Array.isArray(j.bots)){root.append(el('p','Contrato de Bot Studio no admitido.','notice error'));return;}
  root.append(stats([['Bots',j.bots.length],['Activos',j.bots.filter(b=>!b.paused).length],['Ventana','3–48 h']]),el('p','Los bots AUTO activos alimentan las alertas de Telegram y su seguimiento simulado.','muted'));
+ renderBotModelPerformance(root,j.rendimiento_modelos);
  const names={AUTO:'Probabilidad BETAGS automática',GEO:'GEO · regla anterior',ADAPTIVE:'Adaptativo · regla anterior',ISOTONIC:'Isotónica · regla anterior',LEAGUE:'Frecuencia liga · regla anterior'}, bookNames={'11':'1xBet','8':'Bet365','4':'Pinnacle','32':'Betano','3':'Betfair','2':'Marathonbet','36':'BetVictor','7':'William Hill','5':'SBO','9':'Dafabet'}, selections={ '1X2':[['LOCAL','Local'],['EMPATE','Empate'],['VISITANTE','Visitante']],OU25:[['OVER_25','Over 2.5'],['UNDER_25','Under 2.5']],BTTS:[['BTTS_SI','Sí'],['BTTS_NO','No']]};
  const monitor=el('button','Consultar automatización y ejecuciones','btn secondary');monitor.type='button';monitor.onclick=()=>select('prospective');root.append(monitor);
  const editor=el('div'),editorWrap=el('details',undefined,'bot-editor');editorWrap.append(el('summary','Crear / editar bot'),editor);
@@ -646,6 +668,7 @@ function renderBotStudio(root,j){
  edit();if(!j.bots.length)list.append(el('p','Todavía no hay reglas.','muted'));
  for(const b of j.bots){const c=b.config||{},card=el('div',undefined,'predcard');card.append(el('h3',c.name),el('p',`${c.market} · ${c.selection} · ${c.model==='AUTO'?(bookNames[String(c.bookmaker_id)]||'Casa '+c.bookmaker_id):'Regla anterior (editar para actualizar)'}`,'muted'),el('p',`Rango: ${(c.prob_min*100).toFixed(2)}% – ${(c.prob_max*100).toFixed(2)}% · Liga: ${c.league_id??'Todas'}`),el('p',`Revisión ${b.revision} · ${b.paused?'Pausada':'Activa (sujeta a vigencia)'} · ${mexDate(b.created_at)}`,'muted'));
  if(c.model==='AUTO')card.append(el('p','EV mínimo: '+(c.ev_min*100).toFixed(1)+'% · '+(c.odds_min??'Sin mínimo')+' – '+(c.odds_max??'Sin máximo')+' de cuota','muted'));else if(c.odds_min!=null||c.odds_max!=null||c.ev_min!=null)card.append(el('p','Filtros de cuota/EV guardados.','muted'));
+ renderBotModelPerformance(card,j.rendimiento_modelos,b.bot_id);
  const buttons=el('div',undefined,'row'),ed=el('button','Editar / pausar','btn secondary'),review=el('button','Evaluación histórica','btn secondary'),out=el('div');ed.onclick=()=>{editorWrap.open=true;edit(b);editor.scrollIntoView({block:'start'})};review.onclick=async()=>{if(!live()||review.disabled)return;review.disabled=true;out.replaceChildren(el('p','Consultando historial…','muted'));try{const a=await run('betags_v16_review_bot',{p_bot_id:b.bot_id,p_revision:b.revision});if(!live())return;out.replaceChildren();if(a.estado==='FILTROS_CUOTAS_PENDIENTES'){out.append(el('p','La evaluación histórica de esta regla requiere probabilidades y cuotas archivadas; usa la simulación prospectiva.','notice'));return}if(a.estado!=='OK_DESCRIPTIVO')throw Error('Respuesta no admitida');const percent=v=>v==null?'—':(v*100).toFixed(2)+'%';out.append(stats([['Candidatos revisados',a.candidatos_revisados],['Conciliados',a.conciliados],['Coincidencias',a.coincidencias],['Aciertos',a.aciertos],['Frecuencia observada',percent(a.frecuencia)],['Prob. media',percent(a.prob_media)],['Brier',a.brier==null?'—':a.brier.toFixed(6)]]),el('p','Regla definida después de observar el historial. Máximo 200 candidatos; muestra no independiente. No estima rentabilidad. '+(a.coincidencias<70?'Muestra insuficiente para concluir.':''),'notice'));}catch(err){if(live())out.replaceChildren(el('p',err.message,'notice error'))}finally{if(live())review.disabled=false}};const del=el('button','Eliminar bot','btn danger-action');del.type='button';del.onclick=()=>{if(!live()||del.disabled)return;const confirmation=el('div',undefined,'bot-delete-confirm'),p=el('p','Se desactivará y quitará este bot de la lista. Su historial se conserva; Telegram no cambia.','notice warn'),input=el('input'),ok=el('button','Confirmar eliminación','btn danger-action'),cancel=el('button','Cancelar','btn secondary'),msg=el('p',undefined,'muted');input.placeholder='ELIMINAR';input.setAttribute('aria-label','Escribe ELIMINAR');input.maxLength=8;ok.type=cancel.type='button';ok.disabled=true;input.oninput=()=>{ok.disabled=input.value!=='ELIMINAR'};del.disabled=true;confirmation.append(p,input,ok,cancel,msg);card.append(confirmation);cancel.onclick=()=>{confirmation.remove();del.disabled=false};ok.onclick=async()=>{if(!live()||ok.disabled||input.value!=='ELIMINAR')return;ok.disabled=cancel.disabled=input.disabled=true;msg.textContent='Eliminando…';try{const q=await run('betags_v23_delete_bot',{p_bot_id:b.bot_id,p_expected:b.revision,p_confirmation:input.value});if(!live())return;if(q.estado==='REVISION_CAMBIO'){msg.textContent='El bot cambió. Actualiza la lista.';cancel.disabled=false;return;}if(!['ELIMINADO','YA_ELIMINADO'].includes(q.estado)||q.bot_id!==b.bot_id)throw Error('Eliminación no confirmada');$('refresh').click();}catch(e){if(live()){msg.textContent=e.message;input.disabled=cancel.disabled=false;ok.disabled=input.value!=='ELIMINAR';}}};};buttons.append(ed,review,del);card.append(buttons,out);list.append(card);}
  audit(root,j);
 }
