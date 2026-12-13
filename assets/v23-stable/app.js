@@ -475,7 +475,7 @@ function renderEconomicBlock(root,j){
  const captured=session, ticket=serial;
  function refreshBank(id){if(session!==captured||serial!==ticket)return;if(id){let o=Array.from(sel.options).find(x=>x.value===id);if(!o){o=el('option','Bankroll creado');o.value=id;sel.append(o)}sel.value=id;}$('offset').value='0';$('refresh').click()}
  function formSection(title,defs,submitName,build,success){const details=el('details'),form=el('form'),grid=el('div',undefined,'formgrid'),controls={};details.append(el('summary',title),form);form.append(grid);for(const d of defs){const l=el('label',d.label),i=el(d.options?'select':'input');if(d.options){for(const [v,t] of d.options){const o=el('option',t);o.value=v;i.append(o)}}else{i.type=d.type||'text';Object.assign(i,d.props||{})}i.required=true;controls[d.key]=i;l.append(i);grid.append(l)}const cl=el('label'),ck=el('input');ck.type='checkbox';ck.required=true;ck.style.width='auto';cl.style.display='flex';cl.append(ck,el('span','Confirmo que son datos declarados correctos; no es una transferencia ni una orden.'));const btn=el('button',submitName,'btn'),msg=el('p','','notice');btn.type='submit';msg.hidden=true;form.append(cl,btn,msg);let frozen=null,finished=false;form.onsubmit=async ev=>{ev.preventDefault();if(finished||session!==captured||ticket!==serial)return;btn.disabled=true;msg.hidden=false;msg.classList.remove('error');try{if(!frozen){frozen=build(controls,ck.checked);for(const x of Object.values(controls))x.disabled=true;ck.disabled=true}const answer=await rpc(captured,frozen.name,frozen.args,AbortSignal.timeout(20000));if(!['CREADO','YA_CREADO','REGISTRADO','YA_REGISTRADO'].includes(answer?.estado))throw Error('Respuesta no confirmada');finished=true;msg.textContent='Guardado confirmado';btn.textContent='Guardado';success(answer)}catch(e){msg.classList.add('error');msg.textContent=e.message+(frozen?' · Reintenta la misma solicitud; si sales, consulta antes de repetir.':'');btn.textContent=frozen?'Reintentar misma solicitud':submitName}finally{btn.disabled=finished}};root.append(panel(title,details));}
- formSection('Crear bankroll independiente',[{key:'name',label:'Nombre',props:{maxLength:100}},{key:'currency',label:'Moneda (3 letras)',props:{maxLength:3,pattern:'[A-Za-z]{3}'}},{key:'nature',label:'Naturaleza',options:[['','Selecciona'],['SIMULADA','Simulada'],['REAL','Real']]},{key:'initial',label:'Capital inicial declarado',type:'number',props:{min:0,max:1000000000,step:'any',value:0}}],'Crear bankroll',(i,ok)=>({name:'betags_v1_create_managed_bank',args:{p_request_id:crypto.randomUUID(),p_name:i.name.value.trim(),p_currency:i.currency.value.trim().toUpperCase(),p_nature:i.nature.value,p_initial:i.initial.value,p_confirm:ok}}),a=>refreshBank(a.bankroll_id));
+ // Creación de bankrolls deshabilitada en la interfaz: conservar Principal y Telegram.
  if(!bank){root.append(el('p','No hay bankroll seleccionado.','notice'));audit(root,j);return}
  const bankName=j.bankroll.name||'Bankroll';root.append(panel(bankName,stats([['Registros',s.registros],['Cierres simulados',s.cierres_simulados],['Pagos declarados',s.pagos_declarados],['Pendientes documentados',s.pendientes],['Fuera de muestra / revisar',s.excluidos]])));
  if(p){root.append(panel('Perfil del bankroll',stats([['Moneda',p.currency],['Naturaleza',p.nature],['Capital inicial declarado',amount(p.initial_declared)],['Depósitos declarados V12',amount(c.depositos_declarados)],['Retiros declarados V12',amount(c.retiros_declarados)],['Saldo conciliado','No disponible']])));
@@ -542,6 +542,7 @@ function renderOddsMonitor(root,j){
 
 // V16: private versioned rule configuration. Retrospective descriptive review only.
 function renderBotStudio(root,j){
+ renderTelegramRule(root);
  if(j.estado!=='OK_BOT_STUDIO'||j.envios_habilitados!==false||j.automatico!==false||!Array.isArray(j.bots)){root.append(el('p','Contrato de Bot Studio no admitido.','notice error'));return;}
  root.append(el('p','Las reglas activas se evalúan automáticamente en modo simulación cuando el servicio está vigente. No se envían alertas ni se realizan apuestas. La evaluación histórica no admite filtros de cuota/EV.','notice'),stats([['Reglas guardadas',j.bots.length],['Revisiones',j.revisiones_totales],['Envíos','No']]));
  const names={GEO:'Poisson geométrico',ADAPTIVE:'Adaptativo (experimental)',ISOTONIC:'Isotónica (experimental)',LEAGUE:'Frecuencia de liga (experimental)'}, selections={ '1X2':[['LOCAL','Local'],['EMPATE','Empate'],['VISITANTE','Visitante']],OU25:[['OVER_25','Over 2.5'],['UNDER_25','Under 2.5']],BTTS:[['BTTS_SI','Sí'],['BTTS_NO','No']]};
@@ -571,9 +572,33 @@ function renderBotStudio(root,j){
 }
 
 // V17A: persisted manual retrospective review receipts and legacy channel status.
+
+function renderTelegramRule(root){
+ const area=el('div',undefined,'predcard'),owner=session,ticket=serial,section=active.id;
+ const live=()=>session===owner&&serial===ticket&&active.id===section;
+ area.append(el('p','Consultando regla de Telegram…','muted'));root.append(panel('Telegram · reglas de alertas',area));
+ async function load(){
+  try{const j=await rpc(owner,'betags_v23_read_telegram_rule',{},AbortSignal.timeout(20000));if(!live())return;show(j);}
+  catch(e){if(live())area.replaceChildren(el('p','No se pudo consultar la regla: '+e.message,'notice error'));}
+ }
+ function show(j){
+  if(j?.estado!=='OK'||!Array.isArray(j.bookmakers)||!j.bookmakers.some(b=>b.id===j.bookmaker_id))throw Error('Regla no conciliada');
+  area.replaceChildren();const selectBook=el('select'),l=el('label','Casa de apuestas de Telegram');
+  for(const b of j.bookmakers){const o=el('option',b.name);o.value=String(b.id);selectBook.append(o);}
+  selectBook.value=String(j.bookmaker_id);l.append(selectBook);
+  const status=el('p',undefined,'muted'),save=el('button','Guardar casa de apuestas','btn');
+  save.type='button';save.disabled=true;
+  selectBook.onchange=()=>{save.disabled=selectBook.value===String(j.bookmaker_id);status.textContent=''};
+  area.append(stats([['Casa activa',j.bookmakers.find(b=>b.id===j.bookmaker_id).name],['Probabilidad mínima',(j.min_probability*100).toFixed(1)+'%'],['EV mínimo',(j.min_ev*100).toFixed(1)+'%'],['Envíos confirmados',j.delivery?.mensajes_enviados??0]]),el('p','Solo se evaluará la casa seleccionada. No se sustituye por otra ni se repiten alertas enviadas.','notice'),l,save,status);
+  save.onclick=async()=>{if(!live()||save.disabled)return;const id=Number(selectBook.value);if(!Number.isSafeInteger(id)||!j.bookmakers.some(b=>b.id===id))return;save.disabled=true;selectBook.disabled=true;status.textContent='Guardando…';try{const a=await rpc(owner,'betags_v23_save_telegram_bookmaker',{p_bookmaker_id:id,p_expected_at:j.updated_at},AbortSignal.timeout(20000));if(!live())return;if(a.estado==='REGLA_CAMBIO'||a.estado==='ENVIO_EN_CURSO'){status.textContent='La regla cambió o hay un envío en curso. Actualiza antes de guardar.';selectBook.disabled=false;save.disabled=false;return;}if(a.estado!=='OK'||a.bookmaker_id!==id)throw Error('No se confirmó el cambio');show(a);showMsg('message','Casa de Telegram actualizada.');}catch(e){if(live()){status.textContent='No confirmado: '+e.message;selectBook.disabled=false;save.disabled=false;}}};
+ }
+ void load();
+}
+
 function renderNotificationAudit(root,j){
+ renderTelegramRule(root);
  if(j.estado!=='OK_V17A'||j.envios_habilitados!==false||j.automatico!==false||!Array.isArray(j.evaluaciones)||!Array.isArray(j.revisiones)){root.append(el('p','Contrato V17A no admitido.','notice error'));return;}
- root.append(el('p','Historial privado de evaluaciones manuales. El canal anterior se consulta sin enviar mensajes ni leer credenciales. Esta vista no registra la prueba manual de Telegram; el historial automático sigue sin comprobarse.','notice'),stats([['Evaluaciones guardadas',j.evaluaciones_totales],['Revisiones',j.revisiones_totales],['Bot Studio','Sin envíos']]));
+ root.append(el('p','Historial privado de evaluaciones manuales. El canal anterior se consulta sin enviar mensajes ni leer credenciales. Las entregas confirmadas del canal actual se consultan en el panel de reglas superior.','notice'),stats([['Evaluaciones guardadas',j.evaluaciones_totales],['Revisiones',j.revisiones_totales],['Bot Studio','Sin envíos']]));
  const c=j.canal_existente;
  root.append(panel('Canal anterior · solo diagnóstico',stats([['Control',c?.enabled===true?'Habilitado':c?.enabled===false?'Deshabilitado':'Desconocido'],['Autorización vigente',c?.vigente===true?'Sí':c?.vigente===false?'No':'—'],['Límite diario',c?.daily_limit],['Vigente hasta',c?.valid_until?mexDate(c.valid_until):'—'],['Borradores',j.borradores_legacy],['Entrega automática registrada','No']])));
  root.append(panel('Despachos del sistema anterior',table(Array.isArray(j.despachos_legacy)?j.despachos_legacy:[],['estado','total'])));
