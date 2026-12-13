@@ -623,7 +623,7 @@ function compactView(root){
 function renderBotStudio(root,j){
  renderTelegramRule(root);
  if(j.estado!=='OK_BOT_STUDIO'||j.envios_habilitados!==false||j.automatico!==false||!Array.isArray(j.bots)){root.append(el('p','Contrato de Bot Studio no admitido.','notice error'));return;}
- root.append(stats([['Bots',j.bots.length],['Activos',j.bots.filter(b=>!b.paused).length]]),el('p','Las reglas de Bot Studio son simulaciones; Telegram se configura por separado.','muted'));
+ root.append(stats([['Bots',j.bots.length],['Activos',j.bots.filter(b=>!b.paused).length],['Ventana','3–48 h']]),el('p','Las reglas de Bot Studio son simulaciones; Telegram se configura por separado.','muted'));
  const names={AUTO:'Probabilidad BETAGS automática',GEO:'GEO · regla anterior',ADAPTIVE:'Adaptativo · regla anterior',ISOTONIC:'Isotónica · regla anterior',LEAGUE:'Frecuencia liga · regla anterior'}, bookNames={'11':'1xBet','8':'Bet365','4':'Pinnacle','32':'Betano','3':'Betfair','2':'Marathonbet','36':'BetVictor','7':'William Hill','5':'SBO','9':'Dafabet'}, selections={ '1X2':[['LOCAL','Local'],['EMPATE','Empate'],['VISITANTE','Visitante']],OU25:[['OVER_25','Over 2.5'],['UNDER_25','Under 2.5']],BTTS:[['BTTS_SI','Sí'],['BTTS_NO','No']]};
  const monitor=el('button','Consultar automatización y ejecuciones','btn secondary');monitor.type='button';monitor.onclick=()=>select('prospective');root.append(monitor);
  const editor=el('div'),editorWrap=el('details',undefined,'bot-editor');editorWrap.append(el('summary','Crear / editar bot'),editor);
@@ -708,7 +708,7 @@ function renderBotAutomation(root,a){
 function renderProspective(root,j){
  if(j.estado!=='OK_V17C'||j.envios_habilitados!==false||j.automatico!==false||!Array.isArray(j.bots)||!Array.isArray(j.historial)){root.append(el('p','Contrato V17C no admitido.','notice error'));return;}
  renderBotAutomation(root,j.automatizacion);
- root.append(el('p','Simulación manual sin envíos. Solo pronósticos generados después de la revisión de la regla, dentro de las próximas 6 horas y antes del corte de 15 minutos. Se admiten reglas pausadas para esta prueba.','notice'),stats([['Consultas guardadas',j.consultas_totales],['Observaciones únicas',j.observaciones_totales],['Envíos','No']]));
+ root.append(el('p','Simulación manual · entre 48 y 3 horas antes del inicio. Las reglas anteriores conservan su corte de creación; las automáticas consultan los pronósticos disponibles.','notice'),stats([['Consultas guardadas',j.consultas_totales],['Observaciones únicas',j.observaciones_totales],['Envíos','No']]));
  const owner=session,ticket=serial;const live=()=>session===owner&&serial===ticket&&active.id==='prospective';
  const list=el('div');root.append(panel('Reglas vigentes · prueba manual',list));
  if(!j.bots.length)list.append(el('p','Crea una regla en Bot Studio.','muted'));
