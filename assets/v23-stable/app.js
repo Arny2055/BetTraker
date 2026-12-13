@@ -653,6 +653,15 @@ function botSummary(card,s,currency){
  for(const [name,val,tone] of [['Alertas',s.alertas??0],['Liquidadas',s.liquidadas??0],['Tasa de éxito',botPct(s.liquidadas?s.ganadas/s.liquidadas:null)],['Cuota media',botNum(s.cuota_media)],['Cuota media ganadora',botNum(s.cuota_ganadora)],['ROI',botPct(s.roi),s.roi],['Beneficio simulado',botMoney(s.beneficio,currency),s.beneficio],['Ligas con alertas',s.ligas??0]]){const row=el('div',undefined,'bc-kv');row.append(el('span',name),botTone(el('strong',String(val)),tone));grid.append(row);}
  card.append(grid);
 }
+function botConfidence(row){
+ const c=(row.evidence||row).confianza;
+ if(!c||typeof c!=='object')return {label:'No registrada',range:'Sin registro',valid:false};
+ const valid=['CONF_BT_V2','CONF_EXP_V1'].includes(c.version)&&Number.isInteger(c.score)&&c.score>=0&&c.score<=100;
+ if(!valid)return {label:'No evaluable',range:'No evaluable',valid:false,data:c};
+ const level=c.score>=85?'Muy alta':c.score>=70?'Alta':c.score>=55?'Moderada':c.score>=40?'Baja':'Muy baja';
+ const range=c.score>=85?'85–100':c.score>=70?'70–84':c.score>=55?'55–69':c.score>=40?'40–54':'0–39';
+ return {label:c.score+'/100 · '+level,range,valid:true,data:c};
+}
 function renderBotCenter(root,b,data,back){
  const cfg=b.config||{},currency=data.moneda||'MXN',all=Array.isArray(data.rows)?data.rows:[],upcoming=Array.isArray(data.upcoming)?data.upcoming:[],now=Date.parse(data.now)||Date.now();
  let tab='history',period='all',stake='100',model='all',day='all',limit=30;
@@ -669,6 +678,22 @@ function renderBotCenter(root,b,data,back){
  function metrics(rows,unit=null){const closed=rows.filter(r=>r.estado==='WON'||r.estado==='LOST'),wins=closed.filter(r=>r.estado==='WON'),loss=closed.length-wins.length,n=closed.length;let risk=0,profit=0,payout=0;for(const r of closed){const s=unit===null?Number(r.stake):unit;const q=Number(r.odds);risk+=s;payout+=r.estado==='WON'?s*q:0;profit+=r.estado==='WON'?s*(q-1):-s;}
  return {alertas:rows.length,liquidadas:n,ganadas:wins.length,perdidas:loss,pendientes:rows.length-n,cuota_media:n?closed.reduce((a,r)=>a+Number(r.odds),0)/n:null,cuota_ganadora:wins.length?wins.reduce((a,r)=>a+Number(r.odds),0)/wins.length:null,ligas:new Set(rows.map(r=>r.league_id).filter(Boolean)).size,beneficio:n?profit:null,roi:risk?profit/risk:null,risk,payout,closed};}
  function summary(target,rows,unit=null){const m=metrics(rows,unit);target.append(stats([['Alertas',m.alertas],['Ganadas',m.ganadas],['Perdidas',m.perdidas],['Pendientes',m.pendientes],['Tasa de éxito',botPct(m.liquidadas?m.ganadas/m.liquidadas:null)],['Cuota media',botNum(m.cuota_media)],['Cuota media ganadora',botNum(m.cuota_ganadora)],['ROI',botPct(m.roi)],['Beneficio neto',botMoney(m.beneficio,currency)]]));return m;}
+ function confidenceDetail(card,r){
+ const c=botConfidence(r),d=c.data||{},box=el('div');box.append(el('strong','Confianza histórica: '+c.label));
+ if(c.valid&&d.version==='CONF_BT_V2'){
+  const n=d.componentes||{},f=d.fuente||{},fmt=v=>v==null?'—':botNum(v);
+  box.append(el('p','Rendimiento (50%): '+fmt(n.rendimiento)+' · Consistencia (30%): '+fmt(n.consistencia)+' · Muestra (20%): '+fmt(n.muestra),'muted'),el('p','Índice experimental por modelo, liga y familia de mercado. No equivale a probabilidad de acierto ni a rentabilidad demostrada.','muted'));
+ }
+ else if(!c.valid)box.append(el('p','No se asigna una puntuación sin evidencia admitida. Las alertas anteriores no se recalifican.','muted'));
+ box.append(el('small','Indicador informativo, no modifica las reglas ni bloquea alertas.','muted'));card.append(fold('🛡️ Confianza · '+c.label,box));
+ }
+ function confidenceGroups(target,rows,unit){
+ const ranges=['85–100','70–84','55–69','40–54','0–39','No evaluable','Sin registro','Otra versión'],box=el('div'),m=new Map();
+ for(const r of rows){const c=botConfidence(r),key=c.valid&&c.data.version!=='CONF_BT_V2'?'Otra versión':c.range;if(!m.has(key))m.set(key,[]);m.get(key).push(r)}
+ for(const k of ranges){if(!m.has(k))continue;const z=metrics(m.get(k),unit),line=el('div',undefined,'bc-kv');line.append(el('span',k+' · '+z.liquidadas+' cerradas'),botTone(el('strong',botMoney(z.beneficio,currency)+' · ROI '+botPct(z.roi)),z.beneficio));box.append(line)}
+ if(!m.size)box.append(el('p','Sin registros.','muted'));
+ box.append(el('small','Puntuación original guardada antes del partido; resultados simulados. No demuestra causalidad.','muted'));target.append(fold('Resultados por confianza',box));
+ }
  function team(card,name,logo,score){const row=el('div',undefined,'bc-team');if(typeof logo==='string'&&/^https:\/\/media\.api-sports\.io\//.test(logo)){const img=el('img');img.src=logo;img.alt='';img.loading='lazy';row.append(img);}row.append(el('span',name||'Equipo'));if(score!=null)row.append(el('strong',String(score),'bc-score'));card.append(row);}
  
 function telegram(card,r,isUpcoming=false){const e=r.evidence||r;const h=e.home_team,a=e.away_team,q=Number(isUpcoming?r.cuota:r.odds),pr=Number(isUpcoming?r.probabilidad:e.probabilidad),ev=Number(isUpcoming?r.ev:e.ev_estimado);if(!(q>1&&pr>0&&pr<1&&Number.isFinite(ev)))return;
@@ -678,6 +703,7 @@ function telegram(card,r,isUpcoming=false){const e=r.evidence||r;const h=e.home_
  pre.append(el('strong',closed?'🏁 BETAGS PRO · FINALIZADO':live?'🔴 BETAGS PRO · EN DIRECTO':'⚖️ BETAGS PRO · ALERTA ESTADÍSTICA'),el('p','🏆 '+(r.league||'Liga')),el('strong','🆚 '+h+' – '+a),el('p','🗓 '+mexDate(r.kickoff)+' · México'));
  if(closed)pre.append(el('strong','🏁 Marcador: '+r.hg+' – '+r.ag+' · FT'));else if(live)pre.append(el('strong','Marcador: '+r.live_h+' – '+r.live_a+' · '+r.live_min+"'"));
  pre.append(el('strong','🎯 Mercado: '+(botPickNames[selection]||selection)),el('p','🧠 '+(botModelNames[modelName]||modelName)+(botNames?' · '+botNames:'')),el('p','💰 Cuota justa BETAGS: '+botNum(1/pr)+' · Prob. '+(100*pr).toFixed(1)+'%'),el('p','🟢 '+book+' cuota: '+botNum(q)+'  🔎 EV: '+(ev>=0?'+':'')+botPct(ev)));
+ pre.append(el('p','🛡️ Confianza backtest: '+botConfidence(r).label));
  if(closed)pre.append(botTone(el('p',(r.estado==='WON'?'✅ GANADA':'❌ PERDIDA')+' · '+botMoney(r.beneficio,currency)),r.beneficio));else if(live){const h=Number(r.live_h),a=Number(r.live_a),ok=({LOCAL:h>a,EMPATE:h===a,VISITANTE:h<a,OVER_25:h+a>2,UNDER_25:h+a<=2,BTTS_SI:h>0&&a>0,BTTS_NO:h===0||a===0})[selection];if(typeof ok==='boolean')pre.append(el('p',ok?'🟢 Favorable provisional':'🔴 Desfavorable provisional'));pre.append(el('small','Marcador provisional · sujeto a corrección · sin liquidar','muted'));}
  pre.append(el('small','Seguimiento simulado','muted'),el('small',isUpcoming?'Previa estimada: aún no es una alerta confirmada.':'Reconstrucción de la selección; el mensaje real puede agrupar otros bots.','muted'));card.append(detail);
  }
@@ -686,7 +712,7 @@ function telegram(card,r,isUpcoming=false){const e=r.evidence||r;const h=e.home_
  card.append(el('p',mexDate(r.kickoff)+' · '+(botModelNames[r.modelo]||r.modelo||'—'),'muted'));
  const line=el('div',undefined,'bc-kv');line.append(el('strong','Cuota '+botNum(isUpcoming?r.cuota:r.odds)),el('span',isUpcoming?(r.already_sent?'Alerta ya enviada':'Coincidencia provisional'):closed?(r.estado==='WON'?'✓ Ganada':'× Perdida'):r.live_h!=null?'En directo · provisional':'Pendiente',closed?(r.estado==='WON'?'bc-positive':'bc-negative'):'muted'));card.append(line);
  if(closed){const profit=unit===null?Number(r.beneficio):r.estado==='WON'?unit*(Number(r.odds)-1):-unit;card.append(botTone(el('strong',botMoney(profit,currency)),profit));}
- telegram(card,r,isUpcoming);return card;
+ confidenceDetail(card,r);telegram(card,r,isUpcoming);return card;
  }
  function fold(title,content){const f=el('details',undefined,'bc-fold');f.append(el('summary',title),content);return f;}
  function historyList(target,rows,unit=null){if(!rows.length){target.append(el('p','No hay registros para este filtro.','notice'));return;}for(const r of rows.slice(0,limit))target.append(matchCard(r,false,unit));if(rows.length>limit){const more=el('button','Ver más alertas','btn secondary');more.type='button';more.onclick=()=>{limit+=30;render()};target.append(more);}}
@@ -700,9 +726,9 @@ function telegram(card,r,isUpcoming=false){const e=r.evidence||r;const h=e.home_
  function render(){for(const [k,bt] of Object.entries(tabButtons)){bt.classList.toggle('selected',k===tab);bt.setAttribute('aria-pressed',String(k===tab));}body.replaceChildren();if(data.total>all.length)body.append(el('p','Se muestran las últimas '+all.length+' de '+data.total+' alertas; los cálculos de esta vista corresponden a ellas.','notice'));if(data.excluidas)body.append(el('p',data.excluidas+' registros excluidos por conciliación.','notice'));
  const rows=valid.filter(r=>model==='all'||r.modelo===model);
  if(tab==='upcoming'){body.append(el('p','Coincidencias según reglas vigentes, pronósticos y últimas cuotas archivadas (ventana 3–48 h). No garantiza un envío.','notice'));if(b.paused)body.append(el('p','Bot pausado: estas coincidencias no se enviarán mientras esté pausado.','notice'));if(data.preview_truncated)body.append(el('p','Vista incompleta por límite de evaluación; no se muestran candidatos.','notice'));const localDay=v=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Mexico_City',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(v));const days=['all',...new Set(upcoming.map(r=>localDay(r.kickoff)))];const bar=el('div',undefined,'bc-filters');for(const dt of days){const x=el('button',dt==='all'?'Todos':dt,'bc-chip');x.type='button';x.classList.toggle('selected',day===dt);x.onclick=()=>{day=dt;render()};bar.append(x);}body.append(bar);const upcomingRows=upcoming.filter(r=>day==='all'||localDay(r.kickoff)===day);if(!upcomingRows.length)body.append(el('p','Sin coincidencias actuales con cuota admitida.','muted'));for(const r of upcomingRows)body.append(matchCard(r,true));return;}
- if(tab==='history'){filterBar(body,false);summary(body,rows);groups(body,rows,null);rules(body);historyList(body,rows);return;}
+ if(tab==='history'){filterBar(body,false);summary(body,rows);groups(body,rows,null);confidenceGroups(body,rows,null);rules(body);historyList(body,rows);return;}
  filterBar(body,true);const amount=el('input');amount.type='number';amount.min='0.01';amount.max='1000000';amount.step='any';amount.value=stake;const label=el('label','Stake fijo simulado ('+currency+')');label.append(amount);body.append(label);const range=rows.filter(r=>period==='all'||(Date.parse(r.result_at)>=now-Number(period)*86400000));const closed=range.filter(r=>r.estado==='WON'||r.estado==='LOST');const area=el('div');body.append(area);
- function draw(){area.replaceChildren();const unit=Number(stake);if(!Number.isFinite(unit)||unit<=0||unit>1000000){area.append(el('p','Introduce un stake entre 0.01 y 1,000,000.','notice error'));return;}area.append(chart(closed,unit));const m=summary(area,closed,unit);area.append(stats([['Importe simulado',botMoney(m.risk,currency)],['Retorno bruto',botMoney(m.payout,currency)]]));groups(area,closed,unit);const ordered=[...closed].sort((a,b)=>Date.parse(a.result_at)-Date.parse(b.result_at)||String(a.bet_id).localeCompare(String(b.bet_id)));let w=0,l=0,mw=0,ml=0;for(const r of ordered){if(r.estado==='WON'){w++;l=0;mw=Math.max(mw,w);}else{l++;w=0;ml=Math.max(ml,l);}}const streak=el('div');streak.append(stats([['Máx. victorias',mw],['Máx. derrotas',ml]]),el('small','Orden por liquidación; empates de hora ordenados por identificador.','muted'));area.append(fold('Rachas de victorias y derrotas',streak),el('p','Simulación de stake fijo · cuotas reales registradas · no modifica la bitácora.','muted'));historyList(area,[...closed].sort((a,b)=>Date.parse(b.result_at)-Date.parse(a.result_at)),unit);}
+ function draw(){area.replaceChildren();const unit=Number(stake);if(!Number.isFinite(unit)||unit<=0||unit>1000000){area.append(el('p','Introduce un stake entre 0.01 y 1,000,000.','notice error'));return;}area.append(chart(closed,unit));const m=summary(area,closed,unit);area.append(stats([['Importe simulado',botMoney(m.risk,currency)],['Retorno bruto',botMoney(m.payout,currency)]]));groups(area,closed,unit);confidenceGroups(area,closed,unit);const ordered=[...closed].sort((a,b)=>Date.parse(a.result_at)-Date.parse(b.result_at)||String(a.bet_id).localeCompare(String(b.bet_id)));let w=0,l=0,mw=0,ml=0;for(const r of ordered){if(r.estado==='WON'){w++;l=0;mw=Math.max(mw,w);}else{l++;w=0;ml=Math.max(ml,l);}}const streak=el('div');streak.append(stats([['Máx. victorias',mw],['Máx. derrotas',ml]]),el('small','Orden por liquidación; empates de hora ordenados por identificador.','muted'));area.append(fold('Rachas de victorias y derrotas',streak),el('p','Simulación de stake fijo · cuotas reales registradas · no modifica la bitácora.','muted'));historyList(area,[...closed].sort((a,b)=>Date.parse(b.result_at)-Date.parse(a.result_at)),unit);}
  amount.oninput=()=>{stake=amount.value;draw()};draw();
  }
  render();
