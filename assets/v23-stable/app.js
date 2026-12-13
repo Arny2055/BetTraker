@@ -359,6 +359,55 @@ function renderSettlementPreview(root,j){
  const nav=el('div',undefined,'row'),offset=j.offset||0,size=j.page_size||50;for(const [t,n,disabled] of [['Anterior',Math.max(0,offset-size),offset===0],['Siguiente',offset+size,offset+size>=(j.total_bankroll||0)]]){const b=el('button',t,'btn secondary');b.disabled=disabled;b.onclick=()=>{$('offset').value=String(n);$('refresh').click()};nav.append(b)}root.append(nav);audit(root,j);
 }
 
+
+function renderBankHistoryReset(root,bank){
+ if(!bank?.id)return;
+ const owner=session,ticket=serial,view=active.id,wrap=el('details',undefined,'history-reset'),body=el('div',undefined,'history-reset-body');
+ const live=()=>session===owner&&serial===ticket&&active.id===view;
+ const button=el('button','Consultar registros a borrar','btn secondary'),out=el('div');
+ button.type='button';
+ wrap.append(el('summary','Borrar historial del bankroll'),body);
+ body.append(el('p','Esta acción elimina las apuestas y sus liquidaciones de '+bank.name+'. Conserva el bankroll, capital declarado, depósitos, retiros y comprobantes de envío de Telegram. No cancela apuestas reales.','notice warn'),button,out);
+ root.append(panel('Administrar historial',wrap));
+ button.onclick=async()=>{if(!live()||button.disabled)return;button.disabled=true;out.replaceChildren(el('p','Consultando historial…','muted'));try{
+ const j=await rpc(owner,'betags_v23_bank_history_preview',{p_bankroll_id:bank.id},AbortSignal.timeout(20000));if(!live())return;
+ if(j.estado!=='PREVIEW'||j.bankroll_id!==bank.id||!/^[a-f0-9]{32}$/.test(j.fingerprint)||!Number.isSafeInteger(j.bets)||!Number.isSafeInteger(j.parallel))throw Error('Vista previa no conciliada');
+ out.replaceChildren(stats([['Apuestas',j.bets],['Paralelas',j.parallel],['Pendientes',j.pending]]));
+ if(j.bets+j.parallel===0){out.append(el('p','Este historial está vacío.','muted'));return;}
+ const form=el('form'),label=el('label','Escribe BORRAR para confirmar'),input=el('input'),confirm=el('button','Borrar historial definitivamente','btn danger-action'),msg=el('p',undefined,'muted');
+ input.type='text';input.autocomplete='off';input.placeholder='BORRAR';input.required=true;input.maxLength=6;label.append(input);confirm.type='submit';confirm.disabled=true;
+ input.oninput=()=>{confirm.disabled=input.value!=='BORRAR'};
+ form.append(el('p','Se eliminarán incluso las apuestas pendientes. No se puede deshacer desde la aplicación.','notice error'),label,confirm,msg);out.append(form);
+ form.onsubmit=async e=>{e.preventDefault();if(!live()||confirm.disabled||input.value!=='BORRAR')return;confirm.disabled=true;input.disabled=true;button.disabled=true;msg.textContent='Borrando historial…';try{
+ const q=await rpc(owner,'betags_v23_clear_bank_history',{p_bankroll_id:bank.id,p_expected_hash:j.fingerprint,p_confirmation:input.value},AbortSignal.timeout(25000));if(!live())return;
+ if(q.estado==='HISTORIAL_CAMBIO'){out.replaceChildren(el('p','El historial cambió. Consulta nuevamente antes de confirmar.','notice warn'));return;}
+ if(!['BORRADO','VACIO'].includes(q.estado))throw Error('Borrado no confirmado');
+ showMsg('message','Historial eliminado: '+(q.deleted_bets+q.deleted_parallel)+' registros.');$('offset').value='0';$('refresh').click();
+ }catch(e){if(live()){msg.textContent='No confirmado: '+e.message+'. Consulta el historial antes de repetir.';input.disabled=false;confirm.disabled=false;}}finally{if(live())button.disabled=false}};
+ }catch(e){if(live())out.replaceChildren(el('p',e.message,'notice error'));}finally{if(live())button.disabled=false}};
+}
+function telegramAlertCards(rows){
+ const wrap=el('div',undefined,'telegram-alert-list'),groups=new Map();
+ for(const r of rows){const t=r.telegram;if(!t||!Number.isSafeInteger(t.draft_id))continue;if(!groups.has(t.draft_id))groups.set(t.draft_id,[]);groups.get(t.draft_id).push(r)}
+ const num=(v,d=2)=>v==null||!Number.isFinite(Number(v))?'—':Number(v).toFixed(d);
+ const crestId=v=>typeof v==='string'?Number(v.match(/^https:\/\/media\.api-sports\.io\/football\/teams\/(\d+)\.png$/)?.[1]):NaN;
+ for(const rs of groups.values()){
+ const t=rs[0].telegram,card=el('article',undefined,'telegram-match-card'),header=el('div',undefined,'telegram-card-header'),head=el('div',undefined,'telegram-card-kicker');
+ head.append(el('span','TELEGRAM · ALERTA ENVIADA','telegram-tag'),el('small','Mensaje #'+t.message_id));
+ const teams=el('div',undefined,'telegram-teams');teams.append(teamIdentity(t.home,t.home_logo,crestId(t.home_logo)),el('b','VS','telegram-versus'),teamIdentity(t.away,t.away_logo,crestId(t.away_logo)));
+ header.append(head,el('p',t.league||'Liga','telegram-league'),teams,el('p','Inicio · '+mexDate(t.kickoff),'telegram-time'));
+ card.append(header);const picks=el('div',undefined,'telegram-picks');
+ for(const r of rs){const p=el('section',undefined,'telegram-pick'),top=el('div',undefined,'telegram-pick-top'),caption=el('div');
+ caption.append(el('small',r.market||'Mercado'),el('strong',r.selection||'Selección'),el('small',r.bookmaker||'Casa'));
+ const outcome=r.outcome||r.status,st=el('span',outcome==='WON'?'Ganada':outcome==='LOST'?'Perdida':'Pendiente','telegram-status '+(outcome==='WON'?'good':outcome==='LOST'?'error':'warn'));
+ top.append(caption,st);p.append(top,el('p',t.model==='ADAPTIVE'?'Poisson adaptativo':t.model==='GEO'?'Poisson geométrico':t.model,'telegram-model'));
+ const metrics=el('div',undefined,'telegram-metrics');for(const [k,v,cl] of [['Probabilidad',r.prob==null?'—':num(r.prob,1)+'%',''],['Cuota',num(r.bookie_odds),''],['Cuota justa',num(r.fair_odds),''],['EV estimado',r.ev==null?'—':(Number(r.ev)>=0?'+':'')+num(r.ev)+'%',Number(r.ev)>=0?'good':'error']]){const cell=el('div');cell.append(el('small',k),el('b',v,cl));metrics.append(cell)}
+ p.append(metrics,el('small','Stake simulado: '+num(r.stake)+' MXN','muted'));picks.append(p)}
+ card.append(picks);const foot=el('div',undefined,'telegram-card-foot');foot.append(el('p',t.historical_at_send?'⚠ Cuota histórica al enviar · verificar precio':'Cuota reciente al enviar',t.historical_at_send?'warn':'muted'),el('small','Precio actualizado: '+mexDate(t.quote_updated_at)),el('small','Enviada: '+mexDate(t.sent_at)),el('small','Pronóstico #'+t.prediction_id+' · Captura #'+t.snapshot_id));card.append(foot);wrap.append(card)
+ }
+ return wrap;
+}
+
 function renderEconomic(root,j){
  const banks=Array.isArray(j.catalogo)?j.catalogo:[], sel=$('economicBank');
  sel.replaceChildren();
@@ -369,6 +418,7 @@ function renderEconomic(root,j){
  const blockLink=el('button','Bankroll y riesgo económico · V13','btn secondary');blockLink.onclick=()=>{const bank=sel.value;select('economicblock');const o=el('option','Bankroll seleccionado');o.value=bank;$('economicBank').append(o);$('economicBank').value=bank;$('refresh').click()};root.append(blockLink,el('p','Esta vista conserva estados originales. Los cierres complementarios se consultan en Bankroll y riesgo económico.','notice'));
  const docLink=el('button','Documentar historial','btn secondary');docLink.onclick=()=>{const bank=sel.value;select('documents');const choice=el('option','Bankroll seleccionado');choice.value=bank;$('economicBank').append(choice);$('economicBank').value=bank;$('refresh').click()};root.append(docLink);const previewLink=el('button','Vista previa de liquidación','btn secondary');previewLink.onclick=()=>{const bank=sel.value;select('settlement');const o=el('option','Bankroll seleccionado');o.value=bank;$('economicBank').append(o);$('economicBank').value=bank;$('refresh').click()};root.append(previewLink); const regLink=el('button','Registrar operación','btn secondary');regLink.onclick=()=>{const bank=sel.value;select('register');const choice=el('option','Bankroll seleccionado');choice.value=bank;$('economicBank').append(choice);$('economicBank').value=bank;$('refresh').click()};root.append(regLink);
  const b=j.bankroll,s=j.resumen, rows=Array.isArray(j.rows)?j.rows:[];
+ renderBankHistoryReset(root,b);
  const amount=v=>typeof v==='number'&&Number.isFinite(v)?v.toLocaleString('es-MX',{minimumFractionDigits:2,maximumFractionDigits:2}):'—';
  const pct=v=>typeof v==='number'&&Number.isFinite(v)?(100*v).toFixed(2)+'%':'—';
  root.append(el('p','Moneda y naturaleza real/simulada no confirmadas. Beneficio reconstruido por cuota, stake y estado WON/LOST; no acredita pagos reales. Sin suma entre bankrolls.','notice'));
@@ -379,7 +429,8 @@ function renderEconomic(root,j){
  if(b.paralelas||s.excluidas||j.apuestas_sin_bank_propio)root.append(el('p','Registros separados: '+(b.paralelas??0)+' en parallel_bets; '+(s.excluidas??0)+' excluidos de este bank; '+(j.apuestas_sin_bank_propio??0)+' sin bank propio (global del usuario).','notice'));
  const markets=(j.mercados||[]).map(m=>({mercado:m.mercado,liquidadas:m.liquidadas,ganadas:m.ganadas,stake:amount(m.stake_liquidado),beneficio:amount(m.beneficio_estimado),yield:pct(m.yield_estimado)}));root.append(panel('Rendimiento por mercado',table(markets)));
  const list=el('div');const status={WON:'Ganada',LOST:'Perdida',PENDING:'Pendiente'};
- for(const r of rows){const card=el('div',undefined,'predcard');card.append(el('h4',r.match||'Encuentro sin nombre'),el('p',[r.league,r.date].filter(Boolean).join(' · '),'muted'),el('p',[r.market,r.selection].filter(Boolean).join(' · ')),stats([['Estado',status[r.status]||r.status||'No definido'],['Cuota registrada',amount(r.bookie_odds)],['Stake',amount(r.stake)],['Beneficio estimado',amount(r.beneficio_estimado)]]));if(r.admision!=='ADMITIDA')card.append(el('p','Excluida: '+r.admision,'notice'));list.append(card)}
+ list.append(telegramAlertCards(rows));
+ for(const r of rows.filter(x=>!x.telegram)){const card=el('div',undefined,'predcard');card.append(el('h4',r.match||'Encuentro sin nombre'),el('p',[r.league,r.date].filter(Boolean).join(' · '),'muted'),el('p',[r.market,r.selection].filter(Boolean).join(' · ')),stats([['Estado',status[r.status]||r.status||'No definido'],['Cuota registrada',amount(r.bookie_odds)],['Stake',amount(r.stake)],['Beneficio estimado',amount(r.beneficio_estimado)]]));if(r.admision!=='ADMITIDA')card.append(el('p','Excluida: '+r.admision,'notice'));list.append(card)}
  if(!rows.length)list.append(el('p','Sin registros en esta página.','muted'));
  const nav=el('div',undefined,'row');const offset=j.offset||0, size=j.page_size||50;
  for(const [title,next,disabled] of [['Anterior',Math.max(0,offset-size),offset===0],['Siguiente',offset+size,offset+size>=s.registros]]){const button=el('button',title,'btn secondary');button.disabled=disabled;button.onclick=()=>{$('offset').value=String(next);$('refresh').click()};nav.append(button)}
@@ -477,6 +528,7 @@ function renderEconomicBlock(root,j){
  function formSection(title,defs,submitName,build,success){const details=el('details'),form=el('form'),grid=el('div',undefined,'formgrid'),controls={};details.append(el('summary',title),form);form.append(grid);for(const d of defs){const l=el('label',d.label),i=el(d.options?'select':'input');if(d.options){for(const [v,t] of d.options){const o=el('option',t);o.value=v;i.append(o)}}else{i.type=d.type||'text';Object.assign(i,d.props||{})}i.required=true;controls[d.key]=i;l.append(i);grid.append(l)}const cl=el('label'),ck=el('input');ck.type='checkbox';ck.required=true;ck.style.width='auto';cl.style.display='flex';cl.append(ck,el('span','Confirmo que son datos declarados correctos; no es una transferencia ni una orden.'));const btn=el('button',submitName,'btn'),msg=el('p','','notice');btn.type='submit';msg.hidden=true;form.append(cl,btn,msg);let frozen=null,finished=false;form.onsubmit=async ev=>{ev.preventDefault();if(finished||session!==captured||ticket!==serial)return;btn.disabled=true;msg.hidden=false;msg.classList.remove('error');try{if(!frozen){frozen=build(controls,ck.checked);for(const x of Object.values(controls))x.disabled=true;ck.disabled=true}const answer=await rpc(captured,frozen.name,frozen.args,AbortSignal.timeout(20000));if(!['CREADO','YA_CREADO','REGISTRADO','YA_REGISTRADO'].includes(answer?.estado))throw Error('Respuesta no confirmada');finished=true;msg.textContent='Guardado confirmado';btn.textContent='Guardado';success(answer)}catch(e){msg.classList.add('error');msg.textContent=e.message+(frozen?' · Reintenta la misma solicitud; si sales, consulta antes de repetir.':'');btn.textContent=frozen?'Reintentar misma solicitud':submitName}finally{btn.disabled=finished}};root.append(panel(title,details));}
  // Creación de bankrolls deshabilitada en la interfaz: conservar Principal y Telegram.
  if(!bank){root.append(el('p','No hay bankroll seleccionado.','notice'));audit(root,j);return}
+ renderBankHistoryReset(root,j.bankroll);
  const bankName=j.bankroll.name||'Bankroll';root.append(panel(bankName,stats([['Registros',s.registros],['Cierres simulados',s.cierres_simulados],['Pagos declarados',s.pagos_declarados],['Pendientes documentados',s.pendientes],['Fuera de muestra / revisar',s.excluidos]])));
  if(p){root.append(panel('Perfil del bankroll',stats([['Moneda',p.currency],['Naturaleza',p.nature],['Capital inicial declarado',amount(p.initial_declared)],['Depósitos declarados V12',amount(c.depositos_declarados)],['Retiros declarados V12',amount(c.retiros_declarados)],['Saldo conciliado','No disponible']])));
  formSection('Documentar movimiento de caja',[{key:'kind',label:'Tipo',options:[['','Selecciona'],['DEPOSITO','Depósito ya realizado'],['RETIRO','Retiro ya realizado']]},{key:'amount',label:'Importe declarado',type:'number',props:{min:0.00000001,max:1000000000,step:'any'}},{key:'date',label:'Fecha y hora real (dispositivo)',type:'datetime-local',props:{step:1}}],'Guardar movimiento',(i,ok)=>({name:'betags_v1_record_managed_cash',args:{p_request_id:crypto.randomUUID(),p_bankroll_id:bank,p_kind:i.kind.value,p_amount:i.amount.value,p_occurred_at:new Date(i.date.value).toISOString(),p_confirm:ok}}),()=>refreshBank(bank));
@@ -487,7 +539,7 @@ function renderEconomicBlock(root,j){
  for(const g of j.grupos||[]){const r=g.riesgo||{},content=el('div');content.append(el('p',`${g.currency} · ${g.nature} · ${g.fuente==='CIERRE_SIMULADO'?'Cierres simulados':'Pagos declarados'}`,'muted'),stats([['Operaciones',g.n],['Ganadas',g.ganadas],['Perdidas',g.perdidas],['Beneficio',amount(g.beneficio)],['Yield',pct(g.yield)],['Drawdown máximo de beneficio',amount(r.drawdown_max)],['Drawdown actual de beneficio',amount(r.drawdown_actual)],['Racha ganadora máxima',r.racha_ganadas??'—'],['Racha perdedora máxima',r.racha_perdidas??'—']]));
  content.append(el('p','Muestra parcial por fuente. Drawdown sobre beneficio acumulado desde cero, no sobre saldo del bankroll. Cierres simultáneos mixtos cortan rachas; no se inventa su orden.','notice'));
  const curve=r.curva||[];if(curve.length){const w=el('div',undefined,'scroll'),svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 320 120');svg.setAttribute('width','100%');svg.setAttribute('role','img');svg.setAttribute('aria-label','Curva de beneficio acumulado documentado');const vals=[0,...curve.map(x=>Number(x.acumulado))],min=Math.min(...vals),max=Math.max(...vals),span=max-min||1;const path=document.createElementNS(svg.namespaceURI,'polyline');path.setAttribute('points',vals.map((v,k)=>`${10+300*k/Math.max(1,vals.length-1)},${110-100*(v-min)/span}`).join(' '));path.setAttribute('fill','none');path.setAttribute('stroke','#2862A8');path.setAttribute('stroke-width','2');svg.append(path);w.append(svg);content.append(w,el('p','Eje horizontal: grupos de liquidación registrados, no intervalos de tiempo iguales.','muted'));const d=el('details');d.append(el('summary','Detalle de la curva'),table(curve));content.append(d)}root.append(panel('Grupo de rendimiento',content))}
- const statusMap={CIERRE_SIMULADO:'Cierre simulado',PAGO_DECLARADO:'Pago declarado',PENDIENTE:'Pendiente',REVISAR_CIERRE:'Revisar cierre',NO_DOCUMENTADO_O_NO_ADMITIDO:'Sin documentación de pago / excluido'};const list=el('div');for(const r of j.rows||[]){const card=el('section',undefined,'predcard');card.append(el('h4',r.match||'Encuentro'),el('p',`${statusMap[r.admission]||r.admission} · ${r.currency||'Moneda desconocida'} · ${r.nature||'Naturaleza desconocida'}`,'muted'),stats([['Estado original',r.status],['Resultado complementario',r.outcome],['Beneficio',amount(r.profit)]]));list.append(card)}const nav=el('div',undefined,'row'),offset=j.offset||0;for(const [t,n,disabled] of [['Anterior',Math.max(0,offset-50),offset===0],['Siguiente',offset+50,offset+50>=(s.registros||0)]]){const b=el('button',t,'btn secondary');b.disabled=disabled;b.onclick=()=>{$('offset').value=String(n);$('refresh').click()};nav.append(b)}list.append(nav);root.append(panel('Libro complementario',list));audit(root,j);
+ const statusMap={CIERRE_SIMULADO:'Cierre simulado',PAGO_DECLARADO:'Pago declarado',PENDIENTE:'Pendiente',REVISAR_CIERRE:'Revisar cierre',NO_DOCUMENTADO_O_NO_ADMITIDO:'Sin documentación de pago / excluido'};const list=el('div');list.append(telegramAlertCards(j.rows||[]));for(const r of (j.rows||[]).filter(x=>!x.telegram)){const card=el('section',undefined,'predcard');card.append(el('h4',r.match||'Encuentro'),el('p',`${statusMap[r.admission]||r.admission} · ${r.currency||'Moneda desconocida'} · ${r.nature||'Naturaleza desconocida'}`,'muted'),stats([['Estado original',r.status],['Resultado complementario',r.outcome],['Beneficio',amount(r.profit)]]));list.append(card)}const nav=el('div',undefined,'row'),offset=j.offset||0;for(const [t,n,disabled] of [['Anterior',Math.max(0,offset-50),offset===0],['Siguiente',offset+50,offset+50>=(s.registros||0)]]){const b=el('button',t,'btn secondary');b.disabled=disabled;b.onclick=()=>{$('offset').value=String(n);$('refresh').click()};nav.append(b)}list.append(nav);root.append(panel('Libro complementario',list));audit(root,j);
 }
 
 // V14: resampling of common UTC week clusters. No economic or prediction writes.
