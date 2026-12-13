@@ -3,7 +3,7 @@ const mods=[
 ['Operación','home','Centro de trabajo',null,'Resumen operativo y accesos a las tareas del día.','none'],
 ['Operación','performance','Performance Lab','betags_v1_read_performance_lab','Comparación prospectiva GEO y ADAPTIVE.','range'],
 ['Operación','risk','Riesgo probabilístico','betags_v1_read_predictive_risk','Evolución del error de GEO y ADAPTIVE sobre pares conciliados.','range'],
-['Operación','day','Jornada','betags_v1_read_day','Calendario de las cinco ligas operativas y disponibilidad de datos.','day'],
+['Operación','day','Jornada','betags_v1_read_day','Calendario de las ligas operativas y disponibilidad de datos.','day'],
 ['Operación','tracker','Pronósticos','betags_v1_read_tracker','Pronósticos originales, probabilidades, resultados y capturas vinculadas.','offset'],
 ['Operación','continuity','Continuidad y auditoría','betags_v23_read_continuity','Vigencias, capacidad de ligas e integridad del sistema.','none'],
  ['Operación','v22leagues','Catálogo de ligas','betags_v22f1_read','Catálogo dinámico, temporadas y preparación de datos.','none'],
@@ -36,7 +36,7 @@ const sections=[
  {id:'economicblock',name:'Bankroll',hint:'Capital y rendimiento',modules:['economicblock','economic','register','settlement','documents']},
  {id:'bots',name:'Bots',hint:'Reglas de detección',modules:['bots','prospective']}
 ];
-const PRODUCTION_LEAGUES=Object.freeze({39:'Premier League',78:'Bundesliga',140:'LaLiga',61:'Ligue 1',135:'Serie A'});
+const BASE_LEAGUES=Object.freeze({39:'Premier League',78:'Bundesliga',140:'LaLiga',61:'Ligue 1',135:'Serie A'});let PRODUCTION_LEAGUES={...BASE_LEAGUES};
 function isProductionFixture(r){const id=r?.league_id??r?.league?.id;return id!=null&&Object.hasOwn(PRODUCTION_LEAGUES,String(id));}
 
 const paths={home:'M3 10l9-7 9 7v10h-6v-7H9v7H3z',day:'M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4',performance:'M9 3h6 M10 3v6l-6 10h16L14 9V3 M7 15h10',tracker:'M5 3h14v18H5z M8 7h8 M8 11h8 M8 15h6',personal:'M5 3h14v18H5z M8 7h8 M8 11h8 M8 15h6',telegram:'M3 11L21 3l-5 18-5-7-8-3z M11 14l10-11',bots:'M5 8h14v12H5z M12 8V4 M9 4h6 M9 12v2 M15 12v2 M9 17h6',economicblock:'M3 6h18v14H3z M3 6l12-3v3 M16 12h5'};
