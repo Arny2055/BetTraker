@@ -623,7 +623,7 @@ function compactView(root){
 function renderBotStudio(root,j){
  renderTelegramRule(root);
  if(j.estado!=='OK_BOT_STUDIO'||j.envios_habilitados!==false||j.automatico!==false||!Array.isArray(j.bots)){root.append(el('p','Contrato de Bot Studio no admitido.','notice error'));return;}
- root.append(stats([['Bots',j.bots.length],['Activos',j.bots.filter(b=>!b.paused).length],['Ventana','3–48 h']]),el('p','Las reglas de Bot Studio son simulaciones; Telegram se configura por separado.','muted'));
+ root.append(stats([['Bots',j.bots.length],['Activos',j.bots.filter(b=>!b.paused).length],['Ventana','3–48 h']]),el('p','Los bots AUTO activos alimentan las alertas de Telegram y su seguimiento simulado.','muted'));
  const names={AUTO:'Probabilidad BETAGS automática',GEO:'GEO · regla anterior',ADAPTIVE:'Adaptativo · regla anterior',ISOTONIC:'Isotónica · regla anterior',LEAGUE:'Frecuencia liga · regla anterior'}, bookNames={'11':'1xBet','8':'Bet365','4':'Pinnacle','32':'Betano','3':'Betfair','2':'Marathonbet','36':'BetVictor','7':'William Hill','5':'SBO','9':'Dafabet'}, selections={ '1X2':[['LOCAL','Local'],['EMPATE','Empate'],['VISITANTE','Visitante']],OU25:[['OVER_25','Over 2.5'],['UNDER_25','Under 2.5']],BTTS:[['BTTS_SI','Sí'],['BTTS_NO','No']]};
  const monitor=el('button','Consultar automatización y ejecuciones','btn secondary');monitor.type='button';monitor.onclick=()=>select('prospective');root.append(monitor);
  const editor=el('div'),editorWrap=el('details',undefined,'bot-editor');editorWrap.append(el('summary','Crear / editar bot'),editor);
@@ -662,7 +662,15 @@ function renderTelegramRule(root){
  }
  function show(j){
   if(j?.estado!=='OK'||!Array.isArray(j.bookmakers)||!j.bookmakers.some(b=>b.id===j.bookmaker_id))throw Error('Regla no conciliada');
-  area.replaceChildren();const selectBook=el('select'),l=el('label','Casa de apuestas de Telegram');
+  area.replaceChildren();
+  if(j.source==='BOT_RULES'){
+   const bots=Array.isArray(j.active_bots)?j.active_bots:[],d=j.delivery||{},status=el('p',d.automatico?'Canal habilitado · reglas de bots':'Canal desactivado','muted');
+   area.append(status,stats([['Bots conectados',bots.length],['Ventana','3–48 h'],['Envíos confirmados',d.mensajes_enviados??0],['Límite diario',d.limite_diario??'—']]));
+   if(bots.length){const list=el('div',undefined,'ledger-list');for(const b of bots){const card=el('div',undefined,'predcard');card.append(el('strong',b.name),el('small',(j.bookmakers.find(x=>x.id===b.bookmaker_id)?.name||'Casa '+b.bookmaker_id)+' · EV mínimo '+(b.min_ev*100).toFixed(1)+'%'));list.append(card)}area.append(list)}
+   else area.append(el('p','Sin bots activos. No se generan nuevas alertas.','muted'));
+   const edit=el('button','Administrar bots','btn secondary');edit.type='button';edit.onclick=()=>select('bots');area.append(edit);return;
+  }
+  const selectBook=el('select'),l=el('label','Casa de apuestas de Telegram');
   for(const b of j.bookmakers){const o=el('option',b.name);o.value=String(b.id);selectBook.append(o);}
   selectBook.value=String(j.bookmaker_id);l.append(selectBook);
   const status=el('p',undefined,'muted'),save=el('button','Guardar casa de apuestas','btn');
@@ -677,7 +685,7 @@ function renderTelegramRule(root){
 function renderNotificationAudit(root,j){
  renderTelegramRule(root);
  if(j.estado!=='OK_V17A'||j.envios_habilitados!==false||j.automatico!==false||!Array.isArray(j.evaluaciones)||!Array.isArray(j.revisiones)){root.append(el('p','Contrato V17A no admitido.','notice error'));return;}
- root.append(el('p','Historial privado de evaluaciones manuales. El canal anterior se consulta sin enviar mensajes ni leer credenciales. Las entregas confirmadas del canal actual se consultan en el panel de reglas superior.','notice'),stats([['Evaluaciones guardadas',j.evaluaciones_totales],['Revisiones',j.revisiones_totales],['Bot Studio','Sin envíos']]));
+ root.append(el('p','Historial de evaluaciones manuales. Las entregas confirmadas del canal se consultan en el panel superior.','notice'),stats([['Evaluaciones guardadas',j.evaluaciones_totales],['Revisiones',j.revisiones_totales],['Canal','Ver estado superior']]));
  const c=j.canal_existente;
  root.append(panel('Canal anterior · solo diagnóstico',stats([['Control',c?.enabled===true?'Habilitado':c?.enabled===false?'Deshabilitado':'Desconocido'],['Autorización vigente',c?.vigente===true?'Sí':c?.vigente===false?'No':'—'],['Límite diario',c?.daily_limit],['Vigente hasta',c?.valid_until?mexDate(c.valid_until):'—'],['Borradores',j.borradores_legacy],['Entrega automática registrada','No']])));
  root.append(panel('Despachos del sistema anterior',table(Array.isArray(j.despachos_legacy)?j.despachos_legacy:[],['estado','total'])));
@@ -700,15 +708,16 @@ function renderBotAutomation(root,a){
  const recent=Number.isFinite(age)&&age>=0&&age<=75*60000;
  const working=a.habilitado===true&&a.cron_activo===true&&recent&&a.estado!=='REVISAR_ERRORES';
  const msg=working?'Motor habilitado · último ciclo reciente':a.habilitado!==true?'Motor pausado o vencido':a.cron_activo!==true?'Planificador inactivo':a.estado==='REVISAR_ERRORES'?'Revisar errores del último ciclo':'Último ciclo no reciente; revisar estado';
- box.append(el('p',msg,working?'good':'notice error'),stats([['Bots activos',a.bots_activos],['Evaluaciones automáticas',a.evaluaciones],['Observaciones nuevas',a.observaciones_nuevas],['Errores registrados',a.errores]]),el('p','Último ciclo: '+mexDate(a.ultimo_ciclo)+' · Vigencia: '+mexDate(a.vigencia),'muted'),el('p','Evaluación cada 30 min. Solo las cinco ligas y reglas activas. No envía Telegram ni coloca apuestas. Sin candidatos no significa fallo.','notice'));
+ box.append(el('p',msg,working?'good':'notice error'),stats([['Bots activos',a.bots_activos],['Evaluaciones automáticas',a.evaluaciones],['Observaciones nuevas',a.observaciones_nuevas],['Errores registrados',a.errores]]),el('p','Último ciclo: '+mexDate(a.ultimo_ciclo)+' · Vigencia: '+mexDate(a.vigencia),'muted'),el('p','Evaluación cada 30 min · ventana 3–48 h. Los bots AUTO activos alimentan Telegram; no se colocan apuestas reales.','notice'));
  const rows=a.historial.map(r=>({fecha:mexDate(r.evaluated_at),revision:r.revision,estado:r.estado,candidatos:r.candidatos,revisados:r.revisados,coincidencias:r.coincidencias,nuevas:r.nuevas,existentes:r.existentes,error:r.sqlstate_code||'—'}));
  box.append(table(rows,['fecha','revision','estado','candidatos','revisados','coincidencias','nuevas','existentes','error']));
  root.append(panel('Automatización de bots · V23',box));
 }
 function renderProspective(root,j){
+ renderTelegramRule(root);
  if(j.estado!=='OK_V17C'||j.envios_habilitados!==false||j.automatico!==false||!Array.isArray(j.bots)||!Array.isArray(j.historial)){root.append(el('p','Contrato V17C no admitido.','notice error'));return;}
  renderBotAutomation(root,j.automatizacion);
- root.append(el('p','Simulación manual · entre 48 y 3 horas antes del inicio. Las reglas anteriores conservan su corte de creación; las automáticas consultan los pronósticos disponibles.','notice'),stats([['Consultas guardadas',j.consultas_totales],['Observaciones únicas',j.observaciones_totales],['Envíos','No']]));
+ root.append(el('p','Simulación manual · entre 48 y 3 horas antes del inicio. Las reglas anteriores conservan su corte de creación; las automáticas consultan los pronósticos disponibles.','notice'),stats([['Consultas guardadas',j.consultas_totales],['Observaciones únicas',j.observaciones_totales],['Envíos manuales','No']]));
  const owner=session,ticket=serial;const live=()=>session===owner&&serial===ticket&&active.id==='prospective';
  const list=el('div');root.append(panel('Reglas vigentes · prueba manual',list));
  if(!j.bots.length)list.append(el('p','Crea una regla en Bot Studio.','muted'));
