@@ -393,8 +393,8 @@ function telegramAlertCards(rows){
  const crestId=v=>typeof v==='string'?Number(v.match(/^https:\/\/media\.api-sports\.io\/football\/teams\/(\d+)\.png$/)?.[1]):NaN;
  for(const rs of groups.values()){
  const t=rs[0].telegram,card=el('article',undefined,'telegram-match-card'),header=el('div',undefined,'telegram-card-header'),head=el('div',undefined,'telegram-card-kicker');
- head.append(el('span','TELEGRAM · ALERTA ENVIADA','telegram-tag'),el('small','Mensaje #'+t.message_id));
- const teams=el('div',undefined,'telegram-teams');teams.append(teamIdentity(t.home,t.home_logo,crestId(t.home_logo)),el('b','VS','telegram-versus'),teamIdentity(t.away,t.away_logo,crestId(t.away_logo)));
+ const final=t.final_result,finished=final&&Number.isInteger(final.hg)&&Number.isInteger(final.ag)&&final.hg>=0&&final.ag>=0;head.append(el('span',finished?'TELEGRAM · FINALIZADO':'TELEGRAM · ALERTA ENVIADA','telegram-tag'),el('small','Mensaje #'+t.message_id));
+ const teams=el('div',undefined,'telegram-teams');teams.append(teamIdentity(t.home,t.home_logo,crestId(t.home_logo)),el('b',finished?final.hg+' – '+final.ag:'VS','telegram-versus'),teamIdentity(t.away,t.away_logo,crestId(t.away_logo)));
  header.append(head,el('p',t.league||'Liga','telegram-league'),teams,el('p','Inicio · '+mexDate(t.kickoff),'telegram-time'));
  card.append(header);const picks=el('div',undefined,'telegram-picks');
  for(const r of rs){const p=el('section',undefined,'telegram-pick'),top=el('div',undefined,'telegram-pick-top'),caption=el('div');
@@ -402,7 +402,7 @@ function telegramAlertCards(rows){
  const outcome=r.outcome||r.status,st=el('span',outcome==='WON'?'Ganada':outcome==='LOST'?'Perdida':'Pendiente','telegram-status '+(outcome==='WON'?'good':outcome==='LOST'?'error':'warn'));
  top.append(caption,st);p.append(top,el('p',t.model==='ADAPTIVE'?'Poisson adaptativo':t.model==='GEO'?'Poisson geométrico':t.model,'telegram-model'));
  const metrics=el('div',undefined,'telegram-metrics');for(const [k,v,cl] of [['Probabilidad',r.prob==null?'—':num(r.prob,1)+'%',''],['Cuota',num(r.bookie_odds),''],['Cuota justa',num(r.fair_odds),''],['EV estimado',r.ev==null?'—':(Number(r.ev)>=0?'+':'')+num(r.ev)+'%',Number(r.ev)>=0?'good':'error']]){const cell=el('div');cell.append(el('small',k),el('b',v,cl));metrics.append(cell)}
- p.append(metrics,el('small','Stake simulado: '+num(r.stake)+' MXN','muted'));picks.append(p)}
+ p.append(metrics,el('small','Stake simulado: '+num(r.stake)+' MXN','muted'));const profit=r.profit??r.beneficio_estimado;if((outcome==='WON'||outcome==='LOST')&&profit!=null&&Number.isFinite(Number(profit)))p.append(el('b',(Number(profit)>=0?'+':'')+num(profit)+' MXN',Number(profit)>=0?'good':'error'));picks.append(p)}
  card.append(picks);const foot=el('div',undefined,'telegram-card-foot');foot.append(el('p',t.historical_at_send?'⚠ Cuota histórica al enviar · verificar precio':'Cuota reciente al enviar',t.historical_at_send?'warn':'muted'),el('small','Precio actualizado: '+mexDate(t.quote_updated_at)),el('small','Enviada: '+mexDate(t.sent_at)),el('small','Pronóstico #'+t.prediction_id+' · Captura #'+t.snapshot_id));card.append(foot);wrap.append(card)
  }
  return wrap;
@@ -434,7 +434,7 @@ function renderEconomic(root,j){
  for(const b of banks){const o=el('option',String(b.name||b.id)+' · '+b.apuestas+' registros');o.value=b.id;sel.append(o)}
  if(!j.bankroll||!j.resumen){root.append(el('p','No se recibió un resumen de bankroll.','notice error'));audit(root,j);return;}
  sel.value=j.bankroll.id;
- const blockLink=el('button','Bankroll y riesgo económico · V13','btn secondary');blockLink.onclick=()=>{const bank=sel.value;select('economicblock');const o=el('option','Bankroll seleccionado');o.value=bank;$('economicBank').append(o);$('economicBank').value=bank;$('refresh').click()};root.append(blockLink,el('p','Esta vista conserva estados originales. Los cierres complementarios se consultan en Bankroll y riesgo económico.','notice'));
+ const blockLink=el('button','Bankroll y riesgo económico · V13','btn secondary');blockLink.onclick=()=>{const bank=sel.value;select('economicblock');const o=el('option','Bankroll seleccionado');o.value=bank;$('economicBank').append(o);$('economicBank').value=bank;$('refresh').click()};root.append(blockLink,el('p','Esta vista incorpora los cierres simulados conciliados de Telegram. Los documentos y el riesgo se consultan en Bankroll y riesgo económico.','notice'));
  const docLink=el('button','Documentar historial','btn secondary');docLink.onclick=()=>{const bank=sel.value;select('documents');const choice=el('option','Bankroll seleccionado');choice.value=bank;$('economicBank').append(choice);$('economicBank').value=bank;$('refresh').click()};root.append(docLink);const previewLink=el('button','Vista previa de liquidación','btn secondary');previewLink.onclick=()=>{const bank=sel.value;select('settlement');const o=el('option','Bankroll seleccionado');o.value=bank;$('economicBank').append(o);$('economicBank').value=bank;$('refresh').click()};root.append(previewLink); const regLink=el('button','Registrar operación','btn secondary');regLink.onclick=()=>{const bank=sel.value;select('register');const choice=el('option','Bankroll seleccionado');choice.value=bank;$('economicBank').append(choice);$('economicBank').value=bank;$('refresh').click()};root.append(regLink);
  const b=j.bankroll,s=j.resumen, rows=Array.isArray(j.rows)?j.rows:[];
  renderBankHistoryReset(root,b);
