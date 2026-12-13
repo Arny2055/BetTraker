@@ -4,11 +4,13 @@ const mods=[
 ['Operación','performance','Performance Lab','betags_v1_read_performance_lab','Comparación prospectiva GEO y ADAPTIVE.','range'],
 ['Operación','risk','Riesgo probabilístico','betags_v1_read_predictive_risk','Evolución del error de GEO y ADAPTIVE sobre pares conciliados.','range'],
 ['Operación','day','Jornada','betags_v1_read_day','Calendario de las cinco ligas operativas y disponibilidad de datos.','day'],
-['Operación','tracker','Bitácora','betags_v1_read_tracker','Pronósticos originales, probabilidades, resultados y capturas vinculadas.','offset'],
+['Operación','tracker','Pronósticos','betags_v1_read_tracker','Pronósticos originales, probabilidades, resultados y capturas vinculadas.','offset'],
 ['Operación','continuity','Continuidad y auditoría','betags_v23_read_continuity','Vigencias, capacidad de ligas e integridad del sistema.','none'],
  ['Operación','v22leagues','Catálogo de ligas','betags_v22f1_read','Catálogo dinámico, temporadas y preparación de datos.','none'],
 ['Experimentos','v22models','Modelos y Champion–Challenger','betags_v22f2_read_models','Registro congelado, backtesting semanal y evidencia prospectiva.','none'],
 ['Operación','ops','Estado operativo','betags_v1_read_operations','Estado informado por Supabase.','none'],
+['Economía','personal','Bitácora personal','betags_v23_read_scoped_ledger','Apuestas registradas en el bankroll principal.','ledger'],
+['Automatización','telegram','Alertas Telegram','betags_v23_read_scoped_ledger','Seguimiento simulado de alertas confirmadas.','ledger'],
 ['Economía','economicblock','Bankroll y riesgo económico','betags_v1_read_economic_block','Libro complementario · V11–V13 · cierres simulados y pagos declarados.','economic'],
 ['Economía','economic','Rendimiento económico','betags_v1_read_economic_performance','Historial económico existente por bankroll. Solo lectura; pagos y moneda no conciliados.','economic'],
 ['Economía','register','Registrar operación','betags_v1_read_economic_documents','Registro manual de operaciones ya realizadas o simuladas; no envía apuestas.','economic'],
@@ -27,13 +29,14 @@ const mods=[
 ['Histórico','cal','Calibration Lab','betags_v1_read_calibration_lab','Evaluación retrospectiva recalculada al consultar; no es el test congelado.','none']
 ].map(([group,id,title,rpc,desc,filter])=>({group,id,title,rpc,desc,filter}));
 const sections=[
- {id:'home',name:'Inicio',hint:'Resumen, continuidad y configuración',modules:['home','ops','continuity','v22leagues','notifyaudit']},
- {id:'day',name:'Jornada',hint:'Calendario y datos de mercado',modules:['day','oddsmonitor','market','later']},
- {id:'tracker',name:'Bitácora',hint:'Pronósticos originales y resultados',modules:['tracker']},
- {id:'economicblock',name:'Economía',hint:'Registro, bankroll y liquidación documentada',modules:['economicblock','economic','register','settlement','documents']},
- {id:'performance',name:'Laboratorio',hint:'Investigación separada de producción',modules:['performance','risk','v22models','league','shadow','mc','dc','cal','bots','prospective']}
+ {id:'home',name:'Inicio',hint:'Resumen y análisis',modules:['home','ops','continuity','v22leagues','performance','risk','v22models','league','shadow','mc','dc','cal']},
+ {id:'day',name:'Jornada',hint:'Partidos y pronósticos',modules:['day','tracker','oddsmonitor','market','later']},
+ {id:'personal',name:'Bitácora',hint:'Registro personal',modules:['personal']},
+ {id:'telegram',name:'Telegram',hint:'Alertas simuladas',modules:['telegram','notifyaudit']},
+ {id:'economicblock',name:'Bankroll',hint:'Capital y rendimiento',modules:['economicblock','economic','register','settlement','documents']},
+ {id:'bots',name:'Bots',hint:'Reglas de detección',modules:['bots','prospective']}
 ];
 const PRODUCTION_LEAGUES=Object.freeze({39:'Premier League',78:'Bundesliga',140:'LaLiga',61:'Ligue 1',135:'Serie A'});
 function isProductionFixture(r){const id=r?.league_id??r?.league?.id;return id!=null&&Object.hasOwn(PRODUCTION_LEAGUES,String(id));}
 
-const paths={home:'M3 10l9-7 9 7v10h-6v-7H9v7H3z',day:'M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4',performance:'M9 3h6 M10 3v6l-6 10h16L14 9V3 M7 15h10',tracker:'M5 3h14v18H5z M8 7h8 M8 11h8 M8 15h6',economicblock:'M3 6h18v14H3z M3 6l12-3v3 M16 12h5'};
+const paths={home:'M3 10l9-7 9 7v10h-6v-7H9v7H3z',day:'M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4',performance:'M9 3h6 M10 3v6l-6 10h16L14 9V3 M7 15h10',tracker:'M5 3h14v18H5z M8 7h8 M8 11h8 M8 15h6',personal:'M5 3h14v18H5z M8 7h8 M8 11h8 M8 15h6',telegram:'M3 11L21 3l-5 18-5-7-8-3z M11 14l10-11',bots:'M5 8h14v12H5z M12 8V4 M9 4h6 M9 12v2 M15 12v2 M9 17h6',economicblock:'M3 6h18v14H3z M3 6l12-3v3 M16 12h5'};
