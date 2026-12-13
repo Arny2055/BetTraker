@@ -1,0 +1,39 @@
+'use strict';
+const mods=[
+['Operación','home','Centro de trabajo',null,'Resumen operativo y accesos a las tareas del día.','none'],
+['Operación','performance','Performance Lab','betags_v1_read_performance_lab','Comparación prospectiva GEO y ADAPTIVE.','range'],
+['Operación','risk','Riesgo probabilístico','betags_v1_read_predictive_risk','Evolución del error de GEO y ADAPTIVE sobre pares conciliados.','range'],
+['Operación','day','Jornada','betags_v1_read_day','Calendario de las cinco ligas operativas y disponibilidad de datos.','day'],
+['Operación','tracker','Bitácora','betags_v1_read_tracker','Pronósticos originales, probabilidades, resultados y capturas vinculadas.','offset'],
+['Operación','continuity','Continuidad y auditoría','betags_v23_read_continuity','Vigencias, capacidad de ligas e integridad del sistema.','none'],
+ ['Operación','v22leagues','Catálogo de ligas','betags_v22f1_read','Catálogo dinámico, temporadas y preparación de datos.','none'],
+['Experimentos','v22models','Modelos y Champion–Challenger','betags_v22f2_read_models','Registro congelado, backtesting semanal y evidencia prospectiva.','none'],
+['Operación','ops','Estado operativo','betags_v1_read_operations','Estado informado por Supabase.','none'],
+['Economía','economicblock','Bankroll y riesgo económico','betags_v1_read_economic_block','Libro complementario · V11–V13 · cierres simulados y pagos declarados.','economic'],
+['Economía','economic','Rendimiento económico','betags_v1_read_economic_performance','Historial económico existente por bankroll. Solo lectura; pagos y moneda no conciliados.','economic'],
+['Economía','register','Registrar operación','betags_v1_read_economic_documents','Registro manual de operaciones ya realizadas o simuladas; no envía apuestas.','economic'],
+['Economía','settlement','Vista previa de liquidación','betags_v1_read_settlement_preview','Resultados deportivos vinculados. No cambia estados ni confirma pagos.','economic'],
+['Economía','documents','Documentar historial','betags_v1_read_economic_documents','Moneda, naturaleza y pagos declarados de apuestas existentes.','economic'],
+['Experimentos','league','Cuatro modelos','betags_v1_read_league_shadow','Cohorte común prospectiva desde activación.','none'],
+['Experimentos','shadow','Isotónica en sombra','betags_v1_read_cal_shadow','Registro prospectivo de la calibración congelada.','none'],
+['Automatización','bots','BETAGS Bot Studio','betags_v16_read_bots','Reglas privadas versionadas · investigación sin envíos.','none'],
+['Automatización','prospective','Evaluación prospectiva V17C','betags_v17c_read','Simulación manual de reglas y registro de observaciones. Sin envíos.','none'],
+['Automatización','notifyaudit','Historial y canal Telegram','betags_v17_read_notification_audit','Evaluaciones guardadas y diagnóstico de Telegram anterior · sin envíos.','none'],
+['Mercado','oddsmonitor','Monitor de cuotas V15','betags_v1_read_odds_monitor_v15','Calidad temporal, cobertura y estado del sincronizador. Solo lectura.','none'],
+['Mercado','market','Market Benchmark','betags_v1_read_market_benchmark','Solo capturas originales vinculadas.','market'],
+['Mercado','later','Market Later','betags_v1_read_market_later','Capturas posteriores válidas; no son cuotas de cierre.','market'],
+['Histórico','mc','Monte Carlo histórico','betags_v1_read_mc_historical','Remuestreo pareado de semanas del test retrospectivo auditado.','none'],
+['Histórico','dc','Dixon-Coles','betags_v1_read_dc_lab','Comparación retrospectiva; no certifica disponibilidad histórica.','league'],
+['Histórico','cal','Calibration Lab','betags_v1_read_calibration_lab','Evaluación retrospectiva recalculada al consultar; no es el test congelado.','none']
+].map(([group,id,title,rpc,desc,filter])=>({group,id,title,rpc,desc,filter}));
+const sections=[
+ {id:'home',name:'Inicio',hint:'Resumen, continuidad y configuración',modules:['home','ops','continuity','v22leagues','notifyaudit']},
+ {id:'day',name:'Jornada',hint:'Calendario y datos de mercado',modules:['day','oddsmonitor','market','later']},
+ {id:'tracker',name:'Bitácora',hint:'Pronósticos originales y resultados',modules:['tracker']},
+ {id:'economicblock',name:'Economía',hint:'Registro, bankroll y liquidación documentada',modules:['economicblock','economic','register','settlement','documents']},
+ {id:'performance',name:'Laboratorio',hint:'Investigación separada de producción',modules:['performance','risk','v22models','league','shadow','mc','dc','cal','bots','prospective']}
+];
+const PRODUCTION_LEAGUES=Object.freeze({39:'Premier League',78:'Bundesliga',140:'LaLiga',61:'Ligue 1',135:'Serie A'});
+function isProductionFixture(r){const id=r?.league_id??r?.league?.id;return id!=null&&Object.hasOwn(PRODUCTION_LEAGUES,String(id));}
+
+const paths={home:'M3 10l9-7 9 7v10h-6v-7H9v7H3z',day:'M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4',performance:'M9 3h6 M10 3v6l-6 10h16L14 9V3 M7 15h10',tracker:'M5 3h14v18H5z M8 7h8 M8 11h8 M8 15h6',economicblock:'M3 6h18v14H3z M3 6l12-3v3 M16 12h5'};
