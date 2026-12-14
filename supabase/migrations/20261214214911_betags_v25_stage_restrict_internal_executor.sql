@@ -1,0 +1,1 @@
+revoke execute on function public.betags_v25_stage_user_alerts() from service_role; comment on function public.betags_v25_stage_user_alerts() is 'Postgres-only manual staging. Uses cached predictions and odds. Excludes legacy owner. No network, sender or cron.';
