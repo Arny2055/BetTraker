@@ -26,12 +26,14 @@ Deno.serve(async req=>{
   if(!user.ok)return reply({estado:'NO_AUTORIZADO'},401);
   let status:any;try{status=await rpc('betags_v25_dispatch_status',{},key,auth);}catch{return reply({estado:'NO_AUTORIZADO'},403);}
   if(body.action==='status'||!status.enabled)return reply({estado:status.enabled?'DISPONIBLE':'PAUSADO',status,football_calls:0,telegram_calls:0});
+  await rpc('betags_v25_dispatch_prepare',{});
   const a=await rpc('betags_v25_dispatch_claim',{});
   if(a.estado!=='CLAIMED')return reply({estado:a.estado,football_calls:0,telegram_calls:0});
   let state='CANCELLED',http:number|null=null,mid:number|null=null,chat:string|null=null,calls=0;
   try{
    const text=message(a);
    if(typeof a.chat_id!=='string'||!/^\d+$/.test(a.chat_id)||a.chat_id===owner||!Number.isSafeInteger(Number(a.chat_id))||Date.parse(a.expires_at)<=Date.now()+12000)throw Error('DESTINO_O_VIGENCIA');
+   if(await rpc('betags_v25_dispatch_recheck',{p_id:a.id,p_token:a.token})!==true||Date.parse(a.expires_at)<=Date.now()+12000)throw Error('RECHECK');
    state='UNCERTAIN';calls=1;
    const res=await fetch('https://api.telegram.org/bot'+bot+'/sendMessage',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:a.chat_id,text,protect_content:true,disable_notification:true}),signal:AbortSignal.timeout(10000),redirect:'error'});
    http=res.status;const j=await res.json();
