@@ -32,16 +32,32 @@ function setupRegistration(){
  if(!section||!toggle||!form)return false;
  const open=()=>{section.hidden=false;$('loginform').hidden=true;toggle.hidden=true};
  $('registerBack').onclick=()=>{section.hidden=true;$('loginform').hidden=false;toggle.hidden=false;};
- toggle.onclick=open;
+ toggle.onclick=()=>{open();$('signupForm').hidden=!!inviteToken;};
+ const signup=$('signupForm');
+ signup.onsubmit=async e=>{
+  e.preventDefault();
+  const email=$('signupEmail').value.trim(),password=$('signupPassword').value;
+  if(password!==$('signupConfirm').value||password.length<8||new TextEncoder().encode(password).length>72){showMsg('registerMsg','Las contraseñas deben coincidir, tener al menos 8 caracteres y no superar 72 bytes.',true);return;}
+  $('signupSave').disabled=true;showMsg('registerMsg','Enviando solicitud de registro…');
+  try{
+   const {base,key}=BETAGS_PROJECT;
+   const redirect=location.origin+location.pathname;
+   const j=await request(base+'/auth/v1/signup?redirect_to='+encodeURIComponent(redirect),{method:'POST',headers:{apikey:key,'Content-Type':'application/json'},body:JSON.stringify({email,password})},AbortSignal.timeout(20000));
+   if(j?.access_token)void revoke({base,key,token:j.access_token});
+   signup.reset();showMsg('registerMsg','Si el correo es elegible, recibirás las instrucciones de confirmación. Después, tu acceso estará sujeto a la autorización del administrador.');
+  }catch(err){const msg=String(err?.message||'');showMsg('registerMsg',/signup.*disabled|signups.*not allowed|registration.*disabled/i.test(msg)?'El registro directo está deshabilitado en Supabase. Solicita una invitación al administrador.':err.httpStatus===429?'Demasiadas solicitudes. Intenta más tarde.':'No se pudo completar el registro. Comprueba tus datos o solicita ayuda al administrador.',true);}
+  finally{$('signupPassword').value='';$('signupConfirm').value='';$('signupSave').disabled=false;}
+ };
+
  const hash=new URLSearchParams(location.hash.slice(1));
  const token=hash.get('access_token');const type=hash.get('type');
  if(type==='invite'&&token){
   history.replaceState(null,'',location.pathname+location.search);
-  open();inviteToken=token;
-  void (async()=>{try{const u=await request(BETAGS_PROJECT.base+'/auth/v1/user',{headers:{apikey:BETAGS_PROJECT.key,Authorization:'Bearer '+token}},AbortSignal.timeout(15000));if(!u?.email)throw Error('Invitación inválida');$('inviteEmail').value=u.email;form.hidden=false;}catch{inviteToken=null;showMsg('registerMsg','La invitación es inválida o expiró. Solicita otra al administrador.',true)}})();
+  open();inviteToken=token;signup.hidden=true;
+  void (async()=>{try{const u=await request(BETAGS_PROJECT.base+'/auth/v1/user',{headers:{apikey:BETAGS_PROJECT.key,Authorization:'Bearer '+token}},AbortSignal.timeout(15000));if(!u?.email)throw Error('Invitación inválida');$('inviteEmail').value=u.email;form.hidden=false;}catch{inviteToken=null;signup.hidden=false;showMsg('registerMsg','La invitación es inválida o expiró. Solicita otra al administrador.',true)}})();
  }
  form.onsubmit=async e=>{e.preventDefault();if(!inviteToken)return;const password=$('invitePassword').value;if(password.length<8||password!==$('inviteConfirm').value){showMsg('registerMsg','Las contraseñas deben coincidir y tener al menos ocho caracteres.',true);return;}const t=inviteToken;$('inviteSave').disabled=true;
- try{await request(BETAGS_PROJECT.base+'/auth/v1/user',{method:'PUT',headers:{apikey:BETAGS_PROJECT.key,Authorization:'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify({password})},AbortSignal.timeout(20000));inviteToken=null;form.hidden=true;void revoke({base:BETAGS_PROJECT.base,key:BETAGS_PROJECT.key,token:t});$('registerBack').click();showMsg('loginmsg','Contraseña creada. Inicia sesión con tu correo y contraseña; tu acceso depende de la autorización del administrador.');}
+ try{await request(BETAGS_PROJECT.base+'/auth/v1/user',{method:'PUT',headers:{apikey:BETAGS_PROJECT.key,Authorization:'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify({password})},AbortSignal.timeout(20000));inviteToken=null;form.hidden=true;signup.hidden=false;void revoke({base:BETAGS_PROJECT.base,key:BETAGS_PROJECT.key,token:t});$('registerBack').click();showMsg('loginmsg','Contraseña creada. Inicia sesión con tu correo y contraseña; tu acceso depende de la autorización del administrador.');}
  catch{showMsg('registerMsg','No se pudo establecer la contraseña. Comprueba que la invitación siga vigente.',true);}finally{$('invitePassword').value='';$('inviteConfirm').value='';$('inviteSave').disabled=false;}
  };
  return type==='invite'&&!!token;
