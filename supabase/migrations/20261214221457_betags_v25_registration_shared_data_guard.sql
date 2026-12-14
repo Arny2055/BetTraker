@@ -1,0 +1,1 @@
+create policy betags_v25_area1_approved_read on public.area1_preselector_publication as restrictive for select to authenticated using ((select public.betags_v25_login_access()->>'estado')='ACTIVO');
