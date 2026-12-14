@@ -12,6 +12,7 @@ const mods=[
 ['Economía','personal','Bitácora personal','betags_v23_read_scoped_ledger','Apuestas registradas en el bankroll principal.','ledger'],
 ['Automatización','telegram','Alertas Telegram','betags_v23_read_scoped_ledger','Seguimiento simulado de alertas confirmadas.','ledger'],
 ['Automatización','telegramPersonal','Mi Telegram · V25','betags_v25_read_personal_telegram','Estado de la vinculación privada y cola de alertas.','none'],
+['Automatización','adminUsers','Administración · V25','betags_v25_admin_users','Autorización provisional de cuentas verificadas.','none'],
 ['Economía','economicblock','Bankroll y riesgo económico','betags_v1_read_economic_block','Libro complementario · V11–V13 · cierres simulados y pagos declarados.','economic'],
 ['Economía','economic','Rendimiento económico','betags_v1_read_economic_performance','Historial económico existente por bankroll. Solo lectura; pagos y moneda no conciliados.','economic'],
 ['Economía','register','Registrar operación','betags_v1_read_economic_documents','Registro manual de operaciones ya realizadas o simuladas; no envía apuestas.','economic'],
@@ -33,7 +34,7 @@ mods.push({group:'Mercado',id:'scanner',title:'Escáner prepartido',rpc:null,des
 const sections=[
  {id:'day',name:'Inicio',hint:'Jornada y pronósticos',modules:['day','home','tracker']},
  {id:'scanner',name:'Escáner',hint:'Coincidencias y cuotas',modules:['scanner','oddsmonitor','market','later']},
- {id:'bots',name:'Bots',hint:'Reglas y Telegram',modules:['bots','prospective','telegram','telegramPersonal','notifyaudit']},
+ {id:'bots',name:'Bots',hint:'Reglas y Telegram',modules:['bots','prospective','telegram','telegramPersonal','adminUsers','notifyaudit']},
  {id:'v22models',name:'Análisis',hint:'Backtesting y laboratorio',modules:['v22models','performance','risk','league','shadow','mc','dc','cal','ops','continuity','v22leagues']},
  {id:'personal',name:'Bitácora',hint:'Registro y bankroll',modules:['personal','economicblock','economic','register','settlement','documents']}
 ];
