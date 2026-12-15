@@ -219,7 +219,23 @@ function renderV22Leagues(root,j){
  if(j.puede_administrar===true)for(const r of plan.filter(r=>r.transporte==='IMPORTACION_INICIAL_ENCOLABLE_CON_CONFIRMACION')){const b=el('button','Encolar '+r.nombre+' '+r.season,'btn secondary');b.type='button';b.onclick=()=>void v22Write(b,'betags_v22f1_queue_missing',{p_league:r.league_id,p_season:r.season,p_confirm:true},'¿Encolar esta temporada? Quedará pendiente de autorización. No se descargará ahora.');q.append(b);}
  root.append(panel('Plan de transporte',q));audit(root,j);
 }
+function v26CoveragePanel(){
+ const body=el('div'),button=el('button','Consultar backtesting bivariado por liga','btn secondary'),out=el('div');button.type='button';body.append(el('p','Temporada actual · Comparación cronológica · Sin promoción automática','muted'),button,out);
+ button.onclick=async()=>{const s=session,ticket=serial;if(!s)return;button.disabled=true;out.replaceChildren(el('p','Leyendo resultados guardados…','notice'));
+ try{const j=await rpc(s,'betags_v26_read_bivariate_coverage',{},AbortSignal.timeout(20000));if(session!==s||serial!==ticket||!out.isConnected)return;if(j?.estado!=='OK'||j.external_calls!==0||!Array.isArray(j.ligas))throw Error('Cobertura no conciliada');
+ const ls=j.ligas,summary=stats([['Competiciones catalogadas',ls.length],['Datos aptos actuales',ls.filter(x=>x.coverage==='HABILITADA_EXPERIMENTAL').length],['Backtesting disponible',ls.filter(x=>x.backtest).length],['Partidos comparables',ls.reduce((a,x)=>a+Number(x.backtest?.paired||0),0)]]);
+ const select=el('select'),detail=el('div'),lab=el('label','Detalle por liga');for(const l of ls){const o=el('option',l.nombre);o.value=String(l.league_id);select.append(o);}lab.append(select);
+ const coverage={HABILITADA_EXPERIMENTAL:'Datos aptos · previa experimental',SOLO_BACKTEST:'Solo histórico · no apto para previa',HISTORICO_NO_ADMITIDO:'Sin histórico admitido'};
+ const renderDetail=()=>{const l=ls.find(x=>String(x.league_id)===select.value);detail.replaceChildren();if(!l)return;const r=l.backtest;detail.append(el('p',l.nombre+' · '+l.season+' · '+(coverage[l.coverage]||l.coverage),'notice'));if(!r){detail.append(el('p','No hay backtesting guardado.'));return;}detail.append(el('p',r.history+' resultados · '+r.paired+' comparables · '+r.invalid+' inválidos · '+r.positive_cov+' con dependencia positiva. '+(r.paired<50?'Muestra insuficiente.':'Exploratorio, no validación prospectiva.')+' '+(l.matches_current_capture?'Captura coincidente.':'Histórico de una captura anterior.'),'muted'));
+ detail.append(table((r.metrics||[]).map(x=>({modelo:x.model,mercado:x.market,n:x.n,brier:x.brier,logloss:x.logloss})),['modelo','mercado','n','brier','logloss']));
+ const selections=['Local','Empate','Visitante','Over 2.5','Under 2.5','BTTS Sí','BTTS No'];detail.append(panel('Siete selecciones · Brier, Log Loss y calibración media',table((r.selections||[]).map(x=>({modelo:x.model,seleccion:selections[x.i-1],n:x.n,brier:x.brier,logloss:x.logloss,prob_media:x.mean_p,frecuencia_real:x.actual})),['modelo','seleccion','n','brier','logloss','prob_media','frecuencia_real'])));};
+ select.onchange=renderDetail;out.replaceChildren(summary,el('p','Reconstrucción retrospectiva con resultados anteriores por al menos 30 h; no acredita la captura histórica de cada dato. Sin cuotas, beneficio ni selección AUTO.','notice'),table(ls.map(l=>({liga:l.nombre,temporada:l.season,estado:coverage[l.coverage]||l.coverage,historico:l.backtest?.history??l.history,comparables:l.backtest?.paired??null,dependencia_positiva:l.backtest?.positive_cov??null})),['liga','temporada','estado','historico','comparables','dependencia_positiva']),lab,detail);renderDetail();
+ }catch(e){if(session===s&&serial===ticket&&out.isConnected)out.replaceChildren(el('p',e.message||'No disponible','notice error'));}finally{button.disabled=false;}
+ };return panel('Poisson bivariado V26 · Cobertura y backtesting',body);
+}
+
 function renderV22Models(root,j){
+ root.append(v26CoveragePanel());
  const m=j.monitor||{},o=m.monitor_observacion||{},r=j.ultimo_backtest_ok||{},p=m.ultimo_informe?.prospectivo||{};
  root.append(stats([['Aspirantes congelados',(j.aspirantes||[]).length],['Observaciones',o.observaciones],['Liquidadas',o.liquidadas_conciliadas],['Informes',m.informes],['Observación',o.vigente_efectivo?'Habilitada':'No vigente'],['Reevaluación',m.vigente_efectivo?'Habilitada':'No vigente']]));
  root.append(el('p','Modelos experimentales. No se sustituyen los pronósticos actuales ni se demuestra rentabilidad. Último backtesting semanal guardado: '+mexDate(r.evaluated_at)+'. Puede diferir del catálogo de datos actual.','notice'));
