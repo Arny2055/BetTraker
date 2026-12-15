@@ -1,0 +1,5 @@
+# V55 · Auditoría estricta emparejada
+- GEO y ADAPTIVE, 1X2/OU25/BTTS, por liga y fechas; pares originales sin banderas temporales, hashes conciliados y resultados posteriores. No se utiliza cuota para seleccionar modelos.
+- Bloques por día sin superposición: 50% base, 20% diagnóstico de calibración, 15% validación, 15% prueba, sobre días únicos. Son bloques de diagnóstico, no entrenamiento/recalibración ni prueba walk-forward de candidatos reconstruidos. Brier, Log Loss, RPS (solo 1X2) y ECE en diez bins. Para 1X2 ECE agrupa las tres clases.
+- Base GEO conservada: con menos de 200 pares o 40 de validación/test no se autoriza ninguna promoción. Aun con cobertura sigue pendiente prueba prospectiva independiente. No altera AUTO, radar, cron ni bots.
+- Verificación producción 2026-09-16 – 2026-12-15: 50 pares 1X2, 7 validación, 2 prueba; muestra insuficiente; ocho filas de métricas. SQL preflight y migración probados para las tres familias, separación cronológica, ACL y validación de entrada. Prueba UI Node.
