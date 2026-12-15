@@ -912,7 +912,12 @@ function telegram(card,r,isUpcoming=false){const e=r.evidence||r;const h=e.home_
  team(card,r.home_team,r.home_logo);team(card,r.away_team,r.away_logo);
  card.append(el('p',radarReasons[r.motivo]||String(r.motivo||'Pendiente').replaceAll('_',' '),'muted'));
  if(r.calendar_updated_at)card.append(el('small','Calendario: '+mexDate(r.calendar_updated_at),'muted'));
- if(fresh){card.append(stats([['Probabilidad',botPct(r.probabilidad)],['Cuota',botNum(r.cuota)],['EV',botPct(r.ev)],['Confianza',botConfidence(r).label]]));if(valid){confidenceDetail(card,r);telegram(card,r,true);}}
+ if(fresh){const archived=r.cuota_archivada_visual?.solo_informativa===true&&r.cuota==null?r.cuota_archivada_visual:null;
+ const historical=r.confianza_visual&&!r.confianza?botConfidence({confianza:r.confianza_visual}):null;
+ card.append(stats([['Probabilidad',botPct(r.probabilidad)],[archived?'Cuota archivada':'Cuota',botNum(archived?archived.cuota:r.cuota)],['EV',botPct(r.ev)],[historical?'Confianza histórica':'Confianza',historical?historical.label:botConfidence(r).label]]));
+ if(archived)card.append(el('small','Última cuota del mismo horario: '+mexDate(archived.captured_at)+' · solo informativa; no válida para nuevas alertas.','muted'));
+ if(historical)card.append(el('small','Confianza del backtesting por mercado y modelo; no equivale a probabilidad de acierto.','muted'));
+ if(valid){confidenceDetail(card,r);telegram(card,r,true);}}
  else card.append(el('small','Cuota, probabilidad y confianza sin validar; no es una coincidencia confirmada.','muted'));
  return card;}
  function renderRadar(){body.append(el('p','Radar de 72 h · encuentros de ligas activas. Solo los confirmados cumplen los controles vigentes; el envío a Telegram conserva su ventana original.','notice'));
