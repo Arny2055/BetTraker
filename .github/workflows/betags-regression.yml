@@ -1,0 +1,31 @@
+name: BETAGS regression checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Syntax
+        run: |
+          node --check assets/v24/app-shell-v55.js
+          node --check sw.js
+      - name: Regression and contracts
+        run: |
+          node tests/v50_advanced_rules_ui.cjs
+          node tests/v51_market_unit.cjs
+          node tests/v52_windows_period_unit.cjs
+          node tests/betags-v53-navigation.test.cjs
+          node tests/v54_card_batch_unit.cjs
+          node tests/v55_model_audit_unit.cjs
