@@ -235,7 +235,7 @@ function v26CoveragePanel(){
 }
 
 function renderV22Models(root,j){
- root.append(v26CoveragePanel());
+ root.append(v26CoveragePanel());root.append(v27Geo10Coverage());
  const m=j.monitor||{},o=m.monitor_observacion||{},r=j.ultimo_backtest_ok||{},p=m.ultimo_informe?.prospectivo||{};
  root.append(stats([['Aspirantes congelados',(j.aspirantes||[]).length],['Observaciones',o.observaciones],['Liquidadas',o.liquidadas_conciliadas],['Informes',m.informes],['Observación',o.vigente_efectivo?'Habilitada':'No vigente'],['Reevaluación',m.vigente_efectivo?'Habilitada':'No vigente']]));
  root.append(el('p','Modelos experimentales. No se sustituyen los pronósticos actuales ni se demuestra rentabilidad. Último backtesting semanal guardado: '+mexDate(r.evaluated_at)+'. Puede diferir del catálogo de datos actual.','notice'));
@@ -311,6 +311,23 @@ function proDraft(m,j,models,model,market,key,q,now=Date.now()){
  return {row:{id:j.prediction.prediction_id,fixture_id:Number(m.id),league_id:Number(m.r.league_id??m.r.league?.id),home_team:m.home,away_team:m.away,kickoff:m.kickoff,confianzas:j.confianzas},models,choice:{model:model.modelo,market,selection:key,odds:validQuote?.odds??null,book:validQuote?.bookmaker_name??null,quoteAt:validQuote?j.captura.provider_updated_at:null}};
 }
 
+function v27Geo10Panel(m,j,dialog){
+ const body=el('div'),btn=el('button','Calcular GEO10','btn secondary'),out=el('div');btn.type='button';body.append(el('p','Solo los últimos 10 partidos en casa del local y los últimos 10 fuera del visitante, temporada actual. Sin respaldo de otras temporadas.','muted'),btn,out);
+ btn.onclick=async()=>{const s=session,ticket=serial;if(!s||!dialog.open)return;btn.disabled=true;out.replaceChildren(el('p','Calculando GEO10…','notice'));try{const z=await rpc(s,'betags_v27_read_geo10',{p_fixture_id:Number(m.id),p_kickoff:m.kickoff},AbortSignal.timeout(20000));if(session!==s||serial!==ticket||!dialog.open||!out.isConnected)return;
+ if(z?.estado!=='PREVIA_EXPERIMENTAL'){out.replaceChildren(el('p',String(z?.estado||'NO_DISPONIBLE').replaceAll('_',' ')+(z?.home_pj!=null?' · Local '+z.home_pj+'/10 · Visitante '+z.away_pj+'/10':''),'notice'));return;}
+ const valid=p=>Array.isArray(p)&&p.length===7&&p.every(isProb)&&Math.abs(p[0]+p[1]+p[2]-1)<1e-8&&Math.abs(p[3]+p[4]-1)<1e-8&&Math.abs(p[5]+p[6]-1)<1e-8;
+ if(String(z.fixture_id)!==String(m.id)||Date.parse(z.kickoff)!==Date.parse(m.kickoff)||z.home_pj!==10||z.away_pj!==10||z.external_calls!==0||!valid(z.probabilidades)||!valid(z.geo_full?.probabilidades))throw Error('Datos no conciliados');
+ const num=x=>Number.isFinite(x)?x.toFixed(3):'—';out.replaceChildren(el('p','Temporada '+z.season+' · 10/10 por condición','notice'),el('p','GF/GC local: '+num(z.home_gf)+' / '+num(z.home_gc)+' · GF/GC visitante: '+num(z.away_gf)+' / '+num(z.away_gc)),el('p','Goles esperados GEO10: '+num(z.lambda_home)+' – '+num(z.lambda_away)),el('p','GEO temporada completa: '+z.home_all_pj+' partidos local / '+z.away_all_pj+' visitante · medias '+num(z.geo_full.lambda_ind_home)+' – '+num(z.geo_full.lambda_ind_away),'muted'),table(cardSelections.map((v,i)=>({mercado:v[2],geo10:(100*z.probabilidades[i]).toFixed(2)+'%',geo_temporada:(100*z.geo_full.probabilidades[i]).toFixed(2)+'%'})),['mercado','geo10','geo_temporada']),el('p','Experimental. No registrado, no usado en AUTO ni bots.','notice'));
+ }catch(e){if(session===s&&serial===ticket&&out.isConnected)out.replaceChildren(el('p',e.message||'No disponible','notice error'));}finally{btn.disabled=false;}};return panel('Poisson geométrico GEO10',body);
+}
+function v27Geo10Coverage(){
+ const body=el('div'),btn=el('button','Consultar backtesting GEO10','btn secondary'),out=el('div');btn.type='button';body.append(el('p','Comparación pareada contra GEO de temporada completa; cada equipo debe tener 10 resultados previos en su condición.','muted'),btn,out);
+ btn.onclick=async()=>{const s=session,ticket=serial;if(!s)return;btn.disabled=true;out.replaceChildren(el('p','Leyendo resultados guardados…','notice'));try{const j=await rpc(s,'betags_v27_read_geo10_coverage',{},AbortSignal.timeout(20000));if(session!==s||serial!==ticket||!out.isConnected)return;if(j?.estado!=='OK'||j.external_calls!==0||!Array.isArray(j.ligas))throw Error('Datos no conciliados');
+ const ls=j.ligas,sel=el('select'),detail=el('div'),label=el('label','Detalle por liga');for(const l of ls){const o=el('option',l.nombre);o.value=String(l.league_id);sel.append(o);}label.append(sel);const draw=()=>{const l=ls.find(x=>String(x.league_id)===sel.value);detail.replaceChildren();if(!l)return;const r=l.backtest;if(!r){detail.append(el('p','Sin histórico admitido para backtesting.'));return;}detail.append(el('p','Temporada '+l.season+' · '+r.paired+' comparables · '+r.different_window+' con ventana diferente · '+r.invalid+' inválidos. '+(r.paired<50?'Muestra insuficiente.':'Exploratorio.')+' '+(l.matches_current_capture?'Captura coincidente.':'Captura anterior.'),'notice'));detail.append(table(r.metrics||[],['model','market','n','brier','logloss']));const names=['Local','Empate','Visitante','Over 2.5','Under 2.5','BTTS Sí','BTTS No'];detail.append(table((r.selections||[]).map(x=>({...x,seleccion:names[x.i-1]})),['model','seleccion','n','brier','logloss','mean_p','actual']));};sel.onchange=draw;
+ out.replaceChildren(stats([['Ligas catalogadas',ls.length],['Backtests',ls.filter(x=>x.backtest).length],['Comparables',ls.reduce((a,x)=>a+Number(x.backtest?.paired||0),0)],['Ventana distinta',ls.reduce((a,x)=>a+Number(x.backtest?.different_window||0),0)]]),table(ls.map(l=>({liga:l.nombre,temporada:l.season,estado:l.coverage,historico:l.backtest?.history??l.history,comparables:l.backtest?.paired??null,ventana_distinta:l.backtest?.different_window??null})),['liga','temporada','estado','historico','comparables','ventana_distinta']),label,detail,el('p','Reconstrucción retrospectiva con corte de 30 h; no acredita capturas históricas individuales. Sin promoción automática.','notice'));draw();
+ }catch(e){if(session===s&&serial===ticket&&out.isConnected)out.replaceChildren(el('p',e.message||'No disponible','notice error'));}finally{btn.disabled=false;}};return panel('GEO10 · Backtesting por liga',body);
+}
+
 function v26BivariatePanel(m,j,dialog){
  const b=el('div'),btn=el('button','Calcular Poisson bivariado','btn secondary'),out=el('div');btn.type='button';b.append(el('p','Modelo experimental · GF/GC local en casa y visitante fuera · solo temporada actual. No se registra ni modifica el modelo automático.','muted'),btn,out);
  btn.onclick=async()=>{const s=session,ticket=serial;if(!s||!dialog.open)return;btn.disabled=true;out.replaceChildren(el('p','Calculando con el histórico almacenado…','notice'));
@@ -334,7 +351,7 @@ function fixtureAnalysis(m){
  try{const j=await rpc(s,'betags_v18c_read_fixture_card',{p_fixture_id:Number(m.id),p_kickoff:m.kickoff},AbortSignal.timeout(20000));
  if(session!==s||ticket!==serial||n!==seq||!d.open||!out.isConnected)return;
  if(j?.estado!=='OK_TARJETA'||j.version!=='BETAGS_V18C'||j.external_calls!==0||String(j.fixture_id)!==String(m.id)||Date.parse(j.kickoff)!==Date.parse(m.kickoff)||!Number.isFinite(Date.parse(j.evaluado_en))||!Array.isArray(j.cuotas))throw Error('Datos no conciliados. Actualiza el calendario.');
- renderFixtureAnalysis(out,j,m,d);v24FixtureTabs(out,j);out.append(v26BivariatePanel(m,j,d));
+ renderFixtureAnalysis(out,j,m,d);v24FixtureTabs(out,j);out.append(v26BivariatePanel(m,j,d));out.append(v27Geo10Panel(m,j,d));
  }catch(e){if(session===s&&ticket===serial&&n===seq&&d.open&&out.isConnected)out.replaceChildren(el('p',e.message||'Consulta fallida','notice error'))}
  finally{if(n===seq)refresh.disabled=false}
  }
