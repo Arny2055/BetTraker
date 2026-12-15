@@ -915,13 +915,23 @@ function telegram(card,r,isUpcoming=false){const e=r.evidence||r;const h=e.home_
  if(fresh){const archived=r.cuota_archivada_visual?.solo_informativa===true&&r.cuota==null?r.cuota_archivada_visual:null;
  const historical=r.confianza_visual&&!r.confianza?botConfidence({confianza:r.confianza_visual}):null;
  const v=r.probabilidad_visual,visual=r.probabilidad==null&&v?.solo_informativa===true&&['REGISTRADO','PREVIA_NO_REGISTRADA'].includes(v.estado)&&typeof v.probabilidad==='number'&&Number.isFinite(v.probabilidad)&&v.probabilidad>=0&&v.probabilidad<=1?v:null;
- card.append(stats([[visual?.estado==='PREVIA_NO_REGISTRADA'?'Probabilidad previa':'Probabilidad',botPct(visual?visual.probabilidad:r.probabilidad)],[archived?'Cuota archivada':'Cuota',botNum(archived?archived.cuota:r.cuota)],['EV',botPct(r.ev)],[historical?'Confianza histórica':'Confianza',historical?historical.label:botConfidence(r).label]]));
+ const prob=visual?visual.probabilidad:r.probabilidad,quote=archived?archived.cuota:r.cuota;
+ const finite=(x,lo,hi)=>x!==null&&x!==undefined&&x!==''&&Number.isFinite(Number(x))&&Number(x)>=lo&&Number(x)<=hi;
+ const hasP=finite(prob,0,1),hasQ=finite(quote,1.000000001,1000);
+ const evv=r.ev_visual,informative=r.ev==null&&evv?.solo_informativa===true&&hasP&&hasQ&&finite(evv.ev,-1,999)&&Math.abs(Number(evv.probabilidad)-Number(prob))<1e-10&&Math.abs(Number(evv.cuota)-Number(quote))<1e-10&&Math.abs(Number(evv.ev)-(Number(prob)*Number(quote)-1))<1e-9;
+ const ev=informative?evv.ev:r.ev,hasEV=finite(ev,-1,999)&&hasP&&hasQ&&Math.abs(Number(ev)-(Number(prob)*Number(quote)-1))<1e-8;
+ const cf=historical||botConfidence(r);
+ const metrics=stats([[visual?.estado==='PREVIA_NO_REGISTRADA'?'Probabilidad previa':'Probabilidad',hasP?botPct(prob):'Pendiente'],[archived?'Cuota archivada':'Cuota',hasQ?botNum(quote):'Pendiente'],[informative?'EV informativo':'EV',hasEV?(Number(ev)>0?'+':'')+botPct(ev):'No calculable'],[historical?'Confianza histórica':'Confianza',cf.label]]);
+ const nums=metrics.querySelectorAll('.stat b');if(hasP)nums[0].style.color='var(--accent)';if(hasEV)botTone(nums[2],ev);if(cf.valid)nums[3].style.color='var(--warning)';card.append(metrics);
+ if(informative)card.append(el('small','EV calculado con la probabilidad y cuota mostradas; solo informativo, no habilita alertas.','muted'));
+ if(!hasQ)card.append(el('small','No hay cuota compatible del operador y mercado configurados; EV no calculable.','muted'));
+ if(hasP&&hasQ&&!hasEV)card.append(el('small','EV pendiente de conciliación.','muted'));
  if(visual)card.append(el('small',(visual.estado==='REGISTRADO'?'Modelo registrado':'Vista previa no registrada')+' · '+(botModelNames[visual.modelo]||visual.modelo)+' · solo informativa; no genera alertas.','muted'));
  else if(r.probabilidad==null)card.append(el('small','Probabilidad pendiente de datos conciliados.','muted'));
  if(archived)card.append(el('small','Última cuota del mismo horario: '+mexDate(archived.captured_at)+' · solo informativa; no válida para nuevas alertas.','muted'));
  if(historical)card.append(el('small','Confianza del backtesting por mercado y modelo; no equivale a probabilidad de acierto.','muted'));
  if(valid){confidenceDetail(card,r);telegram(card,r,true);}}
- else card.append(el('small','Cuota, probabilidad y confianza sin validar; no es una coincidencia confirmada.','muted'));
+ else {card.append(stats([['Probabilidad','Sin validar'],['Cuota','Sin validar'],['EV','No calculable'],['Confianza','Sin validar']]));card.append(el('small','Datos pendientes de conciliación; no es una coincidencia confirmada.','muted'));}
  return card;}
  function renderRadar(){body.append(el('p','Radar de 72 h · encuentros de ligas activas. Solo los confirmados cumplen los controles vigentes; el envío a Telegram conserva su ventana original.','notice'));
  if(b.paused)body.append(el('p','Bot pausado: no se enviarán alertas.','notice'));
