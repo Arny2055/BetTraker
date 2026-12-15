@@ -1,0 +1,10 @@
+create table public.betags_v26_bivariate_backtest_runs(league_id bigint not null, season integer not null, evaluated_at timestamptz not null default clock_timestamp(),source_hash text not null, result jsonb not null, primary key(league_id,season,source_hash),check(jsonb_typeof(result)='object'));
+alter table public.betags_v26_bivariate_backtest_runs enable row level security;
+revoke all on public.betags_v26_bivariate_backtest_runs from public,anon,authenticated,service_role;
+create function public.betags_v26_read_bivariate_coverage() returns jsonb language plpgsql stable security definer set search_path='' as $$
+begin
+ if auth.uid() is null or not exists(select 1 from public.betags_v1_readers where user_id=auth.uid()) then raise exception 'No autorizado' using errcode='42501';end if;
+ return jsonb_build_object('estado','OK','external_calls',0,'ligas',coalesce((select jsonb_agg(jsonb_build_object('league_id',l.league_id,'nombre',l.nombre,'season',l.temporada_actual,'coverage',case when m.apta_datos_actuales and m.source_fetched_at<=statement_timestamp() and m.ft>=60 then 'HABILITADA_EXPERIMENTAL' when m.apta_backtest then 'SOLO_BACKTEST' else 'HISTORICO_NO_ADMITIDO' end,'history',coalesce(m.ft,0),'source_fetched_at',m.source_fetched_at,'backtest',r.result,'evaluated_at',r.evaluated_at,'matches_current_capture',r.source_hash=m.source_hash) order by l.nombre) from public.betags_v22a_leagues l left join public.betags_v22b_manifest m on m.league_id=l.league_id and m.season=l.temporada_actual left join lateral(select b.* from public.betags_v26_bivariate_backtest_runs b where b.league_id=l.league_id and b.season=l.temporada_actual order by b.evaluated_at desc limit 1)r on true),'[]'::jsonb));
+end $$;
+revoke all on function public.betags_v26_read_bivariate_coverage() from public,anon,authenticated,service_role;
+grant execute on function public.betags_v26_read_bivariate_coverage() to authenticated;
