@@ -914,7 +914,10 @@ function telegram(card,r,isUpcoming=false){const e=r.evidence||r;const h=e.home_
  if(r.calendar_updated_at)card.append(el('small','Calendario: '+mexDate(r.calendar_updated_at),'muted'));
  if(fresh){const archived=r.cuota_archivada_visual?.solo_informativa===true&&r.cuota==null?r.cuota_archivada_visual:null;
  const historical=r.confianza_visual&&!r.confianza?botConfidence({confianza:r.confianza_visual}):null;
- card.append(stats([['Probabilidad',botPct(r.probabilidad)],[archived?'Cuota archivada':'Cuota',botNum(archived?archived.cuota:r.cuota)],['EV',botPct(r.ev)],[historical?'Confianza histórica':'Confianza',historical?historical.label:botConfidence(r).label]]));
+ const v=r.probabilidad_visual,visual=r.probabilidad==null&&v?.solo_informativa===true&&['REGISTRADO','PREVIA_NO_REGISTRADA'].includes(v.estado)&&typeof v.probabilidad==='number'&&Number.isFinite(v.probabilidad)&&v.probabilidad>=0&&v.probabilidad<=1?v:null;
+ card.append(stats([[visual?.estado==='PREVIA_NO_REGISTRADA'?'Probabilidad previa':'Probabilidad',botPct(visual?visual.probabilidad:r.probabilidad)],[archived?'Cuota archivada':'Cuota',botNum(archived?archived.cuota:r.cuota)],['EV',botPct(r.ev)],[historical?'Confianza histórica':'Confianza',historical?historical.label:botConfidence(r).label]]));
+ if(visual)card.append(el('small',(visual.estado==='REGISTRADO'?'Modelo registrado':'Vista previa no registrada')+' · '+(botModelNames[visual.modelo]||visual.modelo)+' · solo informativa; no genera alertas.','muted'));
+ else if(r.probabilidad==null)card.append(el('small','Probabilidad pendiente de datos conciliados.','muted'));
  if(archived)card.append(el('small','Última cuota del mismo horario: '+mexDate(archived.captured_at)+' · solo informativa; no válida para nuevas alertas.','muted'));
  if(historical)card.append(el('small','Confianza del backtesting por mercado y modelo; no equivale a probabilidad de acierto.','muted'));
  if(valid){confidenceDetail(card,r);telegram(card,r,true);}}
