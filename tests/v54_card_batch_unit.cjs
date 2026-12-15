@@ -1,0 +1,14 @@
+'use strict';
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),path=require('node:path');
+const src=fs.readFileSync(path.resolve(__dirname,'../assets/v24/app-shell-v54.js'),'utf8');new vm.Script(src);
+const fn=src.slice(src.indexOf('function v54RenderCardSummary('),src.indexOf('function renderDay('));
+const c={console,Date,Map,Number,Math,Array,String};vm.createContext(c);
+vm.runInContext(`const el=(tag,t,cls)=>({tag,t,cls,children:[],append(...nodes){this.children.push(...nodes)},replaceChildren(...nodes){this.children=nodes}}),isProb=p=>typeof p==='number'&&p>=0&&p<=1,percent=p=>(p*100).toFixed(1)+'%',dec=x=>x.toFixed(2),v24ConfidenceText=()=> '60/100',v24ConfidenceEntry=()=>null,proQuoteFresh=()=>false,mexDate=x=>x,durationMinutes=x=>x+' min',cardSelections=[['1X2','LOCAL','Local'],['1X2','EMPATE','Empate'],['1X2','VISITANTE','Visitante'],['OU25','OVER_25','Over 2.5'],['OU25','UNDER_25','Under 2.5'],['BTTS','BTTS_SI','BTTS Sí'],['BTTS','BTTS_NO','BTTS No']];`+fn,c);
+const m={id:42,kickoff:'2026-12-15T00:00:00Z'},z={estado:'OK_TARJETA',version:'BETAGS_V18C',external_calls:0,fixture_id:42,kickoff:m.kickoff,prediction:{modelos:[{modelo:'GEO',estado:'REGISTRADO',probabilidades:[.5,.2,.3,.6,.4,.55,.45]}]},cuotas:[{market:'1X2',selection:'LOCAL',odds:2.2,bookmaker_name:'A',bookmaker_id:1},{market:'1X2',selection:'LOCAL',odds:1.8,bookmaker_name:'B',bookmaker_id:2}],captura:{captured_at:'2026-12-14T14:00:00Z',edad_min:30}};
+const render=vm.runInContext('v54RenderCardSummary',c),mk=vm.runInContext('()=>el("div")',c),texts=n=>[n.t,...n.children.flatMap(texts)].filter(Boolean),n=mk();
+render(n,z,m);let t=texts(n);assert(t.includes('GEO registrado · mejores cuotas archivadas/no vigentes'));assert(t.includes('50.0%'));assert(t.includes('2.20'));assert(t.includes('+10.0%'));assert(t.includes('A · Conf. 60/100'));assert(!t.includes('B · Conf. 60/100'));assert(t.includes('Captura 2026-12-14T14:00:00Z · 30 min'));
+render(n,{...z,prediction:null,geo_preview:null},m);t=texts(n);assert(t.includes('Modelo no disponible · mejores cuotas archivadas/no vigentes'));assert(!t.includes('+10.0%'));assert(t.includes('2.20'));
+render(n,{...z,fixture_id:99},m);assert.deepEqual(texts(n),['Datos no conciliados. Consulta el análisis.']);
+render(n,{...z,cuotas:[],prediction:null},m);assert.deepEqual(texts(n),['Modelo no disponible · sin cuotas admitidas']);
+assert(src.includes("const size=12"));assert(src.includes("betags_v54_read_card_batch"));assert(src.includes("batchController?.abort()"));
+console.log('V54 card batch rendering, missing data, highest price, EV and identity: PASS');

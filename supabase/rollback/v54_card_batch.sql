@@ -1,0 +1,1 @@
+DROP FUNCTION IF EXISTS public.betags_v54_read_card_batch(jsonb);
