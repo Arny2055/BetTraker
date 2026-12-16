@@ -1,2 +1,0 @@
-# Automated regression checks
-Read-only GitHub Actions workflow on main pushes, PRs and manual dispatch. Runs local syntax and V50–V55 unit/contract tests without Supabase credentials, external football API calls or alerts. GitHub Pages currently publishes directly from main; this workflow reports checks but does not gate publication. Database migration tests remain separately executed in Supabase. Authenticated mobile browser testing and external Telegram end-to-end still require their own integration scenarios.
