@@ -1,0 +1,16 @@
+# BETAGS V59 — ventanas operativas por bot
+
+## Prompt de ingeniería
+Actúa como ingeniero senior de software, arquitecto Supabase/PostgreSQL, desarrollador web full-stack y especialista en análisis deportivo, estadística y estrategias. Implementa una política temporal única, configurable por revisión del bot: búsqueda continua de 24 horas hasta cinco minutos antes del kickoff o evaluación fija a 1, 3, 6, 12 o 24 horas del kickoff. Respeta las reglas de probabilidad, cuota, EV, favorito, confianza, mercado, ligas y estadísticas. Reevalúa sin marcar incumplimientos temporales como definitivos. Conserva revisiones, historial, permisos y presupuestos. Usa solo datos almacenados y los ciclos autorizados de ingesta, no dupliques alertas, revalida reglas y vigencia antes de cualquier envío. Gestiona partidos reprogramados, cancelados, iniciados, datos ausentes o incoherentes. Verifica los límites, compatibilidad con reglas anteriores, integridad del radar y cron. Implementa y prueba sin crear apuestas, pronósticos o alertas manuales.
+
+## Contrato
+`window_mode` por revisión: `CONTINUOUS`, `H1`, `H3`, `H6`, `H12`, `H24` o `LEGACY` (también si no existe la clave).
+- Continua: lead >5 min y <=24 h. Fija: lead > objetivo menos 5 min y <= objetivo. El margen es posterior al instante objetivo para no anticipar el envío. Los envíos exigen margen de seguridad adicional.
+- Cron existente cada minuto con slots de minuto para modos nuevos. Modo anterior conserva slot de 30 min y radar 3–48 h/alerta 3 h.
+- Selección por revisión. Los bots existentes no se actualizan automáticamente; los bots nuevos proponen continua.
+- Radar visual 72 h separado de ventana operativa. Se conservan controles de identidad, frescura, modelo registrado, instantánea más reciente admitida, confianza y filtros estadísticos. No aumenta llamadas al proveedor. La disponibilidad y antigüedad de cuotas siguen dependiendo de la ingesta existente.
+- Telegram principal: el vencimiento es el mínimo de las reglas que integran el borrador; se verifica la revisión, estado, filtros, datos, duplicados y margen antes de reclamar. El transporte `smart-responder` v41 amplía únicamente la envolvente de seguridad BOT_AUTO a 5 min–24 h, manteniendo JWT y el mínimo de 15 min para las demás clases. El SQL valida el tiempo específico; nunca despachar por la envolvente sola.
+- Telegram personal: se adaptan stage/claim/recheck, manteniendo el control deshabilitado si estaba deshabilitado; no se habilitan usuarios o presupuestos.
+- Backtesting estricto de horario fijo: corte al instante elegido. Modos ampliados conservan corte propio. NO es replay minuto a minuto de la continua; tampoco simula la gracia de 5 minutos del horario fijo. Se requiere desarrollo adicional para replay sin fuga temporal.
+- Pruebas: límites exactos, validación de configuraciones y reglas existentes, preview y radar con seis revisiones pausadas temporales revertidas, constructor de caché CONTINUOUS/H1, comprobación de cron, permisos internos, sintaxis JS, consulta de candidatos sin enviar. Las pruebas no hacen solicitudes de API-Football ni envíos.
+- Si se requiere rollback, la SQL de rollback solo es segura antes de guardar revisiones explícitas; no borra historial. Restaurar además el frontend y el límite BOT_AUTO original de la Edge Function si corresponde.
