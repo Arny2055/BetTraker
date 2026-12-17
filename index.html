@@ -148,7 +148,7 @@ try{await fetch(url+'/auth/v1/logout?scope=local',{method:'POST',headers:{apikey
 }
 return
 }
-app.innerHTML='<section id=signin><em>BETAGS · ACCESO PERSONAL</em><h2>Mis bots</h2><form id=credentials><label>Correo electrónico<input id=email type=email required autocomplete=email autocapitalize=none></label><div id=loginFields><label>Contraseña<input id=password type=password required autocomplete=current-password></label><button class=on type=submit>Entrar</button><button style="margin-top:10px" type=submit value=register>Crear cuenta</button></div></form><p id=notice role=status></p><button id=help>Crear o recuperar contraseña</button><div hidden id=recovery><p>Solicita un solo enlace. En Mail, copia el enlace original sin abrirlo. Pégalo abajo para elegir una contraseña.</p><button id=sendRecovery>Solicitar enlace</button><form id=checkRecovery><label>Enlace del correo<input type=text id=proof required autocomplete=off autocapitalize=none autocorrect=off spellcheck=false placeholder="Pega el enlace aquí" style="-webkit-text-security:disc"></label><button>Continuar</button></form><p id=recoveryNote role=status></p><button id=backLogin>Volver a Entrar</button></div></section>'
+app.innerHTML='<section id=signin><em>BETAGS · ACCESO PERSONAL</em><h2>Mis bots</h2><form id=credentials><label>Correo electrónico<input id=email type=email required autocomplete=email autocapitalize=none></label><div id=loginFields><label>Contraseña<input id=password type=password required autocomplete=current-password></label><button class=on type=submit>Entrar</button><button style="margin-top:10px" type=submit value=register>Crear cuenta</button><small>Cuenta nueva · Usa tu propio correo y una contraseña de al menos 8 caracteres. Entras sin confirmar el correo.</small></div></form><p id=notice role=status></p><button id=help>Crear o recuperar contraseña</button><div hidden id=recovery><p>Si ya tienes BETAGS abierto con tu sesión, ve a Mi cuenta → Establecer contraseña. También puedes solicitar un enlace. En Mail, mantén pulsado el botón del último correo, elige Copiar enlace y pégalo aquí sin abrirlo.</p><button id=sendRecovery>Solicitar enlace</button><form id=checkRecovery><label>Enlace del correo<input type=text id=proof required autocomplete=off autocapitalize=none autocorrect=off spellcheck=false placeholder="Pega el enlace aquí" style="-webkit-text-security:disc"></label><button>Continuar</button></form><p id=recoveryNote role=status></p><button id=backLogin>Volver a Entrar</button></div></section>'
 const email=$('email'),password=$('password'),notice=$('notice'),buttons=$('signin').querySelectorAll('button')
 let busy=false
 async function login(mode){
@@ -177,11 +177,20 @@ data=await authPost('verify',{type:'email',token_hash:link.searchParams.get('tok
 }else{
 const register=mode==='register'
 if(register&&password.value.length<8)throw Error('Para crear una cuenta usa al menos 8 caracteres.')
-data=await authPost(register?'signup':'token?grant_type=password',{email:address,password:password.value})
-if(register&&!data.access_token){
-note.textContent='Si tu cuenta es nueva, copia el enlace de confirmación sin abrirlo y pégalo en Crear o recuperar contraseña. Si ya tienes cuenta, pulsa Entrar.'
-return
+const credentials={email:address,password:password.value}
+if(register){
+if(new TextEncoder().encode(password.value).length>72)throw Error('Usa una contraseña más corta, de hasta 72 bytes.')
+const response=await fetch(url+'/functions/v1/scanner-register',{method:'POST',headers:{apikey:key,'Content-Type':'application/json'},body:JSON.stringify(credentials)})
+if(!response.ok){
+const reason=(await response.json().catch(()=>({}))).code
+if(response.status===429)throw Error('Demasiados registros. Inténtalo más tarde.')
+if(reason==='weak')throw Error('Elige una contraseña más segura.')
+if(response.status>=500)throw Error('Registro no disponible por el momento. Inténtalo más tarde.')
+throw Error('No se pudo crear la cuenta. Revisa el correo. Si ya tienes cuenta, pulsa Entrar o Crear o recuperar contraseña.')
 }
+note.textContent='Cuenta creada. Entrando…'
+}
+data=await authPost('token?grant_type=password',credentials)
 }
 if(!note.isConnected)return
 if(!data.access_token||!data.user?.email_confirmed_at||address!==data.user.email.toLowerCase())throw Error('Revisa el correo de tu cuenta.')
@@ -469,7 +478,7 @@ async function openAccount(){
 $('tabs').style.display='flex'
 if(session)await ensureSession()
 accountPage()
-if(!session)$('help').onclick()
+if(!session&&(callback.has('error')||callback.has('error_code')||new URLSearchParams(location.search).has('recuperar')))$('help').onclick()
 }
 async function startApp(){
 const direct=new URLSearchParams(location.search).has('cuenta')
