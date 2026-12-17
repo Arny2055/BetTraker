@@ -182,6 +182,37 @@ return
 }
 await render('bots')
 }
+function ownerReset(){
+version++;tab='account';reviewing=null
+$('tabs').style.display='flex'
+$('msg').textContent=''
+app.innerHTML='<section><em>BETAGS · PROPIETARIO</em><h2>Nueva contraseña</h2><p>En tu chat privado con <a style="color:#5bf2c6" href="https://t.me/BetAGS_Pro_bot?start=clave" target="_blank" rel="noopener noreferrer">@BetAGS_Pro_bot</a>, envía <strong>/recuperar</strong>. Si ya tienes el código, úsalo aquí. Vence en 10 minutos.</p><form id=ownerReset><label>Código de Telegram<input name=proof required autocomplete=off autocapitalize=none spellcheck=false placeholder="Pega tu código" style="-webkit-text-security:disc"></label><label>Nueva contraseña<input type=password name=pw autocomplete=new-password minlength=8 required placeholder="Mínimo 8 caracteres"></label><label>Repite la contraseña<input type=password name=again autocomplete=new-password required></label><button class=on>Guardar contraseña</button></form><p id=resetNote role=status></p><button id=returnLogin>Volver a BETAGS</button></section>'
+const form=$('ownerReset'),note=$('resetNote'),back=$('returnLogin')
+back.onclick=()=>{history.replaceState(null,'',location.pathname);accountPage()}
+form.onsubmit=async event=>{
+event.preventDefault()
+const proof=form.elements.proof.value.trim().toLowerCase(),password=form.elements.pw.value
+const send=form.querySelector('button')
+if(send.disabled)return
+if(!/^[0-9a-f]{32}$/.test(proof)){note.textContent='Copia el código completo del chat de Telegram.';return}
+if(password!==form.elements.again.value){note.textContent='Las contraseñas no coinciden.';return}
+if(password.length<8||new TextEncoder().encode(password).length>72||password===proof){note.textContent='Usa una contraseña distinta del código, de 8 caracteres o más y hasta 72 bytes.';return}
+send.disabled=true;back.disabled=true;note.textContent='Guardando…'
+try{
+const response=await fetch(url+'/functions/v1/scanner-owner-reset',{method:'POST',headers:{apikey:key,'Content-Type':'application/json'},body:JSON.stringify({proof,password})})
+const result=await response.json()
+if(!response.ok||result.code!=='saved'){
+if(result.code==='renew')throw Error('No se guardó. Pide otro código con /recuperar y elige una contraseña diferente.')
+if(result.code==='invalid')throw Error('Código incorrecto, usado o vencido. Revisa el último código o envía /recuperar de nuevo.')
+throw Error('No se pudo verificar la solicitud. Inténtalo de nuevo.')
+}
+form.reset();form.hidden=true
+history.replaceState(null,'',location.pathname)
+note.textContent='Contraseña guardada. Entra con tu correo de BETAGS y tu nueva contraseña.'
+back.textContent=session?'Mi cuenta':'Entrar'
+}catch(e){note.textContent=e.message}finally{send.disabled=false;back.disabled=false}
+}
+}
 function accountPage(){
 version++;tab='account';reviewing=null
 $('games').className=$('bots').className='';$('msg').textContent=''
@@ -196,7 +227,7 @@ try{await fetch(url+'/auth/v1/logout?scope=local',{method:'POST',headers:{apikey
 }
 return
 }
-app.innerHTML='<section id=signin><em>BETAGS · ACCESO PERSONAL</em><h2>Mis bots</h2><button hidden id=githubLogin type=button style="margin-bottom:12px">Continuar con GitHub</button><form id=credentials><label>Correo electrónico<input id=email type=email required autocomplete=email autocapitalize=none></label><div id=loginFields><label>Contraseña<input id=password type=password required autocomplete=current-password></label><button class=on type=submit>Entrar</button><button style="margin-top:10px" type=submit value=register>Crear cuenta</button><small>Cuenta nueva · Usa tu propio correo y una contraseña de al menos 8 caracteres. Entras sin confirmar el correo.</small></div></form><p id=notice role=status></p><button id=help>Crear o recuperar contraseña</button><div hidden id=recovery><p>Si tienes una pestaña con sesión abierta, usa Mi cuenta → Establecer contraseña en esa pestaña.</p><p>Si no, escribe tu correo y solicita un enlace. En el último correo, mantén pulsado el botón de recuperación y elige Copiar enlace. Pégalo abajo sin abrirlo. No lo compartas.</p><button id=sendRecovery>Solicitar enlace</button><form id=checkRecovery><label>Enlace del correo<input type=text id=proof required autocomplete=off autocapitalize=none autocorrect=off spellcheck=false placeholder="Pega el enlace aquí" style="-webkit-text-security:disc"></label><button>Continuar</button></form><p id=recoveryNote role=status></p><button id=backLogin>Volver a Entrar</button></div></section>'
+app.innerHTML='<section id=signin><em>BETAGS · ACCESO PERSONAL</em><h2>Mis bots</h2><button hidden id=githubLogin type=button style="margin-bottom:12px">Continuar con GitHub</button><form id=credentials><label>Correo electrónico<input id=email type=email required autocomplete=email autocapitalize=none></label><div id=loginFields><label>Contraseña<input id=password type=password required autocomplete=current-password></label><button class=on type=submit>Entrar</button><button style="margin-top:10px" type=submit value=register>Crear cuenta</button><small>Cuenta nueva · Usa tu propio correo y una contraseña de al menos 8 caracteres. Entras sin confirmar el correo.</small></div></form><p id=notice role=status></p><button id=help>Crear o recuperar contraseña</button><div hidden id=recovery><button type=button id=ownerHelp>Propietario · Recuperar con Telegram</button><p>Si tienes una pestaña con sesión abierta, usa Mi cuenta → Establecer contraseña en esa pestaña.</p><p>Si no, escribe tu correo y solicita un enlace. En el último correo, mantén pulsado el botón de recuperación y elige Copiar enlace. Pégalo abajo sin abrirlo. No lo compartas.</p><button id=sendRecovery>Solicitar enlace</button><form id=checkRecovery><label>Enlace del correo<input type=text id=proof required autocomplete=off autocapitalize=none autocorrect=off spellcheck=false placeholder="Pega el enlace aquí" style="-webkit-text-security:disc"></label><button>Continuar</button></form><p id=recoveryNote role=status></p><button id=backLogin>Volver a Entrar</button></div></section>'
 const email=$('email'),password=$('password'),notice=$('notice'),buttons=$('signin').querySelectorAll('button')
 let busy=false
 async function login(mode){
@@ -254,6 +285,7 @@ $('proof').value=''
 notice.textContent=''
 $('recoveryNote').textContent=''
 }
+$('ownerHelp').onclick=ownerReset
 $('help').onclick=()=>recoveryView(true)
 $('backLogin').onclick=()=>recoveryView(false)
 $('sendRecovery').onclick=()=>login('send')
@@ -557,6 +589,7 @@ $('msg').textContent='Acceso verificado. Escribe tu nueva contraseña y pulsa Es
 finally{callback.delete('access_token');callback.delete('refresh_token')}
 return
 }
+if(params.has('clave'))return ownerReset()
 if(direct||params.has('recuperar'))return openAccount()
 return render()
 }
