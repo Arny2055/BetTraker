@@ -25,34 +25,115 @@
 #btForm button{width:100%}.btDates input{padding:9px 4px}
 #btReport h2,#btReport h3{overflow-wrap:anywhere}
 @media(min-width:560px){#reviewNav{grid-template-columns:repeat(4,minmax(0,1fr))}}
+#signin{max-width:490px;margin:22px auto}#signin button{width:100%}#signin form{margin:17px 0}#signin input{font-size:16px}#notice{color:#69e8cc;overflow-wrap:anywhere}
 </style>
-<header><strong>BET<b>AGS</b>　<em>SCANNER</em></strong><em>ACCESO DIRECTO</em></header>
+<header><strong>BET<b>AGS</b>　<em>SCANNER</em></strong><button id=account>Entrar</button></header>
 <nav hidden id=tabs style="display:none"><button id=games>Partidos</button><button id=bots>Bots</button><button id=refresh>Actualizar</button></nav><p role=status id=msg></p><main id=app></main><footer>Hora de Aguascalientes · Simulación con stake fijo por bot · +18</footer>
 <script type=module>
 const $=s=>document.getElementById(s),app=$('app'),key='sb_publishable_UrdIPeKXpOlKJkXkWDSy1Q_2P5Ui44c',url='https://djvjhtkvghxnwlmaldiz.supabase.co',zone='America/Mexico_City'
 const labels={'1':'Local','X':'Empate','2':'Visitante',O:'Over 2.5',U:'Under 2.5',Y:'BTTS Sí',N:'BTTS No'},markets=['1','X','2','O','U','Y','N']
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const time=d=>new Date(d).toLocaleTimeString('es-MX',{timeZone:zone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}),date=d=>new Date(d).toLocaleDateString('sv-SE',{timeZone:zone}),fmt=x=>Number(x).toFixed(2),signed=x=>'<span class="'+(x<0?'neg':'pos')+'">'+(x>0?'+':'')+fmt(x)+'</span>'
-function browserKey(){
-try{
-const k='betags:scanner:v1'
-let id=localStorage.getItem(k)
-if(!/^[a-f0-9]{64}$/.test(id)){
-id=Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('')
-localStorage.setItem(k,id)
+const sessionKey='betags.user.v1'
+let session=null,renewal=null,sendAfter=0
+try{session=JSON.parse(sessionStorage.getItem(sessionKey)||'null')}catch{}
+function saveAccount(data){
+session={access_token:data.access_token,refresh_token:data.refresh_token,expires_at:data.expires_at||Date.now()/1000+data.expires_in,email:data.user.email}
+try{sessionStorage.setItem(sessionKey,JSON.stringify(session))}catch{}
+$('account').textContent='Mi cuenta'
 }
-return id
-}catch{return null}}
-const device=browserKey()
+function clearAccount(){
+session=null;reviewing=null
+try{sessionStorage.removeItem(sessionKey)}catch{}
+$('account').textContent='Entrar'
+}
+async function authPost(path,body){
+const res=await fetch(url+'/auth/v1/'+path,{method:'POST',headers:{apikey:key,'Content-Type':'application/json'},body:JSON.stringify(body)})
+const data=await res.json()
+if(!res.ok){
+if(res.status===429)throw Error('Límite de envíos alcanzado. Revisa el correo anterior o inténtalo más tarde.')
+if(path==='verify')throw Error('Enlace o código vencido o inválido. Solicita otro y cópialo sin abrirlo.')
+if(data.error_code==='email_address_not_authorized')throw Error('El servicio de correo aún no permite envíos a esta dirección.')
+throw Error(data.msg||data.message||'No se pudo iniciar sesión.')
+}
+return data
+}
+async function ensureSession(){
+if(!session)return false
+if(session.expires_at*1000>Date.now()+60000)return true
+if(!renewal){
+const current=session
+renewal=authPost('token?grant_type=refresh_token',{refresh_token:current.refresh_token}).then(data=>{
+if(session!==current)return false
+saveAccount(data);return true
+}).catch(()=>{if(session===current)clearAccount();return false}).finally(()=>{renewal=null})
+}
+return renewal
+}
+function accountPage(){
+version++;tab='account';reviewing=null
+$('games').className=$('bots').className='';$('msg').textContent=''
+if(session){
+app.innerHTML='<section><em>MI CUENTA</em><h3 style="overflow-wrap:anywhere">'+esc(session.email)+'</h3><div class=row><button class=on id=myBots>Mis bots</button><button id=logout>Cerrar sesión</button></div></section>'
+$('myBots').onclick=()=>render('bots')
+$('logout').onclick=async()=>{
+const token=session.access_token;clearAccount();accountPage()
+try{await fetch(url+'/auth/v1/logout?scope=local',{method:'POST',headers:{apikey:key,Authorization:'Bearer '+token}})}catch{}
+}
+return
+}
+app.innerHTML='<section id=signin><em>BETAGS · ACCESO PERSONAL</em><h2>Mis bots</h2><p>Entra o crea tu cuenta con tu correo. Tus bots y su historial estarán disponibles en cualquier dispositivo.</p><form id=sendLink><label>Correo electrónico<input id=email type=email required autocomplete=email autocapitalize=none></label><button class=on>Enviar enlace de acceso</button></form><p id=notice role=status></p><form id=verifyLink><label>En tu correo, copia el enlace de Supabase sin abrirlo y pégalo aquí. Si recibiste un código, ingrésalo junto con tu correo.<input id=proof type=password autocomplete=off required placeholder="Enlace o código"></label><button>Verificar y entrar</button></form><p><small>Usa solo el último mensaje que solicitaste. No compartas el enlace ni el código con nadie.</small></p></section>'
+const email=$('email'),proof=$('proof'),notice=$('notice'),buttons=$('signin').querySelectorAll('button')
+let busy=false
+async function login(send){
+if(busy)return
+busy=true;buttons.forEach(b=>b.disabled=true);notice.textContent='Un momento…'
+try{
+const address=email.value.trim().toLowerCase()
+if(send){
+if(Date.now()<sendAfter)throw Error('Espera un minuto para volver a enviar.')
+await authPost('otp?redirect_to='+encodeURIComponent('https://arny2055.github.io/BetTraker/'),{email:address,create_user:true})
+sendAfter=Date.now()+60000
+notice.textContent='Revisa tu bandeja y spam. Copia el enlace sin abrirlo y pégalo abajo.'
+return
+}
+let body,raw=proof.value.trim()
+if(/^\d{6,10}$/.test(raw)){
+if(!email.reportValidity())return
+body={type:'email',email:address,token:raw}
+}else{
+let u
+try{u=new URL(raw)}catch{}
+if(u?.origin!==url||u.pathname!=='/auth/v1/verify'||!['email','signup','magiclink'].includes(u.searchParams.get('type'))||!u.searchParams.get('token'))throw Error('Copia el enlace completo del correo de Supabase.')
+body={type:'email',token_hash:u.searchParams.get('token')}
+}
+proof.value=''
+const data=await authPost('verify',body)
+if(!notice.isConnected)return
+if(!data.access_token||!data.user?.email_confirmed_at||address&&address!==data.user.email.toLowerCase())throw Error('Verifica que el correo y el enlace sean de la misma cuenta.')
+saveAccount(data);await render('bots')
+}catch(e){notice.textContent=e.message}finally{buttons.forEach(b=>b.disabled=false);busy=false}
+}
+$('sendLink').onsubmit=e=>{e.preventDefault();login(true)}
+$('verifyLink').onsubmit=e=>{e.preventDefault();login(false)}
+}
+$('account').textContent=session?'Mi cuenta':'Entrar'
+$('account').onclick=accountPage
 if(location.hash)history.replaceState(null,'',location.pathname+location.search)
 let leagues=[],day=date(Date.now()),tab='games',version=0
 function error(e){$('msg').textContent=e.message||e}
 window.onunhandledrejection=e=>error(e.reason)
 async function request(path,data,method=data?'POST':'GET'){
 let headers={apikey:key,'Content-Type':'application/json'}
-if(device&&(path==='rest/v1/rpc/sc_remove_bot'||path==='rest/v1/rpc/sc_backtest'||/^rest\/v1\/sc_(bots|picks)/.test(path)))headers['x-betags-device']=device
+const privateData=path.startsWith('rest/v1/rpc/')||/^rest\/v1\/sc_(bots|picks)/.test(path)
+if(privateData){
+const owner=session?.email
+if(!await ensureSession()||session?.email!==owner){if(!session)accountPage();throw Error('Entra a tu cuenta para consultar tus bots.')}
+headers.Authorization='Bearer '+session.access_token
+}
 if(method==='PATCH'&&path.includes('select=stake,'))headers.Prefer='return=representation'
 let res=await fetch(url+'/'+path,{headers,method,body:data?JSON.stringify(data):undefined}),s=await res.text(),r=s?JSON.parse(s):null
+if(privateData&&res.status===401&&headers.Authorization==='Bearer '+session?.access_token){clearAccount();accountPage();throw Error('Sesión vencida. Vuelve a entrar.')}
 if(!res.ok)throw Error(r?.msg||r?.message||r?.error_description||'No se pudo conectar')
 return r}
 const api=(path,...a)=>request('rest/v1/sc_'+path,...a)
@@ -83,6 +164,7 @@ app.append(item)
 }
 }
 async function render(next=tab){
+if(next==='account'||(next==='bots'&&!session))return accountPage()
 
 const v=++version;tab=next;$('tabs').style.display='flex';$('msg').textContent='';app.textContent='Consultando…'
 for(let k of ['games','bots'])$(k).className=tab===k?'on':''
@@ -240,7 +322,7 @@ if(tab==='bots')$('msg').textContent='Bot eliminado. El historial se conservó e
 }catch(e){btn.disabled=false;btn.textContent='Eliminar bot';error(e)}
 }
 async function botList(v){
-if(!device){app.textContent='Activa el almacenamiento de este navegador para guardar tus bots.';return}
+if(!session)return accountPage()
 let bs=await api('bots?order=name'),all=[]
 for(let i=0;;i+=500){let page=await api('picks?select=bot,fid,market,price,book,prob,ev,created,profit,close_price,close_book,close_at,close_kick,clv_pct,sc_games(lid,home,away,kick,hg,ag,status)&order=created.desc,bot,fid,market&limit=500&offset='+i);all.push(...page);if(page.length<500)break}
 if(v!==version)return
@@ -249,7 +331,7 @@ const selected=bs.find(b=>b.id===reviewing.id)
 if(selected)return review(selected,all.filter(p=>p.bot===selected.id),reviewing.view)
 reviewing=null
 }
-app.innerHTML='<section><div class=row><h2>Mis bots</h2><button class=on id=add>+ Crear bot</button></div><small>Tus bots e historial están vinculados a este navegador. Si borras sus datos, perderás el acceso.<br>Cada bot usa su horario de revisión y las cuotas disponibles.</small></section>'
+app.innerHTML='<section><div class=row><h2>Mis bots</h2><button class=on id=add>+ Crear bot</button></div><small>Cuenta · '+esc(session.email)+'<br>Cada bot usa su horario de revisión y las cuotas disponibles.</small></section>'
 $('add').onclick=()=>edit({})
 for(let b of bs){
 let ps=all.filter(x=>x.bot===b.id),s=stats(ps,b.stake),el=document.createElement('article')
