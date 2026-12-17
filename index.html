@@ -1,6 +1,18 @@
 <!doctype html><html lang=es><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>BETAGS · Scanner</title>
 <style>
 *{box-sizing:border-box}body{background:radial-gradient(ellipse at top right,#10323c,transparent 540px),#080e17;color:#eff6ff;font:15px system-ui;margin:auto;max-width:900px;padding:20px 14px 80px;color-scheme:dark}header,nav,.row,summary{display:flex;align-items:center;justify-content:space-between;gap:9px;flex-wrap:wrap}header{margin:10px 0 30px;font-size:21px;letter-spacing:1px}b,em,.pos{color:#59f3c2}em{font-style:normal;font-size:12px;letter-spacing:2px}.neg,#msg{color:#ff9e92}section,article,details{padding:17px;border:1px solid #26364b;border-radius:18px;background:#101b2a;margin:14px 0}button,input,select{padding:11px;background:#19293e;color:inherit;border:1px solid #324761;border-radius:11px;font:inherit;min-width:0}button,summary{cursor:pointer;font-weight:650}button:hover,.on{background:#5bf2c6;color:#092322}nav button,.row>*{flex:1}h2{margin:8px 0 15px;font-size:22px}small,label,p{color:#a9bbcd;line-height:1.55}label{display:block;margin:9px 0}input:not([type=checkbox]),select{width:100%;display:block;margin:4px 0}input[type=checkbox]{accent-color:#58efcb;width:17px;height:17px;vertical-align:middle}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:0 10px;max-height:285px;overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px;text-align:right}td,th{padding:9px 2px;border-top:1px solid #28394d}th{font-size:12px;color:#97aec3}td:first-child,th:first-child{text-align:left}td small{display:block;font-size:10px;max-width:120px;margin-left:auto;overflow-wrap:anywhere}#msg{overflow-wrap:anywhere}button{font-size:14px}footer{text-align:center;color:#899db5;margin:30px 0;font-size:12px}
+.league{padding:0;overflow:hidden;margin:10px 0}
+.league>summary{padding:15px;flex-wrap:nowrap;list-style:none}
+.league>summary::-webkit-details-marker{display:none}
+.league>summary strong{flex:1;min-width:0;overflow-wrap:anywhere;font-size:16px}
+.league>summary small{display:block;font-weight:400;font-size:12px}
+.league>summary b{border-radius:12px;background:#123536;padding:5px 9px;font-size:12px;white-space:nowrap}
+.league>summary:after{content:'';width:7px;height:7px;border:solid #9eb7cb;border-width:0 2px 2px 0;transform:rotate(45deg);margin:0 4px 4px}
+.league[open]{border-color:#347e76}
+.league[open]>summary:after{transform:rotate(225deg);margin-top:7px}
+.league summary:focus-visible{outline:2px solid #59f3c2;outline-offset:-4px}
+.league article{margin:0;border:0;border-top:1px solid #28394d;border-radius:0;padding:15px;background:#0c1522}
+.league article>em{display:none}
 </style>
 <header><strong>BET<b>AGS</b>　<em>SCANNER</em></strong><em>ACCESO DIRECTO</em></header>
 <nav hidden id=tabs style="display:none"><button id=games>Partidos</button><button id=bots>Bots</button><button id=refresh>Actualizar</button></nav><p role=status id=msg></p><main id=app></main><footer>Hora de Aguascalientes · Simulación a 1 unidad por señal · +18</footer>
@@ -31,6 +43,32 @@ let res=await fetch(url+'/'+path,{headers,method,body:data?JSON.stringify(data):
 if(!res.ok)throw Error(r?.msg||r?.message||r?.error_description||'No se pudo conectar')
 return r}
 const api=(path,...a)=>request('rest/v1/sc_'+path,...a)
+const expanded=new Set()
+function leagueList(rows){
+const groups=new Map()
+for(const g of rows){
+if(!groups.has(g.lid))groups.set(g.lid,[])
+groups.get(g.lid).push(g)
+}
+const selectedDate=day
+for(const [id,matches] of groups){
+const league=leagues.find(l=>l.id===id)
+const key=selectedDate+'-'+id
+const item=document.createElement('details')
+item.className='league'
+item.innerHTML='<summary><strong><small>'+esc(league?.country)+'</small>'+esc(league?.name||'Liga '+id)+'</strong><b>'+matches.length+(matches.length===1?' partido':' partidos')+'</b></summary><div></div>'
+const list=item.lastElementChild
+function display(){
+if(!item.open){expanded.delete(key);return}
+expanded.add(key)
+if(!list.childElementCount)list.innerHTML=matches.map(card).join('')
+}
+item.open=expanded.has(key)
+if(item.open)display()
+item.addEventListener('toggle',display)
+app.append(item)
+}
+}
 async function render(next=tab){
 
 const v=++version;tab=next;$('tabs').style.display='flex';$('msg').textContent='';app.textContent='Consultando…'
@@ -41,7 +79,8 @@ if(tab==='games'){
 let start=day+'T06:00:00Z',end=new Date(Date.parse(start)+86400000).toISOString()
 let rows=await api('board?kick=gte.'+start+'&kick=lt.'+end+'&order=kick')
 if(v!==version)return
-app.innerHTML='<section><div class=row><input aria-label=Fecha type=date id=day value="'+day+'"><button id=today>Hoy</button></div><small>'+rows.length+' partidos · '+leagues.filter(l=>l.loaded).length+'/'+leagues.length+' ligas cargadas</small></section>'+ (rows.map(card).join('')||'<p>Sin partidos registrados en esta fecha.</p>')
+app.innerHTML='<section><div class=row><input aria-label=Fecha type=date id=day value="'+day+'"><button id=today>Hoy</button></div><small>'+rows.length+' partidos · '+leagues.filter(l=>l.loaded).length+'/'+leagues.length+' ligas cargadas</small></section>'+ (rows.length?'':'<p>Sin partidos registrados en esta fecha.</p>')
+leagueList(rows)
 $('day').onchange=e=>{if(e.target.value){day=e.target.value;render()}};$('today').onclick=()=>{day=date(Date.now());render()}
 }else await botList(v)
 }
