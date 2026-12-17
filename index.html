@@ -134,6 +134,44 @@ box.querySelector('button').onclick=()=>update()
 let expires=0
 update()
 }
+const githubFlow='betags.github.pkce.v1'
+function base64url(bytes){
+return btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'')
+}
+async function bindGithub(button,notice){
+try{
+const settings=await fetch(url+'/auth/v1/settings',{headers:{apikey:key},cache:'no-store'})
+if(!settings.ok||(await settings.json()).external?.github!==true||!button.isConnected)return
+button.hidden=false
+button.onclick=async()=>{
+button.disabled=true
+try{
+const verifier=base64url(crypto.getRandomValues(new Uint8Array(48)))
+const challenge=base64url(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier)))
+const query=new URLSearchParams({provider:'github',redirect_to:'https://arny2055.github.io/BetTraker/',code_challenge:challenge,code_challenge_method:'s256',scopes:'user:email'})
+sessionStorage.setItem(githubFlow,JSON.stringify({verifier,ts:Date.now()}))
+location.assign(url+'/auth/v1/authorize?'+query)
+}catch{button.disabled=false;notice.textContent='Habilita el almacenamiento de esta pestaña para entrar con GitHub.'}
+}
+}catch{/* Password sign-in stays available during provider outages. */}
+}
+async function githubReturn(params){
+history.replaceState(null,'',location.pathname)
+try{
+const pending=JSON.parse(sessionStorage.getItem(githubFlow)||'null')
+sessionStorage.removeItem(githubFlow)
+if(!pending?.verifier||Date.now()-pending.ts>900000||!params.get('code')||params.has('error')||callback.has('error'))throw Error()
+const data=await authPost('token?grant_type=pkce',{auth_code:params.get('code'),code_verifier:pending.verifier})
+if(!data.access_token||!data.refresh_token||!data.user?.email_confirmed_at||!data.user.email||!data.user.identities?.some(i=>i.provider==='github'))throw Error()
+if(session&&session.email!==data.user.email)throw Error()
+saveAccount(data)
+}catch{
+accountPage()
+$('msg').textContent='No se completó el acceso con GitHub. Vuelve a intentarlo desde la misma pestaña o usa tu correo.'
+return
+}
+await render('bots')
+}
 function accountPage(){
 version++;tab='account';reviewing=null
 $('games').className=$('bots').className='';$('msg').textContent=''
@@ -148,7 +186,7 @@ try{await fetch(url+'/auth/v1/logout?scope=local',{method:'POST',headers:{apikey
 }
 return
 }
-app.innerHTML='<section id=signin><em>BETAGS · ACCESO PERSONAL</em><h2>Mis bots</h2><form id=credentials><label>Correo electrónico<input id=email type=email required autocomplete=email autocapitalize=none></label><div id=loginFields><label>Contraseña<input id=password type=password required autocomplete=current-password></label><button class=on type=submit>Entrar</button><button style="margin-top:10px" type=submit value=register>Crear cuenta</button><small>Cuenta nueva · Usa tu propio correo y una contraseña de al menos 8 caracteres. Entras sin confirmar el correo.</small></div></form><p id=notice role=status></p><button id=help>Crear o recuperar contraseña</button><div hidden id=recovery><p>Si ya tienes BETAGS abierto con tu sesión, ve a Mi cuenta → Establecer contraseña. También puedes solicitar un enlace. En Mail, mantén pulsado el botón del último correo, elige Copiar enlace y pégalo aquí sin abrirlo.</p><button id=sendRecovery>Solicitar enlace</button><form id=checkRecovery><label>Enlace del correo<input type=text id=proof required autocomplete=off autocapitalize=none autocorrect=off spellcheck=false placeholder="Pega el enlace aquí" style="-webkit-text-security:disc"></label><button>Continuar</button></form><p id=recoveryNote role=status></p><button id=backLogin>Volver a Entrar</button></div></section>'
+app.innerHTML='<section id=signin><em>BETAGS · ACCESO PERSONAL</em><h2>Mis bots</h2><button hidden id=githubLogin type=button style="margin-bottom:12px">Continuar con GitHub</button><form id=credentials><label>Correo electrónico<input id=email type=email required autocomplete=email autocapitalize=none></label><div id=loginFields><label>Contraseña<input id=password type=password required autocomplete=current-password></label><button class=on type=submit>Entrar</button><button style="margin-top:10px" type=submit value=register>Crear cuenta</button><small>Cuenta nueva · Usa tu propio correo y una contraseña de al menos 8 caracteres. Entras sin confirmar el correo.</small></div></form><p id=notice role=status></p><button id=help>Crear o recuperar contraseña</button><div hidden id=recovery><p>Si ya tienes BETAGS abierto con tu sesión, ve a Mi cuenta → Establecer contraseña. También puedes solicitar un enlace. En Mail, mantén pulsado el botón del último correo, elige Copiar enlace y pégalo aquí sin abrirlo.</p><button id=sendRecovery>Solicitar enlace</button><form id=checkRecovery><label>Enlace del correo<input type=text id=proof required autocomplete=off autocapitalize=none autocorrect=off spellcheck=false placeholder="Pega el enlace aquí" style="-webkit-text-security:disc"></label><button>Continuar</button></form><p id=recoveryNote role=status></p><button id=backLogin>Volver a Entrar</button></div></section>'
 const email=$('email'),password=$('password'),notice=$('notice'),buttons=$('signin').querySelectorAll('button')
 let busy=false
 async function login(mode){
@@ -200,6 +238,7 @@ await render('bots')
 }catch(e){note.textContent=e.message}finally{buttons.forEach(b=>b.disabled=false);busy=false}
 }
 $('credentials').onsubmit=e=>{e.preventDefault();if(!$('recovery').hidden)return;login(e.submitter?.value==='register'?'register':'password')}
+bindGithub($('githubLogin'),notice)
 function recoveryView(open){
 $('recovery').hidden=!open
 $('loginFields').hidden=open
@@ -481,8 +520,11 @@ accountPage()
 if(!session&&(callback.has('error')||callback.has('error_code')||new URLSearchParams(location.search).has('recuperar')))$('help').onclick()
 }
 async function startApp(){
+const params=new URLSearchParams(location.search)
+if(params.has('code')||params.has('error'))return githubReturn(params)
 const direct=new URLSearchParams(location.search).has('cuenta')
 if(callback.has('error')||callback.has('error_code')){
+if(sessionStorage.getItem(githubFlow))return githubReturn(params)
 await openAccount()
 $('msg').textContent=session?'Tu sesión ya está abierta. Puedes establecer tu contraseña aquí.':'El enlace venció o ya se usó. Solicita uno nuevo y cópialo sin abrirlo.'
 return
