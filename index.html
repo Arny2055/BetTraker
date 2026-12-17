@@ -313,6 +313,10 @@ if(!res.ok)throw Error(r?.msg||r?.message||r?.error_description||'No se pudo con
 return r}
 const api=(path,...a)=>request('rest/v1/sc_'+path,...a)
 const expanded=new Set()
+const geoModel='geo_poisson_v1',forceModel='force_poisson_v1'
+const modelName=m=>m===forceModel?'Poisson de fuerzas':'Poisson geométrico'
+const modelOptions='<option value="geo_poisson_v1">Poisson geométrico</option><option value="force_poisson_v1">Poisson de fuerzas</option>'
+let boardModel=geoModel
 function leagueList(rows){
 const groups=new Map()
 for(const g of rows){
@@ -349,12 +353,15 @@ if(tab==='games'){
 let start=day+'T06:00:00Z',end=new Date(Date.parse(start)+86400000).toISOString()
 let rows=await api('board?kick=gte.'+start+'&kick=lt.'+end+'&order=kick')
 if(v!==version)return
-app.innerHTML='<section><div class=row><input aria-label=Fecha type=date id=day value="'+day+'"><button id=today>Hoy</button></div><small>'+rows.length+' partidos · '+leagues.filter(l=>l.loaded).length+'/'+leagues.length+' ligas cargadas</small></section>'+ (rows.length?'':'<p>Sin partidos registrados en esta fecha.</p>')
+app.innerHTML='<section><div class=row><input aria-label=Fecha type=date id=day value="'+day+'"><button id=today>Hoy</button></div><label>Modelo para esta vista<select id=boardModel>'+modelOptions+'</select></label><small>'+rows.length+' partidos · '+leagues.filter(l=>l.loaded).length+'/'+leagues.length+' ligas cargadas</small></section>'+ (rows.length?'':'<p>Sin partidos registrados en esta fecha.</p>')
+$('boardModel').value=boardModel
+$('boardModel').onchange=e=>{boardModel=e.target.value;app.querySelectorAll('details.league').forEach(x=>x.remove());leagueList(rows)}
 leagueList(rows)
 $('day').onchange=e=>{if(e.target.value){day=e.target.value;render()}};$('today').onclick=()=>{day=date(Date.now());render()}
 }else await botList(v)
 }
 function card(g){
+if(boardModel===forceModel)g={...g,x:g.force_home,y:g.force_away,probs:g.force_probs}
 let league=leagues.find(l=>l.id===g.lid),s='<article><em>'+esc(league?.country)+' · '+esc(league?.name)+'</em><h2>'+esc(g.home)+' '+(g.hg==null?'vs':g.hg+' – '+g.ag)+' '+esc(g.away)+'</h2><small>'+time(g.kick)+' · '+esc(g.status)+'</small>'
 if(g.status!=='NS')return s+'</article>'
 s+='<p>'+(g.probs?'λ '+fmt(g.x)+' / '+fmt(g.y)+' · Muestra en casa y fuera '+g.hn+' / '+g.an:'Sin muestra completa o inicio pendiente de confirmar')+'</p><table><tr><th>Selección</th><th>Prob.</th><th>Cuota · Casa</th><th>EV</th></tr>'
@@ -387,7 +394,7 @@ function pickCard(x,b){
 const g=x.sc_games,league=leagues.find(l=>l.id===g.lid)
 const result=x.profit==null?(upcoming(x)?'Próximo':'Pendiente de liquidación'):x.profit===0?'Anulada':(x.profit>0?'Ganada · ':'Perdida · ')+signed(x.profit*b.stake)+' '+b.stake_unit
 const score=g.hg!=null&&g.ag!=null?' '+g.hg+' – '+g.ag+' ':' vs '
-return '<article><small>'+esc(league?.name||'')+' · '+date(g.kick)+' · '+time(g.kick)+'</small><h3>'+esc(g.home)+score+esc(g.away)+'</h3><b>'+labels[x.market]+' @ '+fmt(x.price)+'</b> · '+esc(x.book)+'<p>Probabilidad '+fmt(x.prob*100)+'% · EV '+signed(x.ev)+'%</p><small>Señal del '+date(x.created)+' a las '+time(x.created)+'<br>'+closingLine(x)+'</small><p>'+result+'</p></article>'
+return '<article><small>'+esc(league?.name||'')+' · '+date(g.kick)+' · '+time(g.kick)+'</small><h3>'+esc(g.home)+score+esc(g.away)+'</h3><b>'+labels[x.market]+' @ '+fmt(x.price)+'</b> · '+esc(x.book)+'<p>Probabilidad '+fmt(x.prob*100)+'% · EV '+signed(x.ev)+'%</p><small>'+modelName(x.model)+' · Señal del '+date(x.created)+' a las '+time(x.created)+'<br>'+closingLine(x)+'</small><p>'+result+'</p></article>'
 }
 function profitPanel(b,ps){
 const area=$('detail')
@@ -422,7 +429,7 @@ return '<details style="margin-top:10px"><summary>Historial de cuotas · '+esc(x
 }
 function backtestResults(r,page){
 const unit=esc(r.unit),start=r.archive_start?date(r.archive_start)+' · '+time(r.archive_start):'Sin registros'
-const coverage='<section><em>COBERTURA</em><p>'+esc(r.house||'Mejor cuota disponible')+'</p><h3>'+r.covered+' de '+r.finished+' partidos finalizados</h3><p>Con al menos una cuota y probabilidad evaluables para este horario y mercado. La cobertura de horarios puede ser parcial.</p><small>Inicio del archivo seleccionado · '+start+'</small></section>'
+const coverage='<section><em>COBERTURA</em><p>'+modelName(r.model)+' · '+esc(r.house||'Mejor cuota disponible')+'</p><h3>'+r.covered+' de '+r.finished+' partidos finalizados</h3><p>Con al menos una cuota y probabilidad evaluables para este horario y mercado. La cobertura de horarios puede ser parcial.</p><small>Inicio del archivo seleccionado · '+start+'</small></section>'
 if(!r.total)return coverage+'<section>'+(r.covered?'Ninguna selección cumplió todos los filtros.':'Aún no hay partidos finalizados con datos compatibles en este periodo.')+'</section>'
 const info='<section><em>PROFIT SIMULADO</em><h2>'+signed(r.net)+' '+unit+'</h2><b>ROI '+signed(r.roi)+'%</b> · Acierto '+fmt(100*r.wins/r.total)+'%<p>'+r.total+(r.total===1?' señal':' señales')+' · Ganadas '+r.wins+' · Perdidas '+(r.total-r.wins)+'<br>Stake '+fmt(r.stake)+' '+unit+' · Total '+fmt(r.total*r.stake)+' '+unit+'</p><small>CLV medio (misma casa) '+(r.clv_n?signed(r.clv)+'% en '+r.clv_n+' señales':'sin referencias de cierre')+'</small></section>'
 const cards=r.rows.map(x=>'<article><small>'+date(x.kick)+' · '+time(x.kick)+'</small><h3>'+esc(x.home)+' '+x.hg+' – '+x.ag+' '+esc(x.away)+'</h3><b>'+labels[x.market]+' @ '+fmt(x.price)+'</b> · '+esc(x.book)+'<p>Probabilidad '+fmt(x.prob*100)+'% · EV '+signed(x.ev)+'%<br>Resultado '+signed(x.profit*r.stake)+' '+unit+(x.clv==null?'<br>Sin cierre de esta casa':'<br>Cierre @ '+fmt(x.close_price)+' · CLV '+signed(x.clv)+'%')+'</p><small>Señal simulada · '+date(x.observed)+' '+time(x.observed)+(x.slot?' · '+(x.slot/60)+' h antes':'')+'<br>Cuota capturada · '+date(x.seen)+' '+time(x.seen)+'</small>'+movementCard(x)+'</article>').join('')
@@ -430,7 +437,7 @@ return info+coverage+'<h3>Señales simuladas</h3>'+cards+(r.total>50?'<div class
 }
 function backtestPanel(b){
 const today=date(Date.now()),initial=date(Date.now()-29*86400000)
-$('detail').innerHTML='<section><em>BACKTESTING</em><p>Prueba las reglas actuales del bot con los partidos finalizados de las ligas elegidas, incluso si se jugaron antes de crearlo.</p><small>'+timing(b)+' · Stake '+fmt(b.stake)+' '+esc(b.stake_unit)+'</small><form id=btForm><label>Casa de apuestas<select name=house id=btHouse><option value="">Mejor cuota disponible</option></select></label><small id=houseNote>Consultando casas con historial…</small><div class=btDates><label>Desde<input type=date name=first_day required max="'+today+'" value="'+initial+'"></label><label>Hasta<input type=date name=last_day required max="'+today+'" value="'+today+'"></label></div><button class=on>Ejecutar backtesting</button></form><p><small>Fechas de inicio del partido en Aguascalientes. Se cuenta la primera señal válida por partido y selección. No envía alertas ni modifica el historial.</small></p></section><div id=btReport aria-live=polite></div>'
+$('detail').innerHTML='<section><em>BACKTESTING</em><p>Prueba las reglas actuales del bot con los partidos finalizados de las ligas elegidas, incluso si se jugaron antes de crearlo.</p><small>'+modelName(b.model)+' · '+timing(b)+' · Stake '+fmt(b.stake)+' '+esc(b.stake_unit)+'</small><form id=btForm><label>Casa de apuestas<select name=house id=btHouse><option value="">Mejor cuota disponible</option></select></label><small id=houseNote>Consultando casas con historial…</small><div class=btDates><label>Desde<input type=date name=first_day required max="'+today+'" value="'+initial+'"></label><label>Hasta<input type=date name=last_day required max="'+today+'" value="'+today+'"></label></div><button class=on>Ejecutar backtesting</button></form><p><small>Fechas de inicio del partido en Aguascalientes. Se cuenta la primera señal válida por partido y selección. No envía alertas ni modifica el historial.</small></p></section><div id=btReport aria-live=polite></div>'
 const form=$('btForm'),out=$('btReport'),houses=$('btHouse'),hint=$('houseNote')
 request('rest/v1/rpc/sc_bookmakers',{}).then(items=>{
 if(!houses.isConnected)return
@@ -475,7 +482,7 @@ return '<details class="league dayGroup"'+(open?' open':'')+'><summary><strong>'
 }
 function review(b,ps,view='next'){
 reviewing={id:b.id,view}
-app.innerHTML='<button id=returnBots>← Mis bots</button><section><em>'+(b.active?'ACTIVO':'EN PAUSA')+'</em><h2>'+esc(b.name)+'</h2><small>'+b.leagues.length+' ligas · '+b.markets.map(m=>labels[m]).join(' · ')+'</small><p>'+timing(b)+'</p></section><nav id=reviewNav><button data-view=past>Historial</button><button data-view=next>Próximos</button><button data-view=profit>Profit</button><button data-view=backtest>Backtesting</button></nav><div id=detail></div>'
+app.innerHTML='<button id=returnBots>← Mis bots</button><section><em>'+(b.active?'ACTIVO':'EN PAUSA')+'</em><h2>'+esc(b.name)+'</h2><small>'+b.leagues.length+' ligas · '+b.markets.map(m=>labels[m]).join(' · ')+'</small><p>'+modelName(b.model)+' · '+timing(b)+'</p></section><nav id=reviewNav><button data-view=past>Historial</button><button data-view=next>Próximos</button><button data-view=profit>Profit</button><button data-view=backtest>Backtesting</button></nav><div id=detail></div>'
 $('returnBots').onclick=()=>{reviewing=null;render('bots')}
 function show(which){
 reviewing.view=which
@@ -508,7 +515,7 @@ if(tab==='bots')$('msg').textContent='Bot eliminado. El historial se conservó e
 async function botList(v){
 if(!session)return accountPage()
 let bs=await api('bots?order=name'),all=[]
-for(let i=0;;i+=500){let page=await api('picks?select=bot,fid,market,price,book,prob,ev,created,profit,close_price,close_book,close_at,close_kick,clv_pct,sc_games(lid,home,away,kick,hg,ag,status)&order=created.desc,bot,fid,market&limit=500&offset='+i);all.push(...page);if(page.length<500)break}
+for(let i=0;;i+=500){let page=await api('picks?select=bot,fid,market,price,book,prob,ev,created,model:rules->>model,profit,close_price,close_book,close_at,close_kick,clv_pct,sc_games(lid,home,away,kick,hg,ag,status)&order=created.desc,bot,fid,market&limit=500&offset='+i);all.push(...page);if(page.length<500)break}
 if(v!==version)return
 if(reviewing){
 const selected=bs.find(b=>b.id===reviewing.id)
@@ -519,7 +526,7 @@ app.innerHTML='<section><div class=row><h2>Mis bots</h2><button class=on id=add>
 $('add').onclick=()=>edit({})
 for(let b of bs){
 let ps=all.filter(x=>x.bot===b.id),s=stats(ps,b.stake),el=document.createElement('article')
-el.innerHTML='<em>'+(b.active?'ACTIVO':'EN PAUSA')+' · '+b.leagues.length+' LIGAS</em><h2>'+esc(b.name)+'</h2><p>'+b.markets.map(m=>labels[m]).join(' · ')+'</p><p>'+timing(b)+'</p>Profit '+signed(s.profit)+' '+b.stake_unit+'　ROI '+s.roi+'<p>'+s.n+' liquidadas · '+s.pending+' pendientes · Stake '+fmt(b.stake)+' '+b.stake_unit+'</p>'+clvSummary(ps)+'<button class="reviewButton on">Revisar bot</button><div class=row><button>Editar</button><button>'+(b.active?'Pausar':'Activar')+'</button></div><button type=button class=removeBot>Eliminar bot</button>'
+el.innerHTML='<em>'+(b.active?'ACTIVO':'EN PAUSA')+' · '+b.leagues.length+' LIGAS</em><h2>'+esc(b.name)+'</h2><p>'+b.markets.map(m=>labels[m]).join(' · ')+'</p><p>'+modelName(b.model)+' · '+timing(b)+'</p>Profit '+signed(s.profit)+' '+b.stake_unit+'　ROI '+s.roi+'<p>'+s.n+' liquidadas · '+s.pending+' pendientes · Stake '+fmt(b.stake)+' '+b.stake_unit+'</p>'+clvSummary(ps)+'<button class="reviewButton on">Revisar bot</button><div class=row><button>Editar</button><button>'+(b.active?'Pausar':'Activar')+'</button></div><button type=button class=removeBot>Eliminar bot</button>'
 const [openBot,editBot,toggleBot,remove]=el.querySelectorAll('button')
 remove.onclick=()=>removeBot(b,remove)
 openBot.onclick=()=>review(b,ps)
@@ -546,10 +553,18 @@ changeTiming()
 }
 function edit(b){
 tab='edit';let checks=(k,arr)=>'<div class=grid>'+arr.map(([id,n])=>'<label><input type=checkbox name='+k+' value="'+id+'" '+(b[k]?.includes(id)?'checked':'')+'>'+esc(n)+'</label>').join('')+'</div>'
-app.innerHTML='<form id=editor><section><h2>'+(b.id?'Editar':'Crear')+' bot</h2><label>Nombre<input required name=name maxlength=70 value="'+esc(b.name)+'"></label><p>Selecciones</p>'+checks('markets',markets.map(m=>[m,labels[m]]))+
+app.innerHTML='<form id=editor><section><h2>'+(b.id?'Editar':'Crear')+' bot</h2><label>Nombre<input required name=name maxlength=70 value="'+esc(b.name)+'"></label><label>Modelo de goles<select name=model>'+modelOptions+'</select></label><small id=modelHelp></small><p>Selecciones</p>'+checks('markets',markets.map(m=>[m,labels[m]]))+
 [['p','Probabilidad (%)',55,100],['o','Cuota decimal',1.01,100],['e','EV (%)',0,1000]].map(([k,n,l,h])=>'<p>'+n+'</p><div class=row>'+['min','max'].map((x,i)=>'<label>'+(i?'Máximo':'Mínimo')+'<input required type=number step=any name='+k+x+' value="'+(b[k+x]??(i?h:l))+'"></label>').join('')+'</div>').join('')+
 '<label>Posición de cuota en cada mercado<select name=mode><option value=all>Todas, incluido el empate intermedio</option><option value=both>Ambas (menor y mayor)</option><option value=min>Solo la menor</option><option value=max>Solo la mayor</option></select></label><small>Se compara la mejor cuota de cada resultado dentro del mismo mercado.</small></section>'+timingControls(b,checks)+'<section><div class=row><h2>Ligas</h2><button type=button id=toggle>Todas / ninguna</button></div>'+checks('leagues',leagues.map(l=>[l.id,l.country+' · '+l.name+(l.loaded?'':' (pendiente)')]))+'</section><div class=row><button type=button id=cancel>Cancelar</button><button class=on>Guardar bot</button></div><p id=err></p></form>'
-let f=$('editor');bindTiming(f,b);f.elements.mode.value=b.mode||'all';$('cancel').onclick=()=>render('bots')
+let f=$('editor');bindTiming(f,b)
+const modelField=f.elements.model
+modelField.value=b.model||geoModel
+modelField.onchange=()=>{
+const rule=modelField.value===forceModel?'Ajusta el ataque y la defensa por el promedio de goles de la liga, separando local y visitante.':'Usa la media geométrica entre los goles anotados por cada equipo y los recibidos por su rival.'
+$('modelHelp').textContent=rule+(b.id&&modelField.value!==(b.model||geoModel)?' El cambio se aplica a las nuevas señales y al backtesting. Tu historial y el Profit acumulado se conservan.':'')
+}
+modelField.onchange()
+f.elements.mode.value=b.mode||'all';$('cancel').onclick=()=>render('bots')
 $('toggle').onclick=()=>{let a=[...f.querySelectorAll('[name=leagues]')],on=a.some(x=>!x.checked);a.forEach(x=>x.checked=on)}
 f.onsubmit=async e=>{e.preventDefault();let d=new FormData(f),o=Object.fromEntries(d);o.leagues=d.getAll('leagues').map(Number);o.markets=d.getAll('markets')
 o.scan_hours=o.scan_mode==='hours'?d.getAll('scan_hours').map(Number):[]
