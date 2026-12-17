@@ -34,6 +34,11 @@ function message(p:any){
   '🤖 <b>BETAGS</b> · '+html(p.bot)
  ].join('\n')
 }
+function finalMessage(p:any){
+ const headline=p.outcome==='won'?'✅ SEÑAL GANADORA':p.outcome==='lost'?'❌ SEÑAL PERDIDA':'⚪ SEÑAL ANULADA'
+ const score=p.outcome==='void'?'Sin ganancia ni pérdida':'🏁 Marcador final · <b>'+html(p.home)+' '+p.hg+' – '+p.ag+' '+html(p.away)+'</b>'
+ return message(p)+'\n\n<b>'+headline+'</b>\n'+score
+}
 Deno.serve(async req=>{
  const token=req.headers.get('x-scanner')
  if(!token||req.method!=='POST')return new Response('',{status:403})
@@ -42,7 +47,7 @@ Deno.serve(async req=>{
  if(error)throw Error('db')
  return data
  }
- let sent=0;
+ let sent=0,edited=0,blocked=false;
  try{
  await rpc('auth')
  if(!secret)return Response.json({configured:false})
@@ -57,10 +62,27 @@ Deno.serve(async req=>{
  r=await telegram('sendMessage',{chat_id:chat,text:message(p),parse_mode:"HTML",link_preview_options:{is_disabled:true}})
  }catch{await rpc('unknown',p.id);break}
  if(r.ok&&r.result?.message_id){await rpc('sent',p.id,r.result.message_id);sent++}
- else if(r.error_code===429||r.error_code>=500){await rpc('retry',p.id,0,r.parameters?.retry_after||60);break}
+ else if(r.error_code===429||r.error_code>=500){await rpc('retry',p.id,0,r.parameters?.retry_after||60);blocked=true;break}
  else{await rpc('failed',p.id);break}
  await new Promise(resolve=>setTimeout(resolve,1100))
  }
- return Response.json({ready:true,sent})
+ for(let i=0;!blocked&&i<15-sent;i++){
+ const p=await rpc('claim_result')
+ if(!p)break
+ if(!/^\d{1,16}$/.test(p.recipient)||!Number.isSafeInteger(p.mid)||p.mid<=0||!['won','lost','void'].includes(p.outcome)){
+ await rpc('edit_failed',p.id,p.mid);continue
+ }
+ let r
+ try{
+ r=await telegram('editMessageText',{chat_id:p.recipient,message_id:p.mid,text:finalMessage(p),parse_mode:'HTML',link_preview_options:{is_disabled:true}})
+ }catch{await rpc('edit_retry',p.id,p.mid,60);break}
+ if(r.ok||(r.error_code===400&&/message is not modified/i.test(r.description||''))){
+ await rpc('edited',p.id,p.mid);edited++
+ }else if(r.error_code===429||r.error_code>=500){
+ await rpc('edit_retry',p.id,p.mid,r.parameters?.retry_after||60);break
+ }else{await rpc('edit_failed',p.id,p.mid)}
+ await new Promise(resolve=>setTimeout(resolve,1100))
+ }
+ return Response.json({ready:true,sent,edited})
  }catch{return new Response('Unavailable',{status:403})}
 })
