@@ -362,7 +362,7 @@ for(let m of markets){let p=g.probs?.[m],q=g.prices?.[m],old=q&&Date.now()-Date.
 s+='<tr><td>'+labels[m]+'</td><td>'+(p==null?'—':fmt(p*100)+'%')+'</td><td>'+(q?fmt(q[0])+'<small>'+esc(q[1])+' · '+time(q[2])+(old?' · vencida':'')+'</small>':'—')+'</td><td>'+(q&&!old&&p!=null?signed((p*q[0]-1)*100)+'%':'—')+'</td></tr>'}
 return s+'</table><small>— Dato no disponible · Mejor cuota por selección</small></article>'}
 function validClose(x){
-return x.clv_pct!=null && x.profit!==0 && Date.parse(x.close_kick)===Date.parse(x.sc_games.kick) && !['CANC','ABD','AWD','WO'].includes(x.sc_games.status)
+return x.book===x.close_book && x.clv_pct!=null && x.profit!==0 && Date.parse(x.close_kick)===Date.parse(x.sc_games.kick) && !['CANC','ABD','AWD','WO'].includes(x.sc_games.status)
 }
 function closingLine(x){
 if(validClose(x))return 'Cierre aprox. @ '+fmt(x.close_price)+' · '+esc(x.close_book)+' · '+time(x.close_at)+' · CLV '+signed(+x.clv_pct)+'%'
@@ -371,7 +371,7 @@ return 'CLV · '+(x.profit===0?'Anulada':Date.parse(x.sc_games.kick)>Date.now()?
 function clvSummary(ps){
 const priced=ps.filter(validClose)
 const mean=priced.length?signed(priced.reduce((s,x)=>s+Number(x.clv_pct),0)/priced.length)+'%':'—'
-return '<p>CLV promedio '+mean+' · '+priced.length+' de '+ps.length+' señales</p><small>Mejor cuota de entrada frente a la mejor disponible a 5 min del inicio. La casa puede cambiar.</small>'
+return '<p>CLV promedio '+mean+' · '+priced.length+' de '+ps.length+' señales</p><small>Cuota de entrada frente al cierre de la misma casa, capturado en los últimos 5 minutos. Sin cierre comparable, la señal se excluye del promedio.</small>'
 }
 let reviewing=null
 function stats(ps,stake){
@@ -416,25 +416,34 @@ finally{fields.forEach(f=>f.disabled=false)}
 }
 preview()
 }
+function movementCard(x){
+if(!x.movement?.length)return ''
+return '<details style="margin-top:10px"><summary>Historial de cuotas · '+esc(x.book)+'</summary>'+x.movement.map(v=>'<p style="display:flex;justify-content:space-between;gap:10px"><span>'+(v.mins===5?'5 min':v.mins/60+' h')+' · '+date(v.at)+' '+time(v.at)+'</span><b>'+fmt(v.price)+'</b></p>').join('')+'</details>'
+}
 function backtestResults(r,page){
 const unit=esc(r.unit),start=r.archive_start?date(r.archive_start)+' · '+time(r.archive_start):'Sin registros'
-const coverage='<section><em>COBERTURA</em><h3>'+r.covered+' de '+r.finished+' partidos finalizados</h3><p>Con al menos una cuota y probabilidad evaluables para este horario y mercado. La cobertura de horarios puede ser parcial.</p><small>Primer registro de BETAGS · '+start+'</small></section>'
+const coverage='<section><em>COBERTURA</em><p>'+esc(r.house||'Mejor cuota disponible')+'</p><h3>'+r.covered+' de '+r.finished+' partidos finalizados</h3><p>Con al menos una cuota y probabilidad evaluables para este horario y mercado. La cobertura de horarios puede ser parcial.</p><small>Inicio del archivo seleccionado · '+start+'</small></section>'
 if(!r.total)return coverage+'<section>'+(r.covered?'Ninguna selección cumplió todos los filtros.':'Aún no hay partidos finalizados con datos compatibles en este periodo.')+'</section>'
-const info='<section><em>PROFIT SIMULADO</em><h2>'+signed(r.net)+' '+unit+'</h2><b>ROI '+signed(r.roi)+'%</b> · Acierto '+fmt(100*r.wins/r.total)+'%<p>'+r.total+(r.total===1?' señal':' señales')+' · Ganadas '+r.wins+' · Perdidas '+(r.total-r.wins)+'<br>Stake '+fmt(r.stake)+' '+unit+' · Total '+fmt(r.total*r.stake)+' '+unit+'</p><small>CLV medio '+(r.clv_n?signed(r.clv)+'% en '+r.clv_n+' señales':'sin referencias de cierre')+'</small></section>'
-const cards=r.rows.map(x=>'<article><small>'+date(x.kick)+' · '+time(x.kick)+'</small><h3>'+esc(x.home)+' '+x.hg+' – '+x.ag+' '+esc(x.away)+'</h3><b>'+labels[x.market]+' @ '+fmt(x.price)+'</b> · '+esc(x.book)+'<p>Probabilidad '+fmt(x.prob*100)+'% · EV '+signed(x.ev)+'%<br>Resultado '+signed(x.profit*r.stake)+' '+unit+(x.clv==null?'':' · CLV '+signed(x.clv)+'%')+'</p><small>Señal simulada · '+date(x.observed)+' '+time(x.observed)+(x.slot?' · '+(x.slot/60)+' h antes':'')+'<br>Cuota capturada · '+date(x.seen)+' '+time(x.seen)+'</small></article>').join('')
+const info='<section><em>PROFIT SIMULADO</em><h2>'+signed(r.net)+' '+unit+'</h2><b>ROI '+signed(r.roi)+'%</b> · Acierto '+fmt(100*r.wins/r.total)+'%<p>'+r.total+(r.total===1?' señal':' señales')+' · Ganadas '+r.wins+' · Perdidas '+(r.total-r.wins)+'<br>Stake '+fmt(r.stake)+' '+unit+' · Total '+fmt(r.total*r.stake)+' '+unit+'</p><small>CLV medio (misma casa) '+(r.clv_n?signed(r.clv)+'% en '+r.clv_n+' señales':'sin referencias de cierre')+'</small></section>'
+const cards=r.rows.map(x=>'<article><small>'+date(x.kick)+' · '+time(x.kick)+'</small><h3>'+esc(x.home)+' '+x.hg+' – '+x.ag+' '+esc(x.away)+'</h3><b>'+labels[x.market]+' @ '+fmt(x.price)+'</b> · '+esc(x.book)+'<p>Probabilidad '+fmt(x.prob*100)+'% · EV '+signed(x.ev)+'%<br>Resultado '+signed(x.profit*r.stake)+' '+unit+(x.clv==null?'<br>Sin cierre de esta casa':'<br>Cierre @ '+fmt(x.close_price)+' · CLV '+signed(x.clv)+'%')+'</p><small>Señal simulada · '+date(x.observed)+' '+time(x.observed)+(x.slot?' · '+(x.slot/60)+' h antes':'')+'<br>Cuota capturada · '+date(x.seen)+' '+time(x.seen)+'</small>'+movementCard(x)+'</article>').join('')
 return info+coverage+'<h3>Señales simuladas</h3>'+cards+(r.total>50?'<div class=row><button id=btPrev '+(page?'':'disabled')+'>Anterior</button><small>Página '+(page+1)+' de '+Math.ceil(r.total/50)+'</small><button id=btNext '+((page+1)*50>=r.total?'disabled':'')+'>Siguiente</button></div>':'')
 }
 function backtestPanel(b){
 const today=date(Date.now()),initial=date(Date.now()-29*86400000)
-$('detail').innerHTML='<section><em>BACKTESTING</em><p>Prueba las reglas actuales del bot con los partidos finalizados de las ligas elegidas, incluso si se jugaron antes de crearlo.</p><small>'+timing(b)+' · Stake '+fmt(b.stake)+' '+esc(b.stake_unit)+'</small><form id=btForm><div class=btDates><label>Desde<input type=date name=first_day required max="'+today+'" value="'+initial+'"></label><label>Hasta<input type=date name=last_day required max="'+today+'" value="'+today+'"></label></div><button class=on>Ejecutar backtesting</button></form><p><small>Fechas de inicio del partido en Aguascalientes. Se cuenta la primera señal válida por partido y selección. No envía alertas ni modifica el historial.</small></p></section><div id=btReport aria-live=polite></div>'
-const form=$('btForm'),out=$('btReport')
+$('detail').innerHTML='<section><em>BACKTESTING</em><p>Prueba las reglas actuales del bot con los partidos finalizados de las ligas elegidas, incluso si se jugaron antes de crearlo.</p><small>'+timing(b)+' · Stake '+fmt(b.stake)+' '+esc(b.stake_unit)+'</small><form id=btForm><label>Casa de apuestas<select name=house id=btHouse><option value="">Mejor cuota disponible</option></select></label><small id=houseNote>Consultando casas con historial…</small><div class=btDates><label>Desde<input type=date name=first_day required max="'+today+'" value="'+initial+'"></label><label>Hasta<input type=date name=last_day required max="'+today+'" value="'+today+'"></label></div><button class=on>Ejecutar backtesting</button></form><p><small>Fechas de inicio del partido en Aguascalientes. Se cuenta la primera señal válida por partido y selección. No envía alertas ni modifica el historial.</small></p></section><div id=btReport aria-live=polite></div>'
+const form=$('btForm'),out=$('btReport'),houses=$('btHouse'),hint=$('houseNote')
+request('rest/v1/rpc/sc_bookmakers',{}).then(items=>{
+if(!houses.isConnected)return
+for(const book of items)houses.add(new Option(book,book))
+hint.textContent=items.length?'Al elegir una casa se recalculan sus filtros y el EV con las cuotas que tenía en cada captura. El CLV requiere cierre de esa misma casa.':'Las casas aparecerán después de la primera captura con cuotas individuales.'
+}).catch(()=>{hint.textContent='No se pudo cargar la lista. Puedes probar la mejor cuota disponible.'})
 let seq=0
 async function run(page,range){
 const n=++seq
 if(range.first_day>range.last_day){out.textContent='La fecha inicial debe ser anterior o igual a la final.';return}
 out.textContent='Evaluando partidos…'
 try{
-const result=await request('rest/v1/rpc/sc_backtest',{target:b.id,...range,page_no:page})
+const result=await request('rest/v1/rpc/sc_backtest_prices',{target:b.id,...range,page_no:page})
 if(n!==seq||!out.isConnected)return
 out.innerHTML=backtestResults(result,page)
 if($('btPrev'))$('btPrev').onclick=()=>run(page-1,range)
