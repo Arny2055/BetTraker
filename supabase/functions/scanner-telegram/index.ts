@@ -31,6 +31,7 @@ function message(p:any){
   '🏦 '+html(p.book)+' · <b>'+Number(p.price).toFixed(2)+'</b>',
   indicator+' Valor esperado (EV) · <b>'+value+'</b>',
   '',
+  '📐 Modelo · '+(p.model==='force_poisson_v1'?'Poisson de fuerzas':'Poisson geométrico'),
   '🤖 <b>BETAGS</b> · '+html(p.bot)
  ].join('\n')
 }
