@@ -253,9 +253,15 @@ const register=mode==='register'
 if(register&&password.value.length<8)throw Error('Para crear una cuenta usa al menos 8 caracteres.')
 const credentials={email:address,password:password.value}
 if(register){
+const checkCapacity=async()=>{
+ const res=await fetch(url+'/rest/v1/rpc/sc_capacity',{method:'POST',headers:{apikey:key,'Content-Type':'application/json'},body:'{}'})
+ if(res.ok&&(await res.json()).full)throw Error('BETAGS alcanzó el límite de 30 cuentas. Si ya tienes una, pulsa Entrar.')
+}
+await checkCapacity()
 if(new TextEncoder().encode(password.value).length>72)throw Error('Usa una contraseña más corta, de hasta 72 bytes.')
 const response=await fetch(url+'/functions/v1/scanner-register',{method:'POST',headers:{apikey:key,'Content-Type':'application/json'},body:JSON.stringify(credentials)})
 if(!response.ok){
+await checkCapacity()
 const reason=(await response.json().catch(()=>({}))).code
 if(response.status===429)throw Error('Demasiados registros. Inténtalo más tarde.')
 if(reason==='weak')throw Error('Elige una contraseña más segura.')
@@ -540,7 +546,9 @@ if(tab==='bots')$('msg').textContent='Bot eliminado. El historial se conservó e
 }
 async function botList(v){
 if(!session)return accountPage()
-let bs=await api('bots?order=name'),all=[]
+const [bs,capacity]=await Promise.all([api('bots?order=name'),request('rest/v1/rpc/sc_capacity',{})])
+const full=bs.length>=capacity.bot_limit
+let all=[]
 for(let i=0;;i+=500){let page=await api('picks?select=bot,fid,market,price,book,prob,ev,created,model:rules->>model,profit,close_price,close_book,close_at,close_kick,clv_pct,sc_games(lid,home,away,kick,hg,ag,status)&order=created.desc,bot,fid,market&limit=500&offset='+i);all.push(...page);if(page.length<500)break}
 if(v!==version)return
 if(reviewing){
@@ -548,8 +556,10 @@ const selected=bs.find(b=>b.id===reviewing.id)
 if(selected)return review(selected,all.filter(p=>p.bot===selected.id),reviewing.view)
 reviewing=null
 }
-app.innerHTML='<section><div class=row><h2>Mis bots</h2><button class=on id=add>+ Crear bot</button></div><small>Cuenta · '+esc(session.email)+'<br>Cada bot usa su horario de revisión y las cuotas disponibles.</small></section>'
-$('add').onclick=()=>edit({})
+app.innerHTML='<section><div class=row><h2>Mis bots</h2><button class=on id=add>+ Crear bot</button></div><small>Cuenta · '+esc(session.email)+'<br>Mis bots · '+bs.length+' de '+capacity.bot_limit+' lugares ocupados.<br>'+(full?'Elimina un bot para crear otro. Los pausados y silenciados también cuentan.':'Cada bot usa su horario de revisión y las cuotas disponibles.')+'</small></section>'
+$('add').disabled=full
+if(full)$('add').textContent='Límite alcanzado'
+else $('add').onclick=()=>edit({})
 for(let b of bs){
 let ps=all.filter(x=>x.bot===b.id),s=stats(ps,b.stake),el=document.createElement('article')
 el.innerHTML='<em>'+(b.active?'ACTIVO':'EN PAUSA')+' · '+b.leagues.length+' LIGAS</em><h2>'+esc(b.name)+'</h2><p>'+b.markets.map(m=>labels[m]).join(' · ')+'</p><p>'+modelName(b.model)+' · '+timing(b)+'</p>Profit '+signed(s.profit)+' '+b.stake_unit+'　ROI '+s.roi+'<p>'+s.n+' liquidadas · '+s.pending+' pendientes · Stake '+fmt(b.stake)+' '+b.stake_unit+'</p>'+clvSummary(ps)+'<button class="reviewButton on">Revisar bot</button><div class=row><button>Editar</button><button>'+(b.active?'Pausar':'Activar')+'</button></div>'+muteControl()+'<button type=button class=removeBot>Eliminar bot</button>'
