@@ -3,7 +3,7 @@
 *{box-sizing:border-box}body{background:radial-gradient(ellipse at top right,#10323c,transparent 540px),#080e17;color:#eff6ff;font:15px system-ui;margin:auto;max-width:900px;padding:20px 14px 80px;color-scheme:dark}header,nav,.row,summary{display:flex;align-items:center;justify-content:space-between;gap:9px;flex-wrap:wrap}header{margin:10px 0 30px;font-size:21px;letter-spacing:1px}b,em,.pos{color:#59f3c2}em{font-style:normal;font-size:12px;letter-spacing:2px}.neg,#msg{color:#ff9e92}section,article,details{padding:17px;border:1px solid #26364b;border-radius:18px;background:#101b2a;margin:14px 0}button,input,select{padding:11px;background:#19293e;color:inherit;border:1px solid #324761;border-radius:11px;font:inherit;min-width:0}button,summary{cursor:pointer;font-weight:650}button:hover,.on{background:#5bf2c6;color:#092322}nav button,.row>*{flex:1}h2{margin:8px 0 15px;font-size:22px}small,label,p{color:#a9bbcd;line-height:1.55}label{display:block;margin:9px 0}input:not([type=checkbox]),select{width:100%;display:block;margin:4px 0}input[type=checkbox]{accent-color:#58efcb;width:17px;height:17px;vertical-align:middle}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:0 10px;max-height:285px;overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px;text-align:right}td,th{padding:9px 2px;border-top:1px solid #28394d}th{font-size:12px;color:#97aec3}td:first-child,th:first-child{text-align:left}td small{display:block;font-size:10px;max-width:120px;margin-left:auto;overflow-wrap:anywhere}#login{max-width:440px;margin:10vh auto}#msg{overflow-wrap:anywhere}button{font-size:14px}footer{text-align:center;color:#899db5;margin:30px 0;font-size:12px}
 </style>
 <header><strong>BET<b>AGS</b>　<em>SCANNER</em></strong><button id=exitBtn hidden>Salir</button></header>
-<section id=login><em>ACCESO PERSONAL</em><h2>Tu radar de fútbol</h2><form id=access><label>Correo<input type=email required name=email autocomplete=email></label><label>Contraseña<input type=password required minlength=8 name=password autocomplete=current-password></label><div class=row><button class=on>Entrar</button><button value=new>Crear cuenta</button></div></form></section>
+<section id=login><em>ACCESO PERSONAL</em><h2>Tu radar de fútbol</h2><form id=access><label>Correo<input type=email required name=email autocomplete=email></label><label>Contraseña<input type=password required name=password autocomplete=current-password></label><div class=row><button class=on>Entrar</button><button value=new>Crear cuenta</button></div></form><p id=notice role=status></p><button id=resend type=button>Reenviar confirmación</button></section>
 <nav hidden id=tabs style="display:none"><button id=games>Partidos</button><button id=bots>Bots</button><button id=refresh>Actualizar</button></nav><p role=status id=msg></p><main id=app></main><footer>Hora de Aguascalientes · Simulación a 1 unidad por señal · +18</footer>
 <script type=module>
 const $=s=>document.getElementById(s),app=$('app'),key='sb_publishable_UrdIPeKXpOlKJkXkWDSy1Q_2P5Ui44c',url='https://djvjhtkvghxnwlmaldiz.supabase.co',zone='America/Mexico_City'
@@ -17,13 +17,35 @@ async function request(path,data,method=data?'POST':'GET'){
 let headers={apikey:key,'Content-Type':'application/json'}
 if(session&&path.startsWith('rest/'))headers.Authorization='Bearer '+session.access_token
 let res=await fetch(url+'/'+path,{headers,method,body:data?JSON.stringify(data):undefined}),s=await res.text(),r=s?JSON.parse(s):null
+if(!res.ok && path.startsWith('auth/')){
+const detail={invalid_credentials:'No se pudo iniciar sesión. Comprueba tu correo y contraseña. Si aún no tienes cuenta, pulsa Crear cuenta.',email_not_confirmed:'Confirma tu correo antes de entrar. Revisa también la carpeta de spam.',weak_password:'Para crear la cuenta elige una contraseña más segura.',user_already_exists:'La cuenta ya existe. Pulsa Entrar.'}
+throw Error(res.status===429?'Se alcanzó el límite de intentos. Revisa el primer correo de confirmación o inténtalo más tarde.':detail[r?.error_code]||r?.msg||'No se pudo completar el acceso.')}
 if(!res.ok)throw Error(r?.msg||r?.message||r?.error_description||'No se pudo conectar')
 return r}
 const api=(path,...a)=>request('rest/v1/sc_'+path,...a)
 $('exitBtn').onclick=()=>{sessionStorage.removeItem('session');location.reload()}
-$('access').onsubmit=async e=>{e.preventDefault();$('msg').textContent='';let r=await request('auth/v1/'+(e.submitter?.value?'signup':'token?grant_type=password'),Object.fromEntries(new FormData(e.target)))
-if(!r.access_token)return error('Revisa tu correo para confirmar la cuenta e inicia sesión.')
-session=r;sessionStorage.session=JSON.stringify(r);render()}
+const form=$('access'),notice=$('notice')
+let waiting=false,until=0
+async function auth(action){
+if(waiting)return
+let data=Object.fromEntries(new FormData(form))
+data.email=data.email.trim()
+if(action==='signup'&&data.password.length<8){notice.textContent='Usa al menos 8 caracteres para crear la cuenta.';return}
+if(action!=='login'&&Date.now()<until){notice.textContent='Revisa el primer correo. Espera un minuto antes de solicitar otro.';return}
+waiting=true;notice.textContent='Un momento…'
+let buttons=document.querySelectorAll('#login button')
+buttons.forEach(b=>b.disabled=true)
+try{
+let r=await request('auth/v1/'+(action==='login'?'token?grant_type=password':action),action==='resend'?{type:'signup',email:data.email}:data)
+if(!r?.access_token){
+until=Date.now()+60000
+notice.textContent='Revisa tu correo y spam. Abre el enlace de confirmación, vuelve a BETAGS y pulsa Entrar. Si ya confirmaste, inicia sesión.'
+return}
+form.reset();session=r;sessionStorage.session=JSON.stringify(r);render()
+}catch(e){notice.textContent=e.message}
+finally{waiting=false;buttons.forEach(b=>b.disabled=false)}}
+form.onsubmit=e=>{e.preventDefault();auth(e.submitter?.value?'signup':'login')}
+$('resend').onclick=()=>{if(form.elements.email.reportValidity())auth('resend')}
 async function render(next=tab){
 if(!session)return
 const v=++version;tab=next;$('login').hidden=true;$('exitBtn').hidden=false;$('tabs').style.display='flex';$('msg').textContent='';app.textContent='Consultando…'
