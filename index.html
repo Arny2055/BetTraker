@@ -18,7 +18,7 @@
 .reviewButton{width:100%;margin:12px 0 9px}
 #detail article p:last-child{margin-bottom:0}
 #totals h2{font-size:28px;font-variant-numeric:tabular-nums}
-.removeBot{display:block;width:100%;margin-top:10px;color:#ffaba1;border-color:#713c41;background:#271c27}
+.muteToggle{display:block;width:100%;margin-top:10px}.muteToggle.muted{color:#ffda8a;border-color:#826533;background:#2a251c}.muteBox small:not(:empty){display:block;margin-top:6px}.removeBot{display:block;width:100%;margin-top:10px;color:#ffaba1;border-color:#713c41;background:#271c27}
 .removeBot:hover{background:#512732;color:#fff}
 .removeBot:disabled{opacity:.6}
 #reviewNav,.btDates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
@@ -306,7 +306,7 @@ const owner=session?.email
 if(!await ensureSession()||session?.email!==owner){if(!session)accountPage();throw Error('Entra a tu cuenta para consultar tus bots.')}
 headers.Authorization='Bearer '+session.access_token
 }
-if(method==='PATCH'&&path.includes('select=stake,'))headers.Prefer='return=representation'
+if(method==='PATCH'&&(path.includes('select=stake,')||path.includes('select=telegram_muted')))headers.Prefer='return=representation'
 let res=await fetch(url+'/'+path,{headers,method,body:data?JSON.stringify(data):undefined}),s=await res.text(),r=s?JSON.parse(s):null
 if(privateData&&res.status===401&&headers.Authorization==='Bearer '+session?.access_token){clearAccount();accountPage();throw Error('Sesión vencida. Vuelve a entrar.')}
 if(!res.ok)throw Error(r?.msg||r?.message||r?.error_description||'No se pudo conectar')
@@ -480,9 +480,35 @@ if(open)opened=true
 return '<details class="league dayGroup"'+(open?' open':'')+'><summary><strong>'+name+'<small>'+label+'</small></strong><b>'+items.length+(items.length===1?' señal':' señales')+'</b></summary>'+(items.map(x=>pickCard(x,b)).join('')||'<p style="margin:0 15px 15px">Sin señales para este día.</p>')+'</details>'
 }).join('')
 }
+function muteControl(){
+return '<div class=muteBox><button type=button class=muteToggle></button><small role=status></small></div>'
+}
+function bindMute(root,b){
+const button=root.querySelector('.muteToggle'),status=button.nextElementSibling
+function update(){
+button.textContent=b.telegram_muted?'🔕 Quitar silencio':'🔔 Silenciar Telegram'
+button.classList.toggle('muted',b.telegram_muted)
+status.textContent=b.telegram_muted?(b.active?'Silenciado · Sigue registrando señales sin enviarlas.':'Silenciado · Al activar el bot seguirá sin enviar alertas.'):''
+}
+button.onclick=async()=>{
+if(button.disabled)return
+button.disabled=true
+const next=!b.telegram_muted
+try{
+const rows=await api('bots?id=eq.'+b.id+'&select=telegram_muted',{telegram_muted:next},'PATCH')
+if(rows?.[0]?.telegram_muted!==next)throw Error()
+b.telegram_muted=next
+update()
+if(!next)status.textContent='Silencio desactivado. Solo se enviarán señales nuevas si el bot está activo y Telegram está conectado.'
+}catch{status.textContent='No se pudo confirmar el cambio. Pulsa Actualizar para comprobarlo.'}
+finally{button.disabled=false}
+}
+update()
+}
 function review(b,ps,view='next'){
 reviewing={id:b.id,view}
-app.innerHTML='<button id=returnBots>← Mis bots</button><section><em>'+(b.active?'ACTIVO':'EN PAUSA')+'</em><h2>'+esc(b.name)+'</h2><small>'+b.leagues.length+' ligas · '+b.markets.map(m=>labels[m]).join(' · ')+'</small><p>'+modelName(b.model)+' · '+timing(b)+'</p></section><nav id=reviewNav><button data-view=past>Historial</button><button data-view=next>Próximos</button><button data-view=profit>Profit</button><button data-view=backtest>Backtesting</button></nav><div id=detail></div>'
+app.innerHTML='<button id=returnBots>← Mis bots</button><section><em>'+(b.active?'ACTIVO':'EN PAUSA')+'</em><h2>'+esc(b.name)+'</h2><small>'+b.leagues.length+' ligas · '+b.markets.map(m=>labels[m]).join(' · ')+'</small><p>'+modelName(b.model)+' · '+timing(b)+'</p>'+muteControl()+'</section><nav id=reviewNav><button data-view=past>Historial</button><button data-view=next>Próximos</button><button data-view=profit>Profit</button><button data-view=backtest>Backtesting</button></nav><div id=detail></div>'
+bindMute(app,b)
 $('returnBots').onclick=()=>{reviewing=null;render('bots')}
 function show(which){
 reviewing.view=which
@@ -526,8 +552,9 @@ app.innerHTML='<section><div class=row><h2>Mis bots</h2><button class=on id=add>
 $('add').onclick=()=>edit({})
 for(let b of bs){
 let ps=all.filter(x=>x.bot===b.id),s=stats(ps,b.stake),el=document.createElement('article')
-el.innerHTML='<em>'+(b.active?'ACTIVO':'EN PAUSA')+' · '+b.leagues.length+' LIGAS</em><h2>'+esc(b.name)+'</h2><p>'+b.markets.map(m=>labels[m]).join(' · ')+'</p><p>'+modelName(b.model)+' · '+timing(b)+'</p>Profit '+signed(s.profit)+' '+b.stake_unit+'　ROI '+s.roi+'<p>'+s.n+' liquidadas · '+s.pending+' pendientes · Stake '+fmt(b.stake)+' '+b.stake_unit+'</p>'+clvSummary(ps)+'<button class="reviewButton on">Revisar bot</button><div class=row><button>Editar</button><button>'+(b.active?'Pausar':'Activar')+'</button></div><button type=button class=removeBot>Eliminar bot</button>'
-const [openBot,editBot,toggleBot,remove]=el.querySelectorAll('button')
+el.innerHTML='<em>'+(b.active?'ACTIVO':'EN PAUSA')+' · '+b.leagues.length+' LIGAS</em><h2>'+esc(b.name)+'</h2><p>'+b.markets.map(m=>labels[m]).join(' · ')+'</p><p>'+modelName(b.model)+' · '+timing(b)+'</p>Profit '+signed(s.profit)+' '+b.stake_unit+'　ROI '+s.roi+'<p>'+s.n+' liquidadas · '+s.pending+' pendientes · Stake '+fmt(b.stake)+' '+b.stake_unit+'</p>'+clvSummary(ps)+'<button class="reviewButton on">Revisar bot</button><div class=row><button>Editar</button><button>'+(b.active?'Pausar':'Activar')+'</button></div>'+muteControl()+'<button type=button class=removeBot>Eliminar bot</button>'
+const [openBot,editBot,toggleBot]=el.querySelectorAll('button'),remove=el.querySelector('.removeBot')
+bindMute(el,b)
 remove.onclick=()=>removeBot(b,remove)
 openBot.onclick=()=>review(b,ps)
 editBot.onclick=()=>edit(b);toggleBot.onclick=async()=>{await api('bots?id=eq.'+b.id,{active:!b.active},'PATCH');render()};app.append(el)}}
@@ -553,7 +580,7 @@ changeTiming()
 }
 function edit(b){
 tab='edit';let checks=(k,arr)=>'<div class=grid>'+arr.map(([id,n])=>'<label><input type=checkbox name='+k+' value="'+id+'" '+(b[k]?.includes(id)?'checked':'')+'>'+esc(n)+'</label>').join('')+'</div>'
-app.innerHTML='<form id=editor><section><h2>'+(b.id?'Editar':'Crear')+' bot</h2><label>Nombre<input required name=name maxlength=70 value="'+esc(b.name)+'"></label><label>Modelo de goles<select name=model>'+modelOptions+'</select></label><small id=modelHelp></small><p>Selecciones</p>'+checks('markets',markets.map(m=>[m,labels[m]]))+
+app.innerHTML='<form id=editor><section><h2>'+(b.id?'Editar':'Crear')+' bot</h2><label>Nombre<input required name=name maxlength=70 value="'+esc(b.name)+'"></label><label>Modelo de goles<select name=model>'+modelOptions+'</select></label><small id=modelHelp></small><label style="margin-top:18px"><input type=checkbox name=telegram_muted '+(b.telegram_muted?'checked':'')+'> Silenciar Telegram</label><small>El bot activo guarda señales, Profit y CLV sin enviar avisos. Al quitar el silencio solo recibirás señales nuevas.</small><p>Selecciones</p>'+checks('markets',markets.map(m=>[m,labels[m]]))+
 [['p','Probabilidad (%)',55,100],['o','Cuota decimal',1.01,100],['e','EV (%)',0,1000]].map(([k,n,l,h])=>'<p>'+n+'</p><div class=row>'+['min','max'].map((x,i)=>'<label>'+(i?'Máximo':'Mínimo')+'<input required type=number step=any name='+k+x+' value="'+(b[k+x]??(i?h:l))+'"></label>').join('')+'</div>').join('')+
 '<label>Posición de cuota en cada mercado<select name=mode><option value=all>Todas, incluido el empate intermedio</option><option value=both>Ambas (menor y mayor)</option><option value=min>Solo la menor</option><option value=max>Solo la mayor</option></select></label><small>Se compara la mejor cuota de cada resultado dentro del mismo mercado.</small></section>'+timingControls(b,checks)+'<section><div class=row><h2>Ligas</h2><button type=button id=toggle>Todas / ninguna</button></div>'+checks('leagues',leagues.map(l=>[l.id,l.country+' · '+l.name+(l.loaded?'':' (pendiente)')]))+'</section><div class=row><button type=button id=cancel>Cancelar</button><button class=on>Guardar bot</button></div><p id=err></p></form>'
 let f=$('editor');bindTiming(f,b)
@@ -566,7 +593,7 @@ $('modelHelp').textContent=rule+(b.id&&modelField.value!==(b.model||geoModel)?' 
 modelField.onchange()
 f.elements.mode.value=b.mode||'all';$('cancel').onclick=()=>render('bots')
 $('toggle').onclick=()=>{let a=[...f.querySelectorAll('[name=leagues]')],on=a.some(x=>!x.checked);a.forEach(x=>x.checked=on)}
-f.onsubmit=async e=>{e.preventDefault();let d=new FormData(f),o=Object.fromEntries(d);o.leagues=d.getAll('leagues').map(Number);o.markets=d.getAll('markets')
+f.onsubmit=async e=>{e.preventDefault();let d=new FormData(f),o=Object.fromEntries(d);o.telegram_muted=d.has('telegram_muted');o.leagues=d.getAll('leagues').map(Number);o.markets=d.getAll('markets')
 o.scan_hours=o.scan_mode==='hours'?d.getAll('scan_hours').map(Number):[]
 try{if(o.scan_mode==='hours'&&!o.scan_hours.length)throw Error('Elige al menos una hora de revisión.')
 if(!o.leagues.length||!o.markets.length)throw Error('Selecciona ligas y mercados.')
