@@ -26,7 +26,7 @@
 #btReport h2,#btReport h3{overflow-wrap:anywhere}
 @media(min-width:560px){#reviewNav{grid-template-columns:repeat(4,minmax(0,1fr))}}
 #signin{max-width:490px;margin:22px auto}#signin button{width:100%}#signin form{margin:17px 0}#signin input{font-size:16px}#notice{color:#69e8cc;overflow-wrap:anywhere}
-</style>
+#tgPanel button{width:100%}.tgOpen{display:block;text-align:center;text-decoration:none;border-radius:12px;background:#64d4ff;color:#071925;font-weight:700;padding:13px;margin:12px 0}#tgPanel small{display:block;margin-top:8px}</style>
 <header><strong>BET<b>AGS</b>　<em>SCANNER</em></strong><button id=account>Entrar</button></header>
 <nav hidden id=tabs style="display:none"><button id=games>Partidos</button><button id=bots>Bots</button><button id=refresh>Actualizar</button></nav><p role=status id=msg></p><main id=app></main><footer>Hora de Aguascalientes · Simulación con stake fijo por bot · +18</footer>
 <script type=module>
@@ -90,12 +90,57 @@ form.reset();note.textContent='Contraseña guardada. Ya puedes entrar con tu cor
 }catch(e){note.textContent=e.message}finally{btn.disabled=false}
 }
 }
+function telegramPanel(){
+const box=$('tgPanel')
+if(!box)return
+const owner=session.email
+let serial=0,watch=null
+function current(){return box.isConnected&&session?.email===owner}
+async function update(action='status',silent=false){
+if(!current())return
+const seq=++serial
+if(!silent){clearTimeout(watch);box.innerHTML='<small>Consultando Telegram…</small>'}
+try{
+const result=await request('rest/v1/rpc/sc_link',{action})
+if(!current()||seq!==serial)return
+if(result.linked){
+box.innerHTML='<em>TELEGRAM · CONECTADO</em><p>Chat privado terminado en '+esc(result.suffix)+'. Aquí recibirás las nuevas alertas de tus bots activos.</p><button>Desconectar Telegram</button>'
+box.querySelector('button').onclick=()=>{if(confirm('¿Desconectar Telegram? Tus bots y su historial se conservarán.'))update('unlink')}
+return
+}
+if(silent){
+if(Date.now()<expires){watch=setTimeout(()=>update('status',true),5000);return}
+}
+if(result.code&&/^[a-f0-9]{48}$/.test(result.code)){
+expires=Date.parse(result.expires)
+box.innerHTML='<em>TELEGRAM · PENDIENTE</em><p>Abre Telegram y pulsa <strong>Iniciar</strong> en @BetAGS_Pro_bot. El enlace es personal, de un solo uso y vence en 10 minutos. No lo compartas.</p><a class=tgOpen target=_blank rel="noopener noreferrer" referrerpolicy=no-referrer>Abrir Telegram</a><div class=row><button>Verificar conexión</button><button>Cancelar</button></div><small role=status></small>'
+box.querySelector('a').href='https://t.me/BetAGS_Pro_bot?start=bt_'+result.code
+const [check,cancel]=box.querySelectorAll('button')
+check.onclick=()=>{clearTimeout(watch);box.querySelector('small').textContent='Esperando que pulses Iniciar en Telegram…';update('status',true)}
+cancel.onclick=()=>update('cancel')
+watch=setTimeout(()=>update('status',true),5000)
+return
+}
+box.innerHTML='<em>TELEGRAM</em><p>Recibe las alertas de todos tus bots en tu chat privado.</p><button class=on>Conectar Telegram</button>'
+box.querySelector('button').onclick=()=>update('start')
+}catch(e){
+if(current()&&seq===serial){
+box.innerHTML='<p></p><button>Reintentar</button>'
+box.querySelector('p').textContent=e.message
+box.querySelector('button').onclick=()=>update()
+}
+}
+}
+let expires=0
+update()
+}
 function accountPage(){
 version++;tab='account';reviewing=null
 $('games').className=$('bots').className='';$('msg').textContent=''
 if(session){
-app.innerHTML='<section><em>MI CUENTA</em><h3 style="overflow-wrap:anywhere">'+esc(session.email)+'</h3><div class=row><button class=on id=myBots>Mis bots</button><button id=logout>Cerrar sesión</button></div><form id=changePassword><label>Nueva contraseña<input name=newpassword type=password required minlength=8 placeholder="Mínimo 8 caracteres" autocomplete=new-password></label><button class=on>Establecer contraseña</button><p role=status id=changeNote></p></form></section>'
+app.innerHTML='<section><em>MI CUENTA</em><h3 style="overflow-wrap:anywhere">'+esc(session.email)+'</h3><div class=row><button class=on id=myBots>Mis bots</button><button id=logout>Cerrar sesión</button></div></section><section id=tgPanel></section><section><form id=changePassword><label>Nueva contraseña<input name=newpassword type=password required minlength=8 placeholder="Mínimo 8 caracteres" autocomplete=new-password></label><button class=on>Establecer contraseña</button><p role=status id=changeNote></p></form></section>'
 bindPassword()
+telegramPanel()
 $('myBots').onclick=()=>render('bots')
 $('logout').onclick=async()=>{
 const token=session.access_token;clearAccount();accountPage()
