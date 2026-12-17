@@ -154,7 +154,7 @@ preview()
 }
 function review(b,ps,view='next'){
 reviewing={id:b.id,view}
-app.innerHTML='<button id=returnBots>← Mis bots</button><section><em>'+(b.active?'ACTIVO':'EN PAUSA')+'</em><h2>'+esc(b.name)+'</h2><small>'+b.leagues.length+' ligas · '+b.markets.map(m=>labels[m]).join(' · ')+'</small></section><nav id=reviewNav><button data-view=past>Historial</button><button data-view=next>Próximos</button><button data-view=profit>Profit</button></nav><div id=detail></div>'
+app.innerHTML='<button id=returnBots>← Mis bots</button><section><em>'+(b.active?'ACTIVO':'EN PAUSA')+'</em><h2>'+esc(b.name)+'</h2><small>'+b.leagues.length+' ligas · '+b.markets.map(m=>labels[m]).join(' · ')+'</small><p>'+timing(b)+'</p></section><nav id=reviewNav><button data-view=past>Historial</button><button data-view=next>Próximos</button><button data-view=profit>Profit</button></nav><div id=detail></div>'
 $('returnBots').onclick=()=>{reviewing=null;render('bots')}
 function show(which){
 reviewing.view=which
@@ -178,23 +178,45 @@ const selected=bs.find(b=>b.id===reviewing.id)
 if(selected)return review(selected,all.filter(p=>p.bot===selected.id),reviewing.view)
 reviewing=null
 }
-app.innerHTML='<section><div class=row><h2>Mis bots</h2><button class=on id=add>+ Crear bot</button></div><small>Tus bots e historial están vinculados a este navegador. Si borras sus datos, perderás el acceso.<br>Escaneo cada minuto · Próximas 48 h · Cuotas capturadas hace menos de 6 h</small></section>'
+app.innerHTML='<section><div class=row><h2>Mis bots</h2><button class=on id=add>+ Crear bot</button></div><small>Tus bots e historial están vinculados a este navegador. Si borras sus datos, perderás el acceso.<br>Cada bot usa su horario de revisión y las cuotas disponibles.</small></section>'
 $('add').onclick=()=>edit({})
 for(let b of bs){
 let ps=all.filter(x=>x.bot===b.id),s=stats(ps,b.stake),el=document.createElement('article')
-el.innerHTML='<em>'+(b.active?'ACTIVO':'EN PAUSA')+' · '+b.leagues.length+' LIGAS</em><h2>'+esc(b.name)+'</h2><p>'+b.markets.map(m=>labels[m]).join(' · ')+'</p>Profit '+signed(s.profit)+' '+b.stake_unit+'　ROI '+s.roi+'<p>'+s.n+' liquidadas · '+s.pending+' pendientes · Stake '+fmt(b.stake)+' '+b.stake_unit+'</p>'+clvSummary(ps)+'<button class="reviewButton on">Revisar bot</button><div class=row><button>Editar</button><button>'+(b.active?'Pausar':'Activar')+'</button></div>'
+el.innerHTML='<em>'+(b.active?'ACTIVO':'EN PAUSA')+' · '+b.leagues.length+' LIGAS</em><h2>'+esc(b.name)+'</h2><p>'+b.markets.map(m=>labels[m]).join(' · ')+'</p><p>'+timing(b)+'</p>Profit '+signed(s.profit)+' '+b.stake_unit+'　ROI '+s.roi+'<p>'+s.n+' liquidadas · '+s.pending+' pendientes · Stake '+fmt(b.stake)+' '+b.stake_unit+'</p>'+clvSummary(ps)+'<button class="reviewButton on">Revisar bot</button><div class=row><button>Editar</button><button>'+(b.active?'Pausar':'Activar')+'</button></div>'
 const [openBot,editBot,toggleBot]=el.querySelectorAll('button')
 openBot.onclick=()=>review(b,ps)
 editBot.onclick=()=>edit(b);toggleBot.onclick=async()=>{await api('bots?id=eq.'+b.id,{active:!b.active},'PATCH');render()};app.append(el)}}
+const scanHours=[48,24,12,6,3,1]
+function timing(b){
+if(b.scan_mode==='hours')return 'Revisión a '+scanHours.filter(h=>b.scan_hours.includes(h)).join(', ')+' h del inicio'
+return b.scan_mode==='window24'?'Cada minuto · De 24 h a 5 min antes':'Cada minuto · De 48 h al inicio'
+}
+function timingControls(b,checks){
+return '<section><h2>Horario de revisión</h2><label>Cuándo revisar cada partido<select name=scan_mode><option value=window24>De 24 h a 5 min antes</option><option value=hours>Horas específicas</option><option value=continuous48>De 48 h al inicio</option></select></label>'+
+'<div id=hourOptions><p>Elige una o varias horas antes del inicio.</p>'+checks('scan_hours',scanHours.map(h=>[h,h+' h antes']))+'</div><small id=timingHelp></small></section>'
+}
+function bindTiming(f,b){
+const select=f.elements.scan_mode
+select.value=b.scan_mode||'window24'
+function changeTiming(){
+const fixed=select.value==='hours'
+$('hourOptions').hidden=!fixed
+$('timingHelp').textContent=fixed?'Se evalúa cada captura elegida una vez, con hasta 10 min de margen para recibirla. Sin cuota nueva no se genera señal.':'Revisión cada minuto con cuotas de menos de 6 horas. Las cuotas se actualizan en los horarios programados.'
+}
+select.onchange=changeTiming
+changeTiming()
+}
 function edit(b){
 tab='edit';let checks=(k,arr)=>'<div class=grid>'+arr.map(([id,n])=>'<label><input type=checkbox name='+k+' value="'+id+'" '+(b[k]?.includes(id)?'checked':'')+'>'+esc(n)+'</label>').join('')+'</div>'
 app.innerHTML='<form id=editor><section><h2>'+(b.id?'Editar':'Crear')+' bot</h2><label>Nombre<input required name=name maxlength=70 value="'+esc(b.name)+'"></label><p>Selecciones</p>'+checks('markets',markets.map(m=>[m,labels[m]]))+
 [['p','Probabilidad (%)',55,100],['o','Cuota decimal',1.01,100],['e','EV (%)',0,1000]].map(([k,n,l,h])=>'<p>'+n+'</p><div class=row>'+['min','max'].map((x,i)=>'<label>'+(i?'Máximo':'Mínimo')+'<input required type=number step=any name='+k+x+' value="'+(b[k+x]??(i?h:l))+'"></label>').join('')+'</div>').join('')+
-'<label>Posición de cuota en cada mercado<select name=mode><option value=all>Todas, incluido el empate intermedio</option><option value=both>Ambas (menor y mayor)</option><option value=min>Solo la menor</option><option value=max>Solo la mayor</option></select></label><small>Se compara la mejor cuota de cada resultado dentro del mismo mercado.</small></section><section><div class=row><h2>Ligas</h2><button type=button id=toggle>Todas / ninguna</button></div>'+checks('leagues',leagues.map(l=>[l.id,l.country+' · '+l.name+(l.loaded?'':' (pendiente)')]))+'</section><div class=row><button type=button id=cancel>Cancelar</button><button class=on>Guardar bot</button></div><p id=err></p></form>'
-let f=$('editor');f.elements.mode.value=b.mode||'all';$('cancel').onclick=()=>render('bots')
+'<label>Posición de cuota en cada mercado<select name=mode><option value=all>Todas, incluido el empate intermedio</option><option value=both>Ambas (menor y mayor)</option><option value=min>Solo la menor</option><option value=max>Solo la mayor</option></select></label><small>Se compara la mejor cuota de cada resultado dentro del mismo mercado.</small></section>'+timingControls(b,checks)+'<section><div class=row><h2>Ligas</h2><button type=button id=toggle>Todas / ninguna</button></div>'+checks('leagues',leagues.map(l=>[l.id,l.country+' · '+l.name+(l.loaded?'':' (pendiente)')]))+'</section><div class=row><button type=button id=cancel>Cancelar</button><button class=on>Guardar bot</button></div><p id=err></p></form>'
+let f=$('editor');bindTiming(f,b);f.elements.mode.value=b.mode||'all';$('cancel').onclick=()=>render('bots')
 $('toggle').onclick=()=>{let a=[...f.querySelectorAll('[name=leagues]')],on=a.some(x=>!x.checked);a.forEach(x=>x.checked=on)}
 f.onsubmit=async e=>{e.preventDefault();let d=new FormData(f),o=Object.fromEntries(d);o.leagues=d.getAll('leagues').map(Number);o.markets=d.getAll('markets')
-try{if(!o.leagues.length||!o.markets.length)throw Error('Selecciona ligas y mercados.')
+o.scan_hours=o.scan_mode==='hours'?d.getAll('scan_hours').map(Number):[]
+try{if(o.scan_mode==='hours'&&!o.scan_hours.length)throw Error('Elige al menos una hora de revisión.')
+if(!o.leagues.length||!o.markets.length)throw Error('Selecciona ligas y mercados.')
 for(let k of ['p','o','e'])if(+o[k+'min']>+o[k+'max'])throw Error('Revisa mínimos y máximos.')
 if(o.pmin<0||o.pmax>100||o.omin<1)throw Error('Revisa la probabilidad y la cuota.')
 e.submitter.disabled=true;await api('bots'+(b.id?'?id=eq.'+b.id:''),o,b.id?'PATCH':'POST');render('bots')}catch(er){e.submitter.disabled=false;$('err').textContent=er.message}};window.scrollTo(0,0)}
