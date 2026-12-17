@@ -48,11 +48,11 @@ try{sessionStorage.removeItem(sessionKey)}catch{}
 $('account').textContent='Entrar'
 }
 async function authPost(path,body){
-const destination=(path==='otp'||path==='signup')?'?redirect_to='+encodeURIComponent('https://arny2055.github.io/BetTraker/'):''
+const destination=(path==='recover'||path==='otp'||path==='signup')?'?redirect_to='+encodeURIComponent('https://arny2055.github.io/BetTraker/'):''
 const res=await fetch(url+'/auth/v1/'+path+destination,{method:'POST',headers:{apikey:key,'Content-Type':'application/json'},body:JSON.stringify(body)})
 const data=await res.json()
 if(!res.ok){
-if(data.error_code==='over_email_send_rate_limit'||(res.status===429&&['signup','otp'].includes(path)))throw Error('Límite temporal de correos. No se envió otro enlace. Si tienes BETAGS abierto con sesión iniciada, ve a Mi cuenta → Establecer contraseña. Si no, espera antes de solicitar uno nuevo.')
+if(data.error_code==='over_email_send_rate_limit'||(res.status===429&&['signup','otp','recover'].includes(path)))throw Error('Límite temporal de correos. No se envió otro enlace. Si tienes BETAGS abierto con sesión iniciada, ve a Mi cuenta → Establecer contraseña. Si no, espera antes de solicitar uno nuevo.')
 if(res.status===429)throw Error('Demasiados intentos de acceso. Inténtalo más tarde.')
 if(data.error_code==='email_not_confirmed')throw Error('Confirma tu correo una sola vez y vuelve a entrar.')
 if(data.error_code==='invalid_credentials')throw Error('Revisa el correo y la contraseña. Si antes entrabas por enlace, usa Crear o recuperar contraseña.')
@@ -74,6 +74,16 @@ saveAccount(data);return true
 }).catch(()=>{if(session===current)clearAccount();return false}).finally(()=>{renewal=null})
 }
 return renewal
+}
+async function verifyRecovery(raw){
+let link
+try{link=new URL(raw.trim())}catch{}
+if(link?.hostname==='localhost'||link?.origin===location.origin)throw Error('Esa es la página que se abrió después. Si no tienes sesión, solicita otro correo y copia el enlace original sin abrirlo.')
+if(link?.origin!==url||link.pathname!=='/auth/v1/verify'||link.username||link.password)throw Error('Copia el enlace original de Supabase desde el último correo.')
+const kind=link.searchParams.get('type')
+const token_hash=link.searchParams.get('token')||link.searchParams.get('token_hash')
+if(!['recovery','email','signup','magiclink'].includes(kind)||!token_hash)throw Error('Copia el enlace completo de recuperación.')
+return authPost('verify',{type:kind==='recovery'?'recovery':'email',token_hash})
 }
 function bindPassword(){
 const form=$('changePassword'),note=$('changeNote')
@@ -176,7 +186,7 @@ function accountPage(){
 version++;tab='account';reviewing=null
 $('games').className=$('bots').className='';$('msg').textContent=''
 if(session){
-app.innerHTML='<section><em>MI CUENTA</em><h3 style="overflow-wrap:anywhere">'+esc(session.email)+'</h3><div class=row><button class=on id=myBots>Mis bots</button><button id=logout>Cerrar sesión</button></div></section><section id=tgPanel></section><section><form id=changePassword><label>Nueva contraseña<input name=newpassword type=password required minlength=8 placeholder="Mínimo 8 caracteres" autocomplete=new-password></label><button class=on>Establecer contraseña</button><p role=status id=changeNote></p></form></section>'
+app.innerHTML='<section><em>MI CUENTA</em><h3 style="overflow-wrap:anywhere">'+esc(session.email)+'</h3><div class=row><button class=on id=myBots>Mis bots</button><button id=logout>Cerrar sesión</button></div></section><section id=tgPanel></section><section><form id=changePassword><h3>Establecer contraseña</h3><label>Nueva contraseña<input name=newpassword type=password required minlength=8 placeholder="Mínimo 8 caracteres" autocomplete=new-password></label><button class=on>Establecer contraseña</button><p role=status id=changeNote></p></form></section>'
 bindPassword()
 telegramPanel()
 $('myBots').onclick=()=>render('bots')
@@ -186,7 +196,7 @@ try{await fetch(url+'/auth/v1/logout?scope=local',{method:'POST',headers:{apikey
 }
 return
 }
-app.innerHTML='<section id=signin><em>BETAGS · ACCESO PERSONAL</em><h2>Mis bots</h2><button hidden id=githubLogin type=button style="margin-bottom:12px">Continuar con GitHub</button><form id=credentials><label>Correo electrónico<input id=email type=email required autocomplete=email autocapitalize=none></label><div id=loginFields><label>Contraseña<input id=password type=password required autocomplete=current-password></label><button class=on type=submit>Entrar</button><button style="margin-top:10px" type=submit value=register>Crear cuenta</button><small>Cuenta nueva · Usa tu propio correo y una contraseña de al menos 8 caracteres. Entras sin confirmar el correo.</small></div></form><p id=notice role=status></p><button id=help>Crear o recuperar contraseña</button><div hidden id=recovery><p>Si ya tienes BETAGS abierto con tu sesión, ve a Mi cuenta → Establecer contraseña. También puedes solicitar un enlace. En Mail, mantén pulsado el botón del último correo, elige Copiar enlace y pégalo aquí sin abrirlo.</p><button id=sendRecovery>Solicitar enlace</button><form id=checkRecovery><label>Enlace del correo<input type=text id=proof required autocomplete=off autocapitalize=none autocorrect=off spellcheck=false placeholder="Pega el enlace aquí" style="-webkit-text-security:disc"></label><button>Continuar</button></form><p id=recoveryNote role=status></p><button id=backLogin>Volver a Entrar</button></div></section>'
+app.innerHTML='<section id=signin><em>BETAGS · ACCESO PERSONAL</em><h2>Mis bots</h2><button hidden id=githubLogin type=button style="margin-bottom:12px">Continuar con GitHub</button><form id=credentials><label>Correo electrónico<input id=email type=email required autocomplete=email autocapitalize=none></label><div id=loginFields><label>Contraseña<input id=password type=password required autocomplete=current-password></label><button class=on type=submit>Entrar</button><button style="margin-top:10px" type=submit value=register>Crear cuenta</button><small>Cuenta nueva · Usa tu propio correo y una contraseña de al menos 8 caracteres. Entras sin confirmar el correo.</small></div></form><p id=notice role=status></p><button id=help>Crear o recuperar contraseña</button><div hidden id=recovery><p>Si tienes una pestaña con sesión abierta, usa Mi cuenta → Establecer contraseña en esa pestaña.</p><p>Si no, escribe tu correo y solicita un enlace. En el último correo, mantén pulsado el botón de recuperación y elige Copiar enlace. Pégalo abajo sin abrirlo. No lo compartas.</p><button id=sendRecovery>Solicitar enlace</button><form id=checkRecovery><label>Enlace del correo<input type=text id=proof required autocomplete=off autocapitalize=none autocorrect=off spellcheck=false placeholder="Pega el enlace aquí" style="-webkit-text-security:disc"></label><button>Continuar</button></form><p id=recoveryNote role=status></p><button id=backLogin>Volver a Entrar</button></div></section>'
 const email=$('email'),password=$('password'),notice=$('notice'),buttons=$('signin').querySelectorAll('button')
 let busy=false
 async function login(mode){
@@ -197,21 +207,16 @@ try{
 const address=email.value.trim().toLowerCase()
 if(mode==='send'){
 if(Date.now()<sendAfter)throw Error('Espera un minuto para volver a enviar.')
-await authPost('otp',{email:address,create_user:false})
+await authPost('recover',{email:address})
 sendAfter=Date.now()+60000
-note.textContent='Revisa tu correo y spam. Copia el enlace sin abrirlo.'
+note.textContent='Revisa tu buzón y spam. Mantén pulsado el botón del último correo y copia su enlace sin abrirlo.'
 return
 }
 let data
 if(mode==='verify'){
 const raw=$('proof').value.trim()
-if(!raw.startsWith('https://')&&!raw.includes('localhost'))throw Error('Este campo es para el enlace de Supabase. La contraseña se elige en el siguiente paso.')
-let link
-try{link=new URL(raw)}catch{}
-if(link?.hostname==='localhost')throw Error('Ese enlace ya se abrió. Solicita otro y copia el botón del correo sin abrirlo.')
-if(link?.origin!==url||link.pathname!=='/auth/v1/verify'||!['email','signup','magiclink'].includes(link.searchParams.get('type'))||!link.searchParams.get('token'))throw Error('Copia el enlace completo de Supabase.')
 $('proof').value=''
-data=await authPost('verify',{type:'email',token_hash:link.searchParams.get('token')})
+data=await verifyRecovery(raw)
 }else{
 const register=mode==='register'
 if(register&&password.value.length<8)throw Error('Para crear una cuenta usa al menos 8 caracteres.')
@@ -233,7 +238,7 @@ data=await authPost('token?grant_type=password',credentials)
 if(!note.isConnected)return
 if(!data.access_token||!data.user?.email_confirmed_at||address!==data.user.email.toLowerCase())throw Error('Revisa el correo de tu cuenta.')
 saveAccount(data);password.value=''
-if(mode==='verify'){accountPage();$('changePassword').elements.newpassword.focus();return}
+if(mode==='verify'){accountPage();showPassword();return}
 await render('bots')
 }catch(e){note.textContent=e.message}finally{buttons.forEach(b=>b.disabled=false);busy=false}
 }
@@ -513,10 +518,15 @@ for(let k of ['p','o','e'])if(+o[k+'min']>+o[k+'max'])throw Error('Revisa mínim
 if(o.pmin<0||o.pmax>100||o.omin<1)throw Error('Revisa la probabilidad y la cuota.')
 e.submitter.disabled=true;await api('bots'+(b.id?'?id=eq.'+b.id:''),o,b.id?'PATCH':'POST');render('bots')}catch(er){e.submitter.disabled=false;$('err').textContent=er.message}};window.scrollTo(0,0)}
 $('games').onclick=()=>{reviewing=null;render('games')};$('bots').onclick=()=>{reviewing=null;render('bots')};$('refresh').onclick=()=>render(tab==='edit'?'bots':tab)
+function showPassword(){
+const form=$('changePassword')
+if(form){form.scrollIntoView({block:'center'});form.elements.newpassword.focus({preventScroll:true})}
+}
 async function openAccount(){
 $('tabs').style.display='flex'
 if(session)await ensureSession()
 accountPage()
+if(session)showPassword()
 if(!session&&(callback.has('error')||callback.has('error_code')||new URLSearchParams(location.search).has('recuperar')))$('help').onclick()
 }
 async function startApp(){
@@ -542,12 +552,12 @@ const data=await authPost('token?grant_type=refresh_token',{refresh_token:callba
 if(data.user?.id!==user.id)throw Error()
 saveAccount(data)
 await openAccount()
-$('msg').textContent='Correo verificado. Ya puedes usar tu cuenta.'
+$('msg').textContent='Acceso verificado. Escribe tu nueva contraseña y pulsa Establecer contraseña.'
 }catch{await openAccount();$('msg').textContent='No se pudo validar el enlace para esta cuenta.'}
 finally{callback.delete('access_token');callback.delete('refresh_token')}
 return
 }
-if(direct)return openAccount()
+if(direct||params.has('recuperar'))return openAccount()
 return render()
 }
 startApp()
