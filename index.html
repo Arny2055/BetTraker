@@ -366,12 +366,19 @@ leagueList(rows)
 $('day').onchange=e=>{if(e.target.value){day=e.target.value;render()}};$('today').onclick=()=>{day=date(Date.now());render()}
 }else await botList(v)
 }
+function nextOdds(kick,now=Date.now()){
+ const start=Date.parse(kick)
+ if(!(start>now))return ''
+ const next=[2880,2520,2160,1800,1440,1080,720,360,180,60,5].map(m=>start-m*60000).find(t=>t>now)
+ return '<small>'+(next?'Próxima captura programada · '+date(next)+' · '+time(next):'Ventana de cierre · 5 min')+' · Vigencia de 6 h</small>'
+}
 function card(g){
 if(boardModel===forceModel)g={...g,x:g.force_home,y:g.force_away,probs:g.force_probs}
 let league=leagues.find(l=>l.id===g.lid),s='<article><em>'+esc(league?.country)+' · '+esc(league?.name)+'</em><h2>'+esc(g.home)+' '+(g.hg==null?'vs':g.hg+' – '+g.ag)+' '+esc(g.away)+'</h2><small>'+time(g.kick)+' · '+esc(g.status)+'</small>'
 if(g.status!=='NS')return s+'</article>'
+s+=nextOdds(g.kick)
 s+='<p>'+(g.probs?'λ '+fmt(g.x)+' / '+fmt(g.y)+' · Muestra en casa y fuera '+g.hn+' / '+g.an:'Sin muestra completa o inicio pendiente de confirmar')+'</p><table><tr><th>Selección</th><th>Prob.</th><th>Cuota · Casa</th><th>EV</th></tr>'
-for(let m of markets){let p=g.probs?.[m],q=g.prices?.[m],old=q&&Date.now()-Date.parse(q[2])>21600000
+for(let m of markets){let p=g.probs?.[m],q=g.prices?.[m],old=q&&Date.now()-Date.parse(q[2])>=21600000
 s+='<tr><td>'+labels[m]+'</td><td>'+(p==null?'—':fmt(p*100)+'%')+'</td><td>'+(q?fmt(q[0])+'<small>'+esc(q[1])+' · '+time(q[2])+(old?' · vencida':'')+'</small>':'—')+'</td><td>'+(q&&!old&&p!=null?signed((p*q[0]-1)*100)+'%':'—')+'</td></tr>'}
 return s+'</table><small>— Dato no disponible · Mejor cuota por selección</small></article>'}
 function validClose(x){
@@ -583,7 +590,7 @@ select.value=b.scan_mode||'window24'
 function changeTiming(){
 const fixed=select.value==='hours'
 $('hourOptions').hidden=!fixed
-$('timingHelp').textContent=fixed?'Se evalúa cada captura elegida una vez, con hasta 10 min de margen para recibirla. Sin cuota nueva no se genera señal.':'Revisión cada minuto con cuotas de menos de 6 horas. Las cuotas se actualizan en los horarios programados.'
+$('timingHelp').textContent=fixed?'Se evalúa cada captura elegida una vez, con hasta 10 min de margen para recibirla. Sin cuota nueva no se genera señal.':'Revisión cada minuto con cuotas de menos de 6 horas. Capturas a 48, 42, 36, 30, 24, 18, 12, 6, 3 y 1 h, y a 5 min del inicio.'
 }
 select.onchange=changeTiming
 changeTiming()
