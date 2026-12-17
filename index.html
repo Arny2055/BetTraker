@@ -1,0 +1,73 @@
+<!doctype html><html lang=es><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>BETAGS · Scanner</title>
+<style>
+*{box-sizing:border-box}body{background:radial-gradient(ellipse at top right,#10323c,transparent 540px),#080e17;color:#eff6ff;font:15px system-ui;margin:auto;max-width:900px;padding:20px 14px 80px;color-scheme:dark}header,nav,.row,summary{display:flex;align-items:center;justify-content:space-between;gap:9px;flex-wrap:wrap}header{margin:10px 0 30px;font-size:21px;letter-spacing:1px}b,em,.pos{color:#59f3c2}em{font-style:normal;font-size:12px;letter-spacing:2px}.neg,#msg{color:#ff9e92}section,article,details{padding:17px;border:1px solid #26364b;border-radius:18px;background:#101b2a;margin:14px 0}button,input,select{padding:11px;background:#19293e;color:inherit;border:1px solid #324761;border-radius:11px;font:inherit;min-width:0}button,summary{cursor:pointer;font-weight:650}button:hover,.on{background:#5bf2c6;color:#092322}nav button,.row>*{flex:1}h2{margin:8px 0 15px;font-size:22px}small,label,p{color:#a9bbcd;line-height:1.55}label{display:block;margin:9px 0}input:not([type=checkbox]),select{width:100%;display:block;margin:4px 0}input[type=checkbox]{accent-color:#58efcb;width:17px;height:17px;vertical-align:middle}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:0 10px;max-height:285px;overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px;text-align:right}td,th{padding:9px 2px;border-top:1px solid #28394d}th{font-size:12px;color:#97aec3}td:first-child,th:first-child{text-align:left}td small{display:block;font-size:10px;max-width:120px;margin-left:auto;overflow-wrap:anywhere}#login{max-width:440px;margin:10vh auto}#msg{overflow-wrap:anywhere}button{font-size:14px}footer{text-align:center;color:#899db5;margin:30px 0;font-size:12px}
+</style>
+<header><strong>BET<b>AGS</b>　<em>SCANNER</em></strong><button id=exitBtn hidden>Salir</button></header>
+<section id=login><em>ACCESO PERSONAL</em><h2>Tu radar de fútbol</h2><form id=access><label>Correo<input type=email required name=email autocomplete=email></label><label>Contraseña<input type=password required minlength=8 name=password autocomplete=current-password></label><div class=row><button class=on>Entrar</button><button value=new>Crear cuenta</button></div></form></section>
+<nav hidden id=tabs style="display:none"><button id=games>Partidos</button><button id=bots>Bots</button><button id=refresh>Actualizar</button></nav><p role=status id=msg></p><main id=app></main><footer>Hora de Aguascalientes · Simulación a 1 unidad por señal · +18</footer>
+<script type=module>
+const $=s=>document.getElementById(s),app=$('app'),key='sb_publishable_UrdIPeKXpOlKJkXkWDSy1Q_2P5Ui44c',url='https://djvjhtkvghxnwlmaldiz.supabase.co',zone='America/Mexico_City'
+const labels={'1':'Local','X':'Empate','2':'Visitante',O:'Over 2.5',U:'Under 2.5',Y:'BTTS Sí',N:'BTTS No'},markets=['1','X','2','O','U','Y','N']
+const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const time=d=>new Date(d).toLocaleTimeString('es-MX',{timeZone:zone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}),date=d=>new Date(d).toLocaleDateString('sv-SE',{timeZone:zone}),fmt=x=>Number(x).toFixed(2),signed=x=>'<span class="'+(x<0?'neg':'pos')+'">'+(x>0?'+':'')+fmt(x)+'</span>'
+let session=JSON.parse(sessionStorage.session||'null'),leagues=[],day=date(Date.now()),tab='games',version=0
+function error(e){$('msg').textContent=e.message||e}
+window.onunhandledrejection=e=>error(e.reason)
+async function request(path,data,method=data?'POST':'GET'){
+let headers={apikey:key,'Content-Type':'application/json'}
+if(session&&path.startsWith('rest/'))headers.Authorization='Bearer '+session.access_token
+let res=await fetch(url+'/'+path,{headers,method,body:data?JSON.stringify(data):undefined}),s=await res.text(),r=s?JSON.parse(s):null
+if(!res.ok)throw Error(r?.msg||r?.message||r?.error_description||'No se pudo conectar')
+return r}
+const api=(path,...a)=>request('rest/v1/sc_'+path,...a)
+$('exitBtn').onclick=()=>{sessionStorage.removeItem('session');location.reload()}
+$('access').onsubmit=async e=>{e.preventDefault();$('msg').textContent='';let r=await request('auth/v1/'+(e.submitter?.value?'signup':'token?grant_type=password'),Object.fromEntries(new FormData(e.target)))
+if(!r.access_token)return error('Revisa tu correo para confirmar la cuenta e inicia sesión.')
+session=r;sessionStorage.session=JSON.stringify(r);render()}
+async function render(next=tab){
+if(!session)return
+const v=++version;tab=next;$('login').hidden=true;$('exitBtn').hidden=false;$('tabs').style.display='flex';$('msg').textContent='';app.textContent='Consultando…'
+for(let k of ['games','bots'])$(k).className=tab===k?'on':''
+if(session.expires_at*1000<Date.now()+60000){session=await request('auth/v1/token?grant_type=refresh_token',{refresh_token:session.refresh_token});sessionStorage.session=JSON.stringify(session)}
+leagues=await api('leagues?active=eq.true&order=rank')
+if(v!==version)return
+if(tab==='games'){
+let start=day+'T06:00:00Z',end=new Date(Date.parse(start)+86400000).toISOString()
+let rows=await api('board?kick=gte.'+start+'&kick=lt.'+end+'&order=kick')
+if(v!==version)return
+app.innerHTML='<section><div class=row><input aria-label=Fecha type=date id=day value="'+day+'"><button id=today>Hoy</button></div><small>'+rows.length+' partidos · '+leagues.filter(l=>l.loaded).length+'/'+leagues.length+' ligas cargadas</small></section>'+ (rows.map(card).join('')||'<p>Sin partidos registrados en esta fecha.</p>')
+$('day').onchange=e=>{if(e.target.value){day=e.target.value;render()}};$('today').onclick=()=>{day=date(Date.now());render()}
+}else await botList(v)
+}
+function card(g){
+let league=leagues.find(l=>l.id===g.lid),s='<article><em>'+esc(league?.country)+' · '+esc(league?.name)+'</em><h2>'+esc(g.home)+' '+(g.hg==null?'vs':g.hg+' – '+g.ag)+' '+esc(g.away)+'</h2><small>'+time(g.kick)+' · '+esc(g.status)+'</small>'
+if(g.status!=='NS')return s+'</article>'
+s+='<p>'+(g.probs?'λ '+fmt(g.x)+' / '+fmt(g.y)+' · Muestra en casa y fuera '+g.hn+' / '+g.an:'Sin muestra completa o inicio pendiente de confirmar')+'</p><table><tr><th>Selección</th><th>Prob.</th><th>Cuota · Casa</th><th>EV</th></tr>'
+for(let m of markets){let p=g.probs?.[m],q=g.prices?.[m],old=q&&Date.now()-Date.parse(q[2])>21600000
+s+='<tr><td>'+labels[m]+'</td><td>'+(p==null?'—':fmt(p*100)+'%')+'</td><td>'+(q?fmt(q[0])+'<small>'+esc(q[1])+' · '+time(q[2])+(old?' · vencida':'')+'</small>':'—')+'</td><td>'+(q&&!old&&p!=null?signed((p*q[0]-1)*100)+'%':'—')+'</td></tr>'}
+return s+'</table><small>— Dato no disponible · Mejor cuota por selección</small></article>'}
+async function botList(v){
+let bs=await api('bots?order=name'),all=[]
+for(let i=0;;i+=500){let page=await api('picks?select=bot,fid,market,price,book,prob,ev,created,profit,sc_games(home,away,kick,hg,ag)&order=created.desc,bot,fid,market&limit=500&offset='+i);all.push(...page);if(page.length<500)break}
+if(v!==version)return
+app.innerHTML='<section><div class=row><h2>Mis bots</h2><button class=on id=add>+ Crear bot</button></div><small>Escaneo cada minuto · Próximas 48 h · Cuotas capturadas hace menos de 6 h</small></section>'
+$('add').onclick=()=>edit({})
+for(let b of bs){
+let ps=all.filter(x=>x.bot===b.id),closed=ps.filter(x=>x.profit!=null&&x.profit!==0),sum=closed.reduce((a,x)=>a+x.profit,0),el=document.createElement('article')
+el.innerHTML='<em>'+(b.active?'ACTIVO':'EN PAUSA')+' · '+b.leagues.length+' LIGAS</em><h2>'+esc(b.name)+'</h2><p>'+b.markets.map(m=>labels[m]).join(' · ')+'</p>Profit '+signed(sum)+' u　ROI '+(closed.length?signed(sum/closed.length*100)+'%':'—')+'<p>'+closed.length+' liquidadas · '+ps.filter(x=>x.profit==null).length+' pendientes</p><div class=row><button>Editar</button><button>'+(b.active?'Pausar':'Activar')+'</button></div><details><summary>Historial ('+ps.length+')</summary>'+ps.map(x=>'<p>'+date(x.created)+' '+time(x.created)+' · '+esc(x.sc_games.home)+' vs '+esc(x.sc_games.away)+'<br>'+labels[x.market]+' @ '+fmt(x.price)+' '+esc(x.book)+' · '+fmt(x.prob*100)+'% · EV '+signed(x.ev)+'%<br>'+(x.profit==null?'Pendiente':x.profit===0?'Anulada':signed(x.profit)+' u')+'</p>').join('')+'</details>'
+el.querySelector('button').onclick=()=>edit(b);el.querySelectorAll('button')[1].onclick=async()=>{await api('bots?id=eq.'+b.id,{active:!b.active},'PATCH');render()};app.append(el)}}
+function edit(b){
+tab='edit';let checks=(k,arr)=>'<div class=grid>'+arr.map(([id,n])=>'<label><input type=checkbox name='+k+' value="'+id+'" '+(b[k]?.includes(id)?'checked':'')+'>'+esc(n)+'</label>').join('')+'</div>'
+app.innerHTML='<form id=editor><section><h2>'+(b.id?'Editar':'Crear')+' bot</h2><label>Nombre<input required name=name maxlength=70 value="'+esc(b.name)+'"></label><p>Selecciones</p>'+checks('markets',markets.map(m=>[m,labels[m]]))+
+[['p','Probabilidad (%)',55,100],['o','Cuota decimal',1.01,100],['e','EV (%)',0,1000]].map(([k,n,l,h])=>'<p>'+n+'</p><div class=row>'+['min','max'].map((x,i)=>'<label>'+(i?'Máximo':'Mínimo')+'<input required type=number step=any name='+k+x+' value="'+(b[k+x]??(i?h:l))+'"></label>').join('')+'</div>').join('')+
+'<label>Posición de cuota en cada mercado<select name=mode><option value=all>Todas, incluido el empate intermedio</option><option value=both>Ambas (menor y mayor)</option><option value=min>Solo la menor</option><option value=max>Solo la mayor</option></select></label><small>Se compara la mejor cuota de cada resultado dentro del mismo mercado.</small></section><section><div class=row><h2>Ligas</h2><button type=button id=toggle>Todas / ninguna</button></div>'+checks('leagues',leagues.map(l=>[l.id,l.country+' · '+l.name+(l.loaded?'':' (pendiente)')]))+'</section><div class=row><button type=button id=cancel>Cancelar</button><button class=on>Guardar bot</button></div><p id=err></p></form>'
+let f=$('editor');f.elements.mode.value=b.mode||'all';$('cancel').onclick=()=>render('bots')
+$('toggle').onclick=()=>{let a=[...f.querySelectorAll('[name=leagues]')],on=a.some(x=>!x.checked);a.forEach(x=>x.checked=on)}
+f.onsubmit=async e=>{e.preventDefault();let d=new FormData(f),o=Object.fromEntries(d);o.leagues=d.getAll('leagues').map(Number);o.markets=d.getAll('markets')
+try{if(!o.leagues.length||!o.markets.length)throw Error('Selecciona ligas y mercados.')
+for(let k of ['p','o','e'])if(+o[k+'min']>+o[k+'max'])throw Error('Revisa mínimos y máximos.')
+if(o.pmin<0||o.pmax>100||o.omin<1)throw Error('Revisa la probabilidad y la cuota.')
+e.submitter.disabled=true;await api('bots'+(b.id?'?id=eq.'+b.id:''),o,b.id?'PATCH':'POST');render('bots')}catch(er){e.submitter.disabled=false;$('err').textContent=er.message}};window.scrollTo(0,0)}
+$('games').onclick=()=>render('games');$('bots').onclick=()=>render('bots');$('refresh').onclick=()=>render(tab==='edit'?'bots':tab)
+render()
+</script></html>
