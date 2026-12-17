@@ -1,6 +1,6 @@
 import {createClient} from "npm:@supabase/supabase-js@2";
 const db=createClient(Deno.env.get("SUPABASE_URL")!,Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
-const secret=Deno.env.get('BETAGS_TELEGRAM_BOT_TOKEN'),chat=Deno.env.get('BETAGS_TELEGRAM_CHAT_ID');
+const secret=Deno.env.get('BETAGS_TELEGRAM_BOT_TOKEN');
 async function telegram(method:string,body:object){
  const r=await fetch('https://api.telegram.org/bot'+secret+'/'+method,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(9000)});
  return await r.json()
@@ -45,12 +45,12 @@ Deno.serve(async req=>{
  let sent=0;
  try{
  await rpc('auth')
- if(!secret||!chat)return Response.json({configured:false})
- const c=await telegram('getChat',{chat_id:chat})
- if(!c.ok||c.result.type!=='private'||String(c.result.id)!==chat)return Response.json({private:false})
+ if(!secret)return Response.json({configured:false})
  for(let i=0;i<15;i++){
  const p=await rpc('claim')
  if(!p)break
+ const chat=p.recipient
+ if(typeof chat!=='string'||!/^\d{1,16}$/.test(chat)){await rpc('retry',p.id,0,30);break}
  let r
  try{
  if(Date.parse(p.kick)<=Date.now()){await rpc('expired',p.id);continue}
