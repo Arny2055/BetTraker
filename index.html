@@ -48,7 +48,8 @@ try{sessionStorage.removeItem(sessionKey)}catch{}
 $('account').textContent='Entrar'
 }
 async function authPost(path,body){
-const res=await fetch(url+'/auth/v1/'+path,{method:'POST',headers:{apikey:key,'Content-Type':'application/json'},body:JSON.stringify(body)})
+const destination=(path==='otp'||path==='signup')?'?redirect_to='+encodeURIComponent('https://arny2055.github.io/BetTraker/'):''
+const res=await fetch(url+'/auth/v1/'+path+destination,{method:'POST',headers:{apikey:key,'Content-Type':'application/json'},body:JSON.stringify(body)})
 const data=await res.json()
 if(!res.ok){
 if(res.status===429)throw Error('Demasiados intentos. Espera unos minutos antes de volver a intentarlo.')
@@ -122,6 +123,7 @@ if(mode==='verify'){
 const raw=$('proof').value.trim()
 let link
 try{link=new URL(raw)}catch{}
+if(link?.hostname==='localhost')throw Error('Ese enlace ya se abrió. Solicita otro y copia el botón del correo sin abrirlo.')
 if(link?.origin!==url||link.pathname!=='/auth/v1/verify'||!['email','signup','magiclink'].includes(link.searchParams.get('type'))||!link.searchParams.get('token'))throw Error('Copia el enlace completo de Supabase.')
 $('proof').value=''
 data=await authPost('verify',{type:'email',token_hash:link.searchParams.get('token')})
@@ -130,7 +132,7 @@ const register=mode==='register'
 if(register&&password.value.length<8)throw Error('Para crear una cuenta usa al menos 8 caracteres.')
 data=await authPost(register?'signup':'token?grant_type=password',{email:address,password:password.value})
 if(register&&!data.access_token){
-note.textContent='Si tu cuenta es nueva, confirma el correo de Supabase y vuelve aquí para entrar. Si ya tienes cuenta, pulsa Entrar.'
+note.textContent='Si tu cuenta es nueva, copia el enlace de confirmación sin abrirlo y pégalo en Crear o recuperar contraseña. Si ya tienes cuenta, pulsa Entrar.'
 return
 }
 }
@@ -148,6 +150,7 @@ $('checkRecovery').onsubmit=e=>{e.preventDefault();login('verify')}
 }
 $('account').textContent=session?'Mi cuenta':'Entrar'
 $('account').onclick=accountPage
+const callback=new URLSearchParams(location.hash.slice(1))
 if(location.hash)history.replaceState(null,'',location.pathname+location.search)
 let leagues=[],day=date(Date.now()),tab='games',version=0
 function error(e){$('msg').textContent=e.message||e}
@@ -404,5 +407,39 @@ for(let k of ['p','o','e'])if(+o[k+'min']>+o[k+'max'])throw Error('Revisa mínim
 if(o.pmin<0||o.pmax>100||o.omin<1)throw Error('Revisa la probabilidad y la cuota.')
 e.submitter.disabled=true;await api('bots'+(b.id?'?id=eq.'+b.id:''),o,b.id?'PATCH':'POST');render('bots')}catch(er){e.submitter.disabled=false;$('err').textContent=er.message}};window.scrollTo(0,0)}
 $('games').onclick=()=>{reviewing=null;render('games')};$('bots').onclick=()=>{reviewing=null;render('bots')};$('refresh').onclick=()=>render(tab==='edit'?'bots':tab)
-render()
+async function openAccount(){
+$('tabs').style.display='flex'
+if(session)await ensureSession()
+accountPage()
+if(!session)$('recovery').hidden=false
+}
+async function startApp(){
+const direct=new URLSearchParams(location.search).has('cuenta')
+if(callback.has('error')||callback.has('error_code')){
+await openAccount()
+$('msg').textContent=session?'Tu sesión ya está abierta. Puedes establecer tu contraseña aquí.':'El enlace venció o ya se usó. Solicita uno nuevo y cópialo sin abrirlo.'
+return
+}
+if(callback.has('access_token')){
+try{
+const token=callback.get('access_token')
+const res=await fetch(url+'/auth/v1/user',{headers:{apikey:key,Authorization:'Bearer '+token}})
+if(!res.ok)throw Error()
+const user=await res.json()
+if(!user.email_confirmed_at||!user.email||!callback.get('refresh_token'))throw Error()
+if(session&&session.email!==user.email)throw Error()
+if(!session&&!window.confirm('¿Quieres entrar con tu cuenta '+user.email+'? Si no es tu correo, cancela.'))return render()
+const data=await authPost('token?grant_type=refresh_token',{refresh_token:callback.get('refresh_token')})
+if(data.user?.id!==user.id)throw Error()
+saveAccount(data)
+await openAccount()
+$('msg').textContent='Correo verificado. Ya puedes usar tu cuenta.'
+}catch{await openAccount();$('msg').textContent='No se pudo validar el enlace para esta cuenta.'}
+finally{callback.delete('access_token');callback.delete('refresh_token')}
+return
+}
+if(direct)return openAccount()
+return render()
+}
+startApp()
 </script></html>
