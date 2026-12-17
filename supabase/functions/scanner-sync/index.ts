@@ -10,13 +10,19 @@ function parse(path:string,j:any){
  return {rows:list.filter((x:any,i:number)=>list.findIndex((y:any)=>+y.league.id===+x.league.id)===i).slice(0,100).map((x:any,i:number)=>({id:x.league.id,name:x.league.name,country:x.country.name,season:x.s.year,rank:i+1}))}
  }
  if(path.startsWith("fixtures"))return {rows:rows.map((x:any)=>({id:x.fixture.id,lid:x.league.id,season:x.league.season??(Number(path.split('season=')[1])||null),kick:x.fixture.date,status:x.fixture.status.short,h:x.teams.home.id,a:x.teams.away.id,home:x.teams.home.name,away:x.teams.away.name,hg:x.score?.fulltime?.home??(["AET","PEN"].includes(x.fixture.status.short)?null:x.goals.home),ag:x.score?.fulltime?.away??(["AET","PEN"].includes(x.fixture.status.short)?null:x.goals.away)}))};
- const best=new Map();
+ const best=new Map(),books=new Map<string,Record<string,number>>();
+ const fixture=Number(path.match(/^odds\?fixture=(\d+)/)?.[1]);
  for(const x of rows)for(const b of x.bookmakers)for(const m of b.bets)for(const v of m.values){
  let market=({"1:Home":"1","1:Draw":"X","1:Away":"2","5:Over 2.5":"O","5:Under 2.5":"U","8:Yes":"Y","8:No":"N"} as Record<string,string>)[m.id+":"+v.value];
  let fid=x.fixture.id,k=fid+":"+market,price=Number(v.odd);
- if(market&&price>1&&price>(best.get(k)?.price||0))best.set(k,{fid,market,price,book:b.name})
+ if(!market||!Number.isFinite(price)||price<=1||typeof b.name!=="string"||!b.name.trim())continue;
+ if(Number(fid)===fixture){
+ const prices=books.get(b.name)??{};
+ prices[market]=Math.max(prices[market]||0,price);books.set(b.name,prices);
  }
- return {rows:[...best.values()],next:j.paging.current<j.paging.total?path.replace(/page=\d+$/,"page="+(j.paging.current+1)):null}
+ if(price>(best.get(k)?.price||0))best.set(k,{fid,market,price,book:b.name})
+ }
+ return {rows:[...best.values()],books:Object.fromEntries(books),next:j.paging.current<j.paging.total?path.replace(/page=\d+$/,"page="+(j.paging.current+1)):null}
 }
 Deno.serve(async req=>{
  const token=req.headers.get("x-scanner");if(!token)return new Response("Denied",{status:403});
