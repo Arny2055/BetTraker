@@ -52,7 +52,8 @@ const destination=(path==='otp'||path==='signup')?'?redirect_to='+encodeURICompo
 const res=await fetch(url+'/auth/v1/'+path+destination,{method:'POST',headers:{apikey:key,'Content-Type':'application/json'},body:JSON.stringify(body)})
 const data=await res.json()
 if(!res.ok){
-if(res.status===429)throw Error('Demasiados intentos. Espera unos minutos antes de volver a intentarlo.')
+if(data.error_code==='over_email_send_rate_limit'||(res.status===429&&['signup','otp'].includes(path)))throw Error('Límite temporal de correos. No se envió otro enlace. Si tienes BETAGS abierto con sesión iniciada, ve a Mi cuenta → Establecer contraseña. Si no, espera antes de solicitar uno nuevo.')
+if(res.status===429)throw Error('Demasiados intentos de acceso. Inténtalo más tarde.')
 if(data.error_code==='email_not_confirmed')throw Error('Confirma tu correo una sola vez y vuelve a entrar.')
 if(data.error_code==='invalid_credentials')throw Error('Revisa el correo y la contraseña. Si antes entrabas por enlace, usa Crear o recuperar contraseña.')
 if(data.error_code==='weak_password')throw Error('Elige una contraseña más segura.')
@@ -102,7 +103,7 @@ try{await fetch(url+'/auth/v1/logout?scope=local',{method:'POST',headers:{apikey
 }
 return
 }
-app.innerHTML='<section id=signin><em>BETAGS · ACCESO PERSONAL</em><h2>Mis bots</h2><form id=credentials><label>Correo electrónico<input id=email type=email required autocomplete=email autocapitalize=none></label><label>Contraseña<input id=password type=password required autocomplete=current-password></label><button class=on type=submit>Entrar</button><button style="margin-top:10px" type=submit value=register>Crear cuenta</button></form><p id=notice role=status></p><button id=help>Crear o recuperar contraseña</button><div hidden id=recovery><p>Escribe tu correo arriba y solicita el enlace para verificar tu cuenta. Cópialo sin abrirlo y pégalo aquí para elegir tu contraseña.</p><button id=sendRecovery>Solicitar enlace</button><form id=checkRecovery><label>Enlace del correo<input type=password id=proof required autocomplete=off></label><button>Continuar</button></form><p id=recoveryNote role=status></p></div></section>'
+app.innerHTML='<section id=signin><em>BETAGS · ACCESO PERSONAL</em><h2>Mis bots</h2><form id=credentials><label>Correo electrónico<input id=email type=email required autocomplete=email autocapitalize=none></label><div id=loginFields><label>Contraseña<input id=password type=password required autocomplete=current-password></label><button class=on type=submit>Entrar</button><button style="margin-top:10px" type=submit value=register>Crear cuenta</button></div></form><p id=notice role=status></p><button id=help>Crear o recuperar contraseña</button><div hidden id=recovery><p>Solicita un solo enlace. En Mail, copia el enlace original sin abrirlo. Pégalo abajo para elegir una contraseña.</p><button id=sendRecovery>Solicitar enlace</button><form id=checkRecovery><label>Enlace del correo<input type=text id=proof required autocomplete=off autocapitalize=none autocorrect=off spellcheck=false placeholder="Pega el enlace aquí" style="-webkit-text-security:disc"></label><button>Continuar</button></form><p id=recoveryNote role=status></p><button id=backLogin>Volver a Entrar</button></div></section>'
 const email=$('email'),password=$('password'),notice=$('notice'),buttons=$('signin').querySelectorAll('button')
 let busy=false
 async function login(mode){
@@ -121,6 +122,7 @@ return
 let data
 if(mode==='verify'){
 const raw=$('proof').value.trim()
+if(!raw.startsWith('https://')&&!raw.includes('localhost'))throw Error('Este campo es para el enlace de Supabase. La contraseña se elige en el siguiente paso.')
 let link
 try{link=new URL(raw)}catch{}
 if(link?.hostname==='localhost')throw Error('Ese enlace ya se abrió. Solicita otro y copia el botón del correo sin abrirlo.')
@@ -143,8 +145,19 @@ if(mode==='verify'){accountPage();$('changePassword').elements.newpassword.focus
 await render('bots')
 }catch(e){note.textContent=e.message}finally{buttons.forEach(b=>b.disabled=false);busy=false}
 }
-$('credentials').onsubmit=e=>{e.preventDefault();login(e.submitter?.value==='register'?'register':'password')}
-$('help').onclick=()=>{$('recovery').hidden=!$('recovery').hidden}
+$('credentials').onsubmit=e=>{e.preventDefault();if(!$('recovery').hidden)return;login(e.submitter?.value==='register'?'register':'password')}
+function recoveryView(open){
+$('recovery').hidden=!open
+$('loginFields').hidden=open
+$('help').hidden=open
+password.disabled=open
+password.value=''
+$('proof').value=''
+notice.textContent=''
+$('recoveryNote').textContent=''
+}
+$('help').onclick=()=>recoveryView(true)
+$('backLogin').onclick=()=>recoveryView(false)
 $('sendRecovery').onclick=()=>login('send')
 $('checkRecovery').onsubmit=e=>{e.preventDefault();login('verify')}
 }
@@ -411,7 +424,7 @@ async function openAccount(){
 $('tabs').style.display='flex'
 if(session)await ensureSession()
 accountPage()
-if(!session)$('recovery').hidden=false
+if(!session)$('help').onclick()
 }
 async function startApp(){
 const direct=new URLSearchParams(location.search).has('cuenta')
