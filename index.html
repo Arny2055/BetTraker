@@ -18,6 +18,9 @@
 .reviewButton{width:100%;margin:12px 0 9px}
 #detail article p:last-child{margin-bottom:0}
 #totals h2{font-size:28px;font-variant-numeric:tabular-nums}
+.removeBot{display:block;width:100%;margin-top:10px;color:#ffaba1;border-color:#713c41;background:#271c27}
+.removeBot:hover{background:#512732;color:#fff}
+.removeBot:disabled{opacity:.6}
 </style>
 <header><strong>BET<b>AGS</b>　<em>SCANNER</em></strong><em>ACCESO DIRECTO</em></header>
 <nav hidden id=tabs style="display:none"><button id=games>Partidos</button><button id=bots>Bots</button><button id=refresh>Actualizar</button></nav><p role=status id=msg></p><main id=app></main><footer>Hora de Aguascalientes · Simulación con stake fijo por bot · +18</footer>
@@ -43,7 +46,7 @@ function error(e){$('msg').textContent=e.message||e}
 window.onunhandledrejection=e=>error(e.reason)
 async function request(path,data,method=data?'POST':'GET'){
 let headers={apikey:key,'Content-Type':'application/json'}
-if(device&&/^rest\/v1\/sc_(bots|picks)/.test(path))headers['x-betags-device']=device
+if(device&&(path==='rest/v1/rpc/sc_remove_bot'||/^rest\/v1\/sc_(bots|picks)/.test(path)))headers['x-betags-device']=device
 if(method==='PATCH'&&path.includes('select=stake,'))headers.Prefer='return=representation'
 let res=await fetch(url+'/'+path,{headers,method,body:data?JSON.stringify(data):undefined}),s=await res.text(),r=s?JSON.parse(s):null
 if(!res.ok)throw Error(r?.msg||r?.message||r?.error_description||'No se pudo conectar')
@@ -168,6 +171,18 @@ for(const btn of $('reviewNav').children)btn.onclick=()=>show(btn.dataset.view)
 show(view)
 window.scrollTo(0,0)
 }
+async function removeBot(b,btn){
+if(!window.confirm('¿Eliminar el bot «'+b.name+'»?\n\nSe quitará de tu lista y dejará de generar alertas. Su historial quedará en Supabase y las señales pendientes se seguirán liquidando. Si creas otro con el mismo nombre, empezará en cero.'))return
+btn.disabled=true
+btn.textContent='Eliminando…'
+try{
+const removed=await request('rest/v1/rpc/sc_remove_bot',{target:b.id})
+if(removed!==true)throw Error('El bot ya no está disponible. Actualiza la lista.')
+reviewing=null
+await render('bots')
+if(tab==='bots')$('msg').textContent='Bot eliminado. El historial se conservó en Supabase.'
+}catch(e){btn.disabled=false;btn.textContent='Eliminar bot';error(e)}
+}
 async function botList(v){
 if(!device){app.textContent='Activa el almacenamiento de este navegador para guardar tus bots.';return}
 let bs=await api('bots?order=name'),all=[]
@@ -182,8 +197,9 @@ app.innerHTML='<section><div class=row><h2>Mis bots</h2><button class=on id=add>
 $('add').onclick=()=>edit({})
 for(let b of bs){
 let ps=all.filter(x=>x.bot===b.id),s=stats(ps,b.stake),el=document.createElement('article')
-el.innerHTML='<em>'+(b.active?'ACTIVO':'EN PAUSA')+' · '+b.leagues.length+' LIGAS</em><h2>'+esc(b.name)+'</h2><p>'+b.markets.map(m=>labels[m]).join(' · ')+'</p><p>'+timing(b)+'</p>Profit '+signed(s.profit)+' '+b.stake_unit+'　ROI '+s.roi+'<p>'+s.n+' liquidadas · '+s.pending+' pendientes · Stake '+fmt(b.stake)+' '+b.stake_unit+'</p>'+clvSummary(ps)+'<button class="reviewButton on">Revisar bot</button><div class=row><button>Editar</button><button>'+(b.active?'Pausar':'Activar')+'</button></div>'
-const [openBot,editBot,toggleBot]=el.querySelectorAll('button')
+el.innerHTML='<em>'+(b.active?'ACTIVO':'EN PAUSA')+' · '+b.leagues.length+' LIGAS</em><h2>'+esc(b.name)+'</h2><p>'+b.markets.map(m=>labels[m]).join(' · ')+'</p><p>'+timing(b)+'</p>Profit '+signed(s.profit)+' '+b.stake_unit+'　ROI '+s.roi+'<p>'+s.n+' liquidadas · '+s.pending+' pendientes · Stake '+fmt(b.stake)+' '+b.stake_unit+'</p>'+clvSummary(ps)+'<button class="reviewButton on">Revisar bot</button><div class=row><button>Editar</button><button>'+(b.active?'Pausar':'Activar')+'</button></div><button type=button class=removeBot>Eliminar bot</button>'
+const [openBot,editBot,toggleBot,remove]=el.querySelectorAll('button')
+remove.onclick=()=>removeBot(b,remove)
 openBot.onclick=()=>review(b,ps)
 editBot.onclick=()=>edit(b);toggleBot.onclick=async()=>{await api('bots?id=eq.'+b.id,{active:!b.active},'PATCH');render()};app.append(el)}}
 const scanHours=[48,24,12,6,3,1]
