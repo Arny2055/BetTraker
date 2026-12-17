@@ -21,6 +21,10 @@
 .removeBot{display:block;width:100%;margin-top:10px;color:#ffaba1;border-color:#713c41;background:#271c27}
 .removeBot:hover{background:#512732;color:#fff}
 .removeBot:disabled{opacity:.6}
+#reviewNav,.btDates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#btForm button{width:100%}.btDates input{padding:9px 4px}
+#btReport h2,#btReport h3{overflow-wrap:anywhere}
+@media(min-width:560px){#reviewNav{grid-template-columns:repeat(4,minmax(0,1fr))}}
 </style>
 <header><strong>BET<b>AGS</b>　<em>SCANNER</em></strong><em>ACCESO DIRECTO</em></header>
 <nav hidden id=tabs style="display:none"><button id=games>Partidos</button><button id=bots>Bots</button><button id=refresh>Actualizar</button></nav><p role=status id=msg></p><main id=app></main><footer>Hora de Aguascalientes · Simulación con stake fijo por bot · +18</footer>
@@ -46,7 +50,7 @@ function error(e){$('msg').textContent=e.message||e}
 window.onunhandledrejection=e=>error(e.reason)
 async function request(path,data,method=data?'POST':'GET'){
 let headers={apikey:key,'Content-Type':'application/json'}
-if(device&&(path==='rest/v1/rpc/sc_remove_bot'||/^rest\/v1\/sc_(bots|picks)/.test(path)))headers['x-betags-device']=device
+if(device&&(path==='rest/v1/rpc/sc_remove_bot'||path==='rest/v1/rpc/sc_backtest'||/^rest\/v1\/sc_(bots|picks)/.test(path)))headers['x-betags-device']=device
 if(method==='PATCH'&&path.includes('select=stake,'))headers.Prefer='return=representation'
 let res=await fetch(url+'/'+path,{headers,method,body:data?JSON.stringify(data):undefined}),s=await res.text(),r=s?JSON.parse(s):null
 if(!res.ok)throw Error(r?.msg||r?.message||r?.error_description||'No se pudo conectar')
@@ -155,14 +159,44 @@ finally{fields.forEach(f=>f.disabled=false)}
 }
 preview()
 }
+function backtestResults(r,page){
+const unit=esc(r.unit),start=r.archive_start?date(r.archive_start)+' · '+time(r.archive_start):'Sin registros'
+const coverage='<section><em>COBERTURA</em><h3>'+r.covered+' de '+r.finished+' partidos finalizados</h3><p>Con al menos una cuota y probabilidad evaluables para este horario y mercado. La cobertura de horarios puede ser parcial.</p><small>Primer registro de BETAGS · '+start+'</small></section>'
+if(!r.total)return coverage+'<section>'+(r.covered?'Ninguna selección cumplió todos los filtros.':'Aún no hay partidos finalizados con datos compatibles en este periodo.')+'</section>'
+const info='<section><em>PROFIT SIMULADO</em><h2>'+signed(r.net)+' '+unit+'</h2><b>ROI '+signed(r.roi)+'%</b> · Acierto '+fmt(100*r.wins/r.total)+'%<p>'+r.total+(r.total===1?' señal':' señales')+' · Ganadas '+r.wins+' · Perdidas '+(r.total-r.wins)+'<br>Stake '+fmt(r.stake)+' '+unit+' · Total '+fmt(r.total*r.stake)+' '+unit+'</p><small>CLV medio '+(r.clv_n?signed(r.clv)+'% en '+r.clv_n+' señales':'sin referencias de cierre')+'</small></section>'
+const cards=r.rows.map(x=>'<article><small>'+date(x.kick)+' · '+time(x.kick)+'</small><h3>'+esc(x.home)+' '+x.hg+' – '+x.ag+' '+esc(x.away)+'</h3><b>'+labels[x.market]+' @ '+fmt(x.price)+'</b> · '+esc(x.book)+'<p>Probabilidad '+fmt(x.prob*100)+'% · EV '+signed(x.ev)+'%<br>Resultado '+signed(x.profit*r.stake)+' '+unit+(x.clv==null?'':' · CLV '+signed(x.clv)+'%')+'</p><small>Señal simulada · '+date(x.observed)+' '+time(x.observed)+(x.slot?' · '+(x.slot/60)+' h antes':'')+'<br>Cuota capturada · '+date(x.seen)+' '+time(x.seen)+'</small></article>').join('')
+return info+coverage+'<h3>Señales simuladas</h3>'+cards+(r.total>50?'<div class=row><button id=btPrev '+(page?'':'disabled')+'>Anterior</button><small>Página '+(page+1)+' de '+Math.ceil(r.total/50)+'</small><button id=btNext '+((page+1)*50>=r.total?'disabled':'')+'>Siguiente</button></div>':'')
+}
+function backtestPanel(b){
+const today=date(Date.now()),initial=date(Date.now()-29*86400000)
+$('detail').innerHTML='<section><em>BACKTESTING</em><p>Prueba las reglas actuales del bot con los partidos finalizados de las ligas elegidas, incluso si se jugaron antes de crearlo.</p><small>'+timing(b)+' · Stake '+fmt(b.stake)+' '+esc(b.stake_unit)+'</small><form id=btForm><div class=btDates><label>Desde<input type=date name=first_day required max="'+today+'" value="'+initial+'"></label><label>Hasta<input type=date name=last_day required max="'+today+'" value="'+today+'"></label></div><button class=on>Ejecutar backtesting</button></form><p><small>Fechas de inicio del partido en Aguascalientes. Se cuenta la primera señal válida por partido y selección. No envía alertas ni modifica el historial.</small></p></section><div id=btReport aria-live=polite></div>'
+const form=$('btForm'),out=$('btReport')
+let seq=0
+async function run(page,range){
+const n=++seq
+if(range.first_day>range.last_day){out.textContent='La fecha inicial debe ser anterior o igual a la final.';return}
+out.textContent='Evaluando partidos…'
+try{
+const result=await request('rest/v1/rpc/sc_backtest',{target:b.id,...range,page_no:page})
+if(n!==seq||!out.isConnected)return
+out.innerHTML=backtestResults(result,page)
+if($('btPrev'))$('btPrev').onclick=()=>run(page-1,range)
+if($('btNext'))$('btNext').onclick=()=>run(page+1,range)
+out.scrollIntoView({block:'start'})
+}catch(e){if(n===seq)out.textContent=e.message}
+}
+form.oninput=()=>{seq++;out.textContent=''}
+form.onsubmit=e=>{e.preventDefault();run(0,Object.fromEntries(new FormData(form)))}
+}
 function review(b,ps,view='next'){
 reviewing={id:b.id,view}
-app.innerHTML='<button id=returnBots>← Mis bots</button><section><em>'+(b.active?'ACTIVO':'EN PAUSA')+'</em><h2>'+esc(b.name)+'</h2><small>'+b.leagues.length+' ligas · '+b.markets.map(m=>labels[m]).join(' · ')+'</small><p>'+timing(b)+'</p></section><nav id=reviewNav><button data-view=past>Historial</button><button data-view=next>Próximos</button><button data-view=profit>Profit</button></nav><div id=detail></div>'
+app.innerHTML='<button id=returnBots>← Mis bots</button><section><em>'+(b.active?'ACTIVO':'EN PAUSA')+'</em><h2>'+esc(b.name)+'</h2><small>'+b.leagues.length+' ligas · '+b.markets.map(m=>labels[m]).join(' · ')+'</small><p>'+timing(b)+'</p></section><nav id=reviewNav><button data-view=past>Historial</button><button data-view=next>Próximos</button><button data-view=profit>Profit</button><button data-view=backtest>Backtesting</button></nav><div id=detail></div>'
 $('returnBots').onclick=()=>{reviewing=null;render('bots')}
 function show(which){
 reviewing.view=which
 for(const btn of $('reviewNav').children)btn.className=btn.dataset.view===which?'on':''
 if(which==='profit')return profitPanel(b,ps)
+if(which==='backtest')return backtestPanel(b)
 const future=which==='next',rows=ps.filter(x=>upcoming(x)===future)
 if(future)rows.sort((x,y)=>Date.parse(x.sc_games.kick)-Date.parse(y.sc_games.kick))
 $('detail').innerHTML='<p>'+rows.length+' señales · '+(future?'Cuotas registradas al detectar la señal':'Partidos iniciados, finalizados o anulados')+'</p>'+(rows.map(x=>pickCard(x,b)).join('')||'<section>'+(future?'Sin señales próximas para este bot.':'Todavía no hay partidos en el historial.')+'</section>')
