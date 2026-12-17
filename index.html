@@ -188,6 +188,25 @@ out.scrollIntoView({block:'start'})
 form.oninput=()=>{seq++;out.textContent=''}
 form.onsubmit=e=>{e.preventDefault();run(0,Object.fromEntries(new FormData(form)))}
 }
+function upcomingDays(rows,b,now=Date.now()){
+const groups=new Map()
+const base=Date.parse(date(now)+'T12:00:00Z')
+;['Hoy','Mañana','Pasado mañana'].forEach((name,i)=>{
+groups.set(date(base+i*86400000),{name,items:[]})
+})
+for(const row of rows.slice().sort((x,y)=>Date.parse(x.sc_games.kick)-Date.parse(y.sc_games.kick))){
+const dayKey=date(row.sc_games.kick)
+if(!groups.has(dayKey))groups.set(dayKey,{name:'Fecha posterior',items:[]})
+groups.get(dayKey).items.push(row)
+}
+let opened=false
+return Array.from(groups,([key,{name,items}])=>{
+const label=new Date(key+'T12:00:00Z').toLocaleDateString('es-MX',{timeZone:zone,weekday:'long',day:'numeric',month:'long'})
+const open=!opened&&items.length>0
+if(open)opened=true
+return '<details class="league dayGroup"'+(open?' open':'')+'><summary><strong>'+name+'<small>'+label+'</small></strong><b>'+items.length+(items.length===1?' señal':' señales')+'</b></summary>'+(items.map(x=>pickCard(x,b)).join('')||'<p style="margin:0 15px 15px">Sin señales para este día.</p>')+'</details>'
+}).join('')
+}
 function review(b,ps,view='next'){
 reviewing={id:b.id,view}
 app.innerHTML='<button id=returnBots>← Mis bots</button><section><em>'+(b.active?'ACTIVO':'EN PAUSA')+'</em><h2>'+esc(b.name)+'</h2><small>'+b.leagues.length+' ligas · '+b.markets.map(m=>labels[m]).join(' · ')+'</small><p>'+timing(b)+'</p></section><nav id=reviewNav><button data-view=past>Historial</button><button data-view=next>Próximos</button><button data-view=profit>Profit</button><button data-view=backtest>Backtesting</button></nav><div id=detail></div>'
@@ -198,8 +217,11 @@ for(const btn of $('reviewNav').children)btn.className=btn.dataset.view===which?
 if(which==='profit')return profitPanel(b,ps)
 if(which==='backtest')return backtestPanel(b)
 const future=which==='next',rows=ps.filter(x=>upcoming(x)===future)
-if(future)rows.sort((x,y)=>Date.parse(x.sc_games.kick)-Date.parse(y.sc_games.kick))
-$('detail').innerHTML='<p>'+rows.length+' señales · '+(future?'Cuotas registradas al detectar la señal':'Partidos iniciados, finalizados o anulados')+'</p>'+(rows.map(x=>pickCard(x,b)).join('')||'<section>'+(future?'Sin señales próximas para este bot.':'Todavía no hay partidos en el historial.')+'</section>')
+if(future){
+$('detail').innerHTML='<p>Cuotas registradas al detectar cada señal</p>'+upcomingDays(rows,b)
+return
+}
+$('detail').innerHTML='<p>'+rows.length+' señales · Partidos iniciados, finalizados o anulados</p>'+(rows.map(x=>pickCard(x,b)).join('')||'<section>Todavía no hay partidos en el historial.</section>')
 }
 for(const btn of $('reviewNav').children)btn.onclick=()=>show(btn.dataset.view)
 show(view)
