@@ -1,87 +1,40 @@
 <!doctype html><html lang=es><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>BETAGS · Scanner</title>
 <style>
-*{box-sizing:border-box}body{background:radial-gradient(ellipse at top right,#10323c,transparent 540px),#080e17;color:#eff6ff;font:15px system-ui;margin:auto;max-width:900px;padding:20px 14px 80px;color-scheme:dark}header,nav,.row,summary{display:flex;align-items:center;justify-content:space-between;gap:9px;flex-wrap:wrap}header{margin:10px 0 30px;font-size:21px;letter-spacing:1px}b,em,.pos{color:#59f3c2}em{font-style:normal;font-size:12px;letter-spacing:2px}.neg,#msg{color:#ff9e92}section,article,details{padding:17px;border:1px solid #26364b;border-radius:18px;background:#101b2a;margin:14px 0}button,input,select{padding:11px;background:#19293e;color:inherit;border:1px solid #324761;border-radius:11px;font:inherit;min-width:0}button,summary{cursor:pointer;font-weight:650}button:hover,.on{background:#5bf2c6;color:#092322}nav button,.row>*{flex:1}h2{margin:8px 0 15px;font-size:22px}small,label,p{color:#a9bbcd;line-height:1.55}label{display:block;margin:9px 0}input:not([type=checkbox]),select{width:100%;display:block;margin:4px 0}input[type=checkbox]{accent-color:#58efcb;width:17px;height:17px;vertical-align:middle}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:0 10px;max-height:285px;overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px;text-align:right}td,th{padding:9px 2px;border-top:1px solid #28394d}th{font-size:12px;color:#97aec3}td:first-child,th:first-child{text-align:left}td small{display:block;font-size:10px;max-width:120px;margin-left:auto;overflow-wrap:anywhere}#login{max-width:440px;margin:10vh auto}#msg{overflow-wrap:anywhere}button{font-size:14px}footer{text-align:center;color:#899db5;margin:30px 0;font-size:12px}
+*{box-sizing:border-box}body{background:radial-gradient(ellipse at top right,#10323c,transparent 540px),#080e17;color:#eff6ff;font:15px system-ui;margin:auto;max-width:900px;padding:20px 14px 80px;color-scheme:dark}header,nav,.row,summary{display:flex;align-items:center;justify-content:space-between;gap:9px;flex-wrap:wrap}header{margin:10px 0 30px;font-size:21px;letter-spacing:1px}b,em,.pos{color:#59f3c2}em{font-style:normal;font-size:12px;letter-spacing:2px}.neg,#msg{color:#ff9e92}section,article,details{padding:17px;border:1px solid #26364b;border-radius:18px;background:#101b2a;margin:14px 0}button,input,select{padding:11px;background:#19293e;color:inherit;border:1px solid #324761;border-radius:11px;font:inherit;min-width:0}button,summary{cursor:pointer;font-weight:650}button:hover,.on{background:#5bf2c6;color:#092322}nav button,.row>*{flex:1}h2{margin:8px 0 15px;font-size:22px}small,label,p{color:#a9bbcd;line-height:1.55}label{display:block;margin:9px 0}input:not([type=checkbox]),select{width:100%;display:block;margin:4px 0}input[type=checkbox]{accent-color:#58efcb;width:17px;height:17px;vertical-align:middle}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:0 10px;max-height:285px;overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px;text-align:right}td,th{padding:9px 2px;border-top:1px solid #28394d}th{font-size:12px;color:#97aec3}td:first-child,th:first-child{text-align:left}td small{display:block;font-size:10px;max-width:120px;margin-left:auto;overflow-wrap:anywhere}#msg{overflow-wrap:anywhere}button{font-size:14px}footer{text-align:center;color:#899db5;margin:30px 0;font-size:12px}
 </style>
-<header><strong>BET<b>AGS</b>　<em>SCANNER</em></strong><button id=exitBtn hidden>Salir</button></header>
-<section id=login><em>ACCESO SIN CONTRASEÑA</em><h2>Tu radar de fútbol</h2>
-<form id=access><label>Correo electrónico<input type=email required name=email autocomplete=email autocapitalize=none></label><button class=on>Enviar enlace de acceso</button></form>
-<p id=notice role=status></p>
-<form id=verify><label>¿Ya recibiste el correo? Mantén presionado el enlace de BETAGS o Supabase, cópialo sin abrirlo y pégalo aquí.<input id=linkInput required type=text autocomplete=off spellcheck=false autocapitalize=none placeholder="Pega tu enlace o código"></label><button class=on>Entrar sin contraseña</button></form>
-<p><small>Usa solo el enlace que solicitaste en tu propio correo. No lo compartas con nadie. Si recibiste un código, escribe también tu correo arriba.</small></p></section>
+<header><strong>BET<b>AGS</b>　<em>SCANNER</em></strong><em>ACCESO DIRECTO</em></header>
 <nav hidden id=tabs style="display:none"><button id=games>Partidos</button><button id=bots>Bots</button><button id=refresh>Actualizar</button></nav><p role=status id=msg></p><main id=app></main><footer>Hora de Aguascalientes · Simulación a 1 unidad por señal · +18</footer>
 <script type=module>
 const $=s=>document.getElementById(s),app=$('app'),key='sb_publishable_UrdIPeKXpOlKJkXkWDSy1Q_2P5Ui44c',url='https://djvjhtkvghxnwlmaldiz.supabase.co',zone='America/Mexico_City'
 const labels={'1':'Local','X':'Empate','2':'Visitante',O:'Over 2.5',U:'Under 2.5',Y:'BTTS Sí',N:'BTTS No'},markets=['1','X','2','O','U','Y','N']
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const time=d=>new Date(d).toLocaleTimeString('es-MX',{timeZone:zone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}),date=d=>new Date(d).toLocaleDateString('sv-SE',{timeZone:zone}),fmt=x=>Number(x).toFixed(2),signed=x=>'<span class="'+(x<0?'neg':'pos')+'">'+(x>0?'+':'')+fmt(x)+'</span>'
-let session=JSON.parse(sessionStorage.getItem('betags-scanner')||'null'),leagues=[],day=date(Date.now()),tab='games',version=0
+function browserKey(){
+try{
+const k='betags:scanner:v1'
+let id=localStorage.getItem(k)
+if(!/^[a-f0-9]{64}$/.test(id)){
+id=Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('')
+localStorage.setItem(k,id)
+}
+return id
+}catch{return null}}
+const device=browserKey()
+if(location.hash)history.replaceState(null,'',location.pathname+location.search)
+let leagues=[],day=date(Date.now()),tab='games',version=0
 function error(e){$('msg').textContent=e.message||e}
 window.onunhandledrejection=e=>error(e.reason)
 async function request(path,data,method=data?'POST':'GET'){
 let headers={apikey:key,'Content-Type':'application/json'}
-if(session&&path.startsWith('rest/'))headers.Authorization='Bearer '+session.access_token
+if(device&&/^rest\/v1\/sc_(bots|picks)/.test(path))headers['x-betags-device']=device
 let res=await fetch(url+'/'+path,{headers,method,body:data?JSON.stringify(data):undefined}),s=await res.text(),r=s?JSON.parse(s):null
-if(!res.ok && path.startsWith('auth/')){
-throw Error(res.status===429?'Se alcanzó el límite de envíos. Usa el último correo recibido o inténtalo más tarde.':path.includes('verify')?'El enlace o código no es válido, ya se usó o venció. Solicita otro.':'No se pudo completar el acceso por correo. Inténtalo más tarde.')}
 if(!res.ok)throw Error(r?.msg||r?.message||r?.error_description||'No se pudo conectar')
 return r}
 const api=(path,...a)=>request('rest/v1/sc_'+path,...a)
-const form=$('access'),notice=$('notice'),input=$('linkInput')
-let waiting=false,until=0
-function clearSession(){session=null;sessionStorage.removeItem('betags-scanner')}
-$('exitBtn').onclick=async()=>{
-const token=session?.access_token
-clearSession()
-if(token)try{await fetch(url+'/auth/v1/logout?scope=local',{method:'POST',headers:{apikey:key,Authorization:'Bearer '+token},signal:AbortSignal.timeout(4000)})}catch{}
-location.replace(location.pathname)}
-function saveSession(data){
-if(!data?.access_token||!data.refresh_token)throw Error('Solicita un enlace nuevo.')
-session={access_token:data.access_token,refresh_token:data.refresh_token,expires_at:Number(data.expires_at)||Math.floor(Date.now()/1000)+Number(data.expires_in||3600)}
-sessionStorage.setItem('betags-scanner',JSON.stringify(session))}
-function credentials(value,email){
-if(/^\d{6,10}$/.test(value)){
-if(!email||!form.elements.email.checkValidity())throw Error('Escribe tu correo arriba para validar el código.')
-return {type:'email',email,token:value}}
-let link
-try{link=new URL(value)}catch{}
-if(link?.origin!==url||link.pathname!=='/auth/v1/verify'||!['email','signup','magiclink'].includes(link.searchParams.get('type'))||!link.searchParams.get('token'))throw Error('Copia el enlace original de Supabase sin abrirlo.')
-return {type:'email',token_hash:link.searchParams.get('token')}}
-async function auth(send){
-if(waiting)return
-const email=form.elements.email.value.trim()
-if(send&&Date.now()<until){notice.textContent='Espera un minuto antes de pedir otro correo.';return}
-waiting=true;notice.textContent='Un momento…'
-const buttons=document.querySelectorAll('#login button')
-buttons.forEach(b=>b.disabled=true)
-try{
-if(send){
-await request('auth/v1/otp?redirect_to='+encodeURIComponent('https://arny2055.github.io/BetTraker/'),{email,create_user:true})
-until=Date.now()+60000
-notice.textContent='Revisa tu correo y spam. Copia el enlace sin abrirlo y pégalo abajo.'
-return}
-const data=credentials(input.value.trim(),email)
-input.value=''
-const result=await request('auth/v1/verify',data)
-saveSession(result);form.reset();render()
-}catch(e){notice.textContent=e.message}
-finally{waiting=false;buttons.forEach(b=>b.disabled=false)}}
-form.onsubmit=e=>{e.preventDefault();auth(true)}
-$('verify').onsubmit=e=>{e.preventDefault();auth(false)}
-async function start(){
-const hash=new URLSearchParams(location.hash.slice(1))
-if(location.hash)history.replaceState(null,'',location.pathname+location.search)
-if(hash.has('error')){notice.textContent='Enlace vencido o inválido. Solicita otro.';return}
-if(hash.has('access_token')){
-try{const r=await fetch(url+'/auth/v1/user',{headers:{apikey:key,Authorization:'Bearer '+hash.get('access_token')}})
-if(!r.ok)throw Error()
-saveSession(Object.fromEntries(hash))}
-catch{notice.textContent='No se pudo verificar el enlace. Solicita otro.';return}}
-render()}
 async function render(next=tab){
-if(!session)return
-const v=++version;tab=next;$('login').hidden=true;$('exitBtn').hidden=false;$('tabs').style.display='flex';$('msg').textContent='';app.textContent='Consultando…'
+
+const v=++version;tab=next;$('tabs').style.display='flex';$('msg').textContent='';app.textContent='Consultando…'
 for(let k of ['games','bots'])$(k).className=tab===k?'on':''
-if(session.expires_at*1000<Date.now()+60000){try{saveSession(await request('auth/v1/token?grant_type=refresh_token',{refresh_token:session.refresh_token}))}catch{clearSession();location.reload();return}}
 leagues=await api('leagues?active=eq.true&order=rank')
 if(v!==version)return
 if(tab==='games'){
@@ -100,10 +53,11 @@ for(let m of markets){let p=g.probs?.[m],q=g.prices?.[m],old=q&&Date.now()-Date.
 s+='<tr><td>'+labels[m]+'</td><td>'+(p==null?'—':fmt(p*100)+'%')+'</td><td>'+(q?fmt(q[0])+'<small>'+esc(q[1])+' · '+time(q[2])+(old?' · vencida':'')+'</small>':'—')+'</td><td>'+(q&&!old&&p!=null?signed((p*q[0]-1)*100)+'%':'—')+'</td></tr>'}
 return s+'</table><small>— Dato no disponible · Mejor cuota por selección</small></article>'}
 async function botList(v){
+if(!device){app.textContent='Activa el almacenamiento de este navegador para guardar tus bots.';return}
 let bs=await api('bots?order=name'),all=[]
 for(let i=0;;i+=500){let page=await api('picks?select=bot,fid,market,price,book,prob,ev,created,profit,sc_games(home,away,kick,hg,ag)&order=created.desc,bot,fid,market&limit=500&offset='+i);all.push(...page);if(page.length<500)break}
 if(v!==version)return
-app.innerHTML='<section><div class=row><h2>Mis bots</h2><button class=on id=add>+ Crear bot</button></div><small>Escaneo cada minuto · Próximas 48 h · Cuotas capturadas hace menos de 6 h</small></section>'
+app.innerHTML='<section><div class=row><h2>Mis bots</h2><button class=on id=add>+ Crear bot</button></div><small>Tus bots e historial están vinculados a este navegador. Si borras sus datos, perderás el acceso.<br>Escaneo cada minuto · Próximas 48 h · Cuotas capturadas hace menos de 6 h</small></section>'
 $('add').onclick=()=>edit({})
 for(let b of bs){
 let ps=all.filter(x=>x.bot===b.id),closed=ps.filter(x=>x.profit!=null&&x.profit!==0),sum=closed.reduce((a,x)=>a+x.profit,0),el=document.createElement('article')
@@ -122,5 +76,5 @@ for(let k of ['p','o','e'])if(+o[k+'min']>+o[k+'max'])throw Error('Revisa mínim
 if(o.pmin<0||o.pmax>100||o.omin<1)throw Error('Revisa la probabilidad y la cuota.')
 e.submitter.disabled=true;await api('bots'+(b.id?'?id=eq.'+b.id:''),o,b.id?'PATCH':'POST');render('bots')}catch(er){e.submitter.disabled=false;$('err').textContent=er.message}};window.scrollTo(0,0)}
 $('games').onclick=()=>render('games');$('bots').onclick=()=>render('bots');$('refresh').onclick=()=>render(tab==='edit'?'bots':tab)
-start()
+render()
 </script></html>
