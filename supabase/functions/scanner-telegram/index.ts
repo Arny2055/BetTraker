@@ -187,11 +187,18 @@ Deno.serve(async req=>{
     }
     if(r.ok&&(editing||r.result?.message_id) || editing&&r.error_code===400&&/message is not modified/i.test(r.description||'')){
      await agendaRpc('done',p,editing?p.mid:r.result.message_id);agendas++
+    }else if(editing&&r.error_code===400&&/message to edit not found/i.test(String(r.description??''))){
+     // Telegram explicitly says the referenced message is missing. Request a new
+     // publication for this same agenda page, never a duplicate on timeout.
+     await agendaRpc('missing_message',p,p.mid,0,400)
     }else if(r.error_code===429){
      await agendaRpc('retry',p,0,r.parameters?.retry_after||60,429);break
     }else if(r.error_code>=500){
      await agendaRpc(editing?'retry':'unknown',p,0,60,Number(r.error_code)||0);break
     }else{
+     const desc=String(r.description??'')
+     const reason=/message can't be edited|message can not be edited/i.test(desc)?'not_editable':/thread not found|topic.*closed|topic.*deleted/i.test(desc)?'topic_unavailable':/message is too long/i.test(desc)?'message_too_long':r.error_code===403?'forbidden':'other'
+     console.warn('Agenda Telegram rejected',Number(r.error_code)||0,reason)
      await agendaRpc('failed',p,0,0,Number(r.error_code)||0)
     }
     await new Promise(resolve=>setTimeout(resolve,1100))
