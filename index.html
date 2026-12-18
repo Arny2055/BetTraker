@@ -16,6 +16,17 @@
 #reviewNav button{padding:11px 4px}
 #detail h3,article h2,section h2{overflow-wrap:anywhere}
 .reviewButton{width:100%;margin:12px 0 9px}
+.marketBreakdown{margin-top:17px;border-top:1px solid #28394d;padding-top:12px}
+.marketBreakdown h3{margin:0 0 10px;font-size:16px}
+.marketGroup{margin:10px 0;border:1px solid #28394d;border-radius:12px;background:#0c1522;overflow:hidden}
+.marketGroupHead{padding:10px 12px;color:#a9bbcd;font-size:13px;font-weight:650}
+.selectionStats{padding:11px 12px;border-top:1px solid #28394d}
+.selectionStats h4{font-size:15px;margin:0 0 7px;overflow-wrap:anywhere;color:#eff6ff}
+.selectionStats p{margin:4px 0;font-size:13px}
+.selectionStats .selectionNumbers{display:flex;gap:6px 14px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.selectionStats small{font-size:12px}
+.marketSubtotal{padding:0 12px 9px;font-size:12px;color:#a9bbcd}
+.marketSubtotal p{margin:3px 0}
 #detail article p:last-child{margin-bottom:0}
 #totals h2{font-size:28px;font-variant-numeric:tabular-nums}
 .muteToggle{display:block;width:100%;margin-top:10px}.muteToggle.muted{color:#ffda8a;border-color:#826533;background:#2a251c}.muteBox small:not(:empty){display:block;margin-top:6px}.removeBot{display:block;width:100%;margin-top:10px;color:#ffaba1;border-color:#713c41;background:#271c27}
@@ -393,10 +404,13 @@ function closingLine(x){
 if(validClose(x))return 'Cierre aprox. @ '+fmt(x.close_price)+' · '+esc(x.close_book)+' · '+time(x.close_at)+' · CLV '+signed(+x.clv_pct)+'%'
 return 'CLV · '+(x.profit===0?'Anulada':Date.parse(x.sc_games.kick)>Date.now()?'Pendiente':'Sin referencia')
 }
-function clvSummary(ps){
+function clvLine(ps){
 const priced=ps.filter(validClose)
 const mean=priced.length?signed(priced.reduce((s,x)=>s+Number(x.clv_pct),0)/priced.length)+'%':'—'
-return '<p>CLV promedio '+mean+' · '+priced.length+' de '+ps.length+' señales</p><small>Cuota de entrada frente al cierre de la misma casa, capturado en los últimos 5 minutos. Sin cierre comparable, la señal se excluye del promedio.</small>'
+return 'CLV promedio '+mean+' · '+priced.length+' de '+ps.length+' señales'
+}
+function clvSummary(ps){
+return '<p>'+clvLine(ps)+'</p><small>Cuota de entrada frente al cierre de la misma casa, capturado en los últimos 5 minutos. Sin cierre comparable, la señal se excluye del promedio.</small>'
 }
 let reviewing=null
 function stats(ps,stake){
@@ -404,6 +418,38 @@ const settled=ps.filter(p=>p.profit!=null&&p.profit!==0)
 const n=settled.length,wins=settled.filter(p=>p.profit>0).length
 const net=settled.reduce((sum,p)=>sum+Number(p.profit),0)
 return {n,wins,losses:n-wins,total:n*stake,profit:net*stake,roi:n?signed(net/n*100)+'%':'—',pending:ps.filter(p=>p.profit==null).length,voided:ps.filter(p=>p.profit===0).length}
+}
+const marketFamilies=[
+ {name:'Resultado final (1X2)',keys:['1','X','2']},
+ {name:'Total de goles (2.5 FT)',keys:['O','U']},
+ {name:'Ambos equipos anotan (BTTS)',keys:['Y','N']}
+]
+function marketGroups(configured,ps){
+ const active=new Set(configured||[]),bySelection=new Map()
+ for(const m of active)bySelection.set(m,[])
+ for(const p of ps){
+  if(!bySelection.has(p.market))bySelection.set(p.market,[])
+  bySelection.get(p.market).push(p)
+ }
+ const known=new Set(marketFamilies.flatMap(g=>g.keys))
+ const families=[...marketFamilies,{name:'Otros mercados',keys:[...bySelection.keys()].filter(m=>!known.has(m))}]
+ return families.map(g=>({name:g.name,selections:g.keys.filter(m=>bySelection.has(m)).map(m=>({key:m,label:labels[m]||m,active:active.has(m),picks:bySelection.get(m)}))})).filter(g=>g.selections.length)
+}
+function selectionMetrics(ps,stake,unit){
+ const s=stats(ps,stake),measure=esc(unit)
+ return '<p class=selectionNumbers><span>Profit '+signed(s.profit)+' '+measure+'</span><span>ROI '+s.roi+'</span></p>'+
+ '<p>Apostado (liquidado) '+fmt(s.total)+' '+measure+' · Acierto '+(s.n?fmt(100*s.wins/s.n)+'%':'—')+'</p>'+
+ '<p>'+s.n+' liquidadas · '+s.wins+' ganadas · '+s.losses+' perdidas</p>'+
+ '<p>'+s.pending+' pendientes · '+s.voided+' anuladas</p><p>'+clvLine(ps)+'</p>'
+}
+function marketBreakdown(b,ps,stake=b.stake,unit=b.stake_unit){
+ const groups=marketGroups(b.markets,ps)
+ if(!groups.length)return ''
+ return '<div class=marketBreakdown><h3>Rendimiento por mercado y selección</h3>'+groups.map(g=>{
+  const rows=g.selections.map(r=>'<div class=selectionStats><h4>'+esc(r.label)+(r.active?'':' · Histórica')+'</h4>'+selectionMetrics(r.picks,stake,unit)+(r.picks.length?'':'<small>Sin señales registradas</small>')+'</div>').join('')
+  const subtotal=g.selections.length>1?'<div class=marketSubtotal><strong>Total del mercado</strong>'+selectionMetrics(g.selections.flatMap(r=>r.picks),stake,unit)+'</div>':''
+  return '<div class=marketGroup><div class=marketGroupHead>'+esc(g.name)+'</div>'+subtotal+rows+'</div>'
+ }).join('')+'</div>'
 }
 function upcoming(x){
 return x.profit==null&&Date.parse(x.sc_games.kick)>Date.now()&&['NS','TBD'].includes(x.sc_games.status)
@@ -423,7 +469,7 @@ function preview(){
 const amount=form.elements.amount.valueAsNumber,unit=form.elements.unit.value
 if(!form.checkValidity()){out.textContent='Elige un stake positivo con hasta dos decimales.';return}
 const s=stats(ps,amount)
-out.innerHTML='<em>PROFIT NETO</em><h2>'+signed(s.profit)+' '+unit+'</h2><p>ROI '+s.roi+' · Total apostado '+fmt(s.total)+' '+unit+'</p><p>'+s.wins+' ganadas · '+s.losses+' perdidas<br>'+s.pending+' pendientes · '+s.voided+' anuladas</p>'+clvSummary(ps)
+out.innerHTML='<em>PROFIT NETO · TOTAL DEL BOT</em><h2>'+signed(s.profit)+' '+unit+'</h2><p>ROI '+s.roi+' · Total apostado '+fmt(s.total)+' '+unit+'</p><p>'+s.wins+' ganadas · '+s.losses+' perdidas<br>'+s.pending+' pendientes · '+s.voided+' anuladas</p>'+clvSummary(ps)+marketBreakdown(b,ps,amount,unit)
 }
 form.oninput=()=>{notice.textContent='Vista previa';preview()}
 form.onsubmit=async e=>{
@@ -573,7 +619,7 @@ if(full)$('add').textContent='Límite alcanzado'
 else $('add').onclick=()=>edit({})
 for(let b of bs){
 let ps=all.filter(x=>x.bot===b.id),s=stats(ps,b.stake),el=document.createElement('article')
-el.innerHTML='<em>'+(b.active?'ACTIVO':'EN PAUSA')+' · '+b.leagues.length+' LIGAS</em><h2>'+esc(b.name)+'</h2><p>'+b.markets.map(m=>labels[m]).join(' · ')+'</p><p>'+modelName(b.model)+' · '+timing(b)+'</p><small>Cuotas · '+esc(bookmakerName(b))+'</small><p>Profit '+signed(s.profit)+' '+b.stake_unit+'　ROI '+s.roi+'</p><p>'+s.n+' liquidadas · '+s.pending+' pendientes · Stake '+fmt(b.stake)+' '+b.stake_unit+'</p>'+clvSummary(ps)+'<button class="reviewButton on">Revisar bot</button><div class=row><button>Editar</button><button>'+(b.active?'Pausar':'Activar')+'</button></div>'+muteControl()+'<button type=button class=removeBot>Eliminar bot</button>'
+el.innerHTML='<em>'+(b.active?'ACTIVO':'EN PAUSA')+' · '+b.leagues.length+' LIGAS</em><h2>'+esc(b.name)+'</h2><p>'+b.markets.map(m=>labels[m]).join(' · ')+'</p><p>'+modelName(b.model)+' · '+timing(b)+'</p><small>Cuotas · '+esc(bookmakerName(b))+'</small><p><strong>Total del bot</strong></p><p>Profit '+signed(s.profit)+' '+b.stake_unit+'　ROI '+s.roi+'</p><p>'+s.n+' liquidadas · '+s.pending+' pendientes · Stake '+fmt(b.stake)+' '+b.stake_unit+'</p>'+clvSummary(ps)+marketBreakdown(b,ps)+'<button class="reviewButton on">Revisar bot</button><div class=row><button>Editar</button><button>'+(b.active?'Pausar':'Activar')+'</button></div>'+muteControl()+'<button type=button class=removeBot>Eliminar bot</button>'
 const [openBot,editBot,toggleBot]=el.querySelectorAll('button'),remove=el.querySelector('.removeBot')
 bindMute(el,b)
 remove.onclick=()=>removeBot(b,remove)
