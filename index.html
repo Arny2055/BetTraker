@@ -319,10 +319,10 @@ if(!res.ok)throw Error(r?.msg||r?.message||r?.error_description||'No se pudo con
 return r}
 const api=(path,...a)=>request('rest/v1/sc_'+path,...a)
 const expanded=new Set()
-const geoModel='geo_poisson_v1',forceModel='force_poisson_v1'
+const geoModel='geo_poisson_v1',forceModel='force_poisson_v1',maherModel='maher_poisson_v1'
 const bookmakerName=b=>b.bookmaker||'Mejor cuota disponible'
-const modelName=m=>m===forceModel?'Poisson de fuerzas':'Poisson geométrico'
-const modelOptions='<option value="geo_poisson_v1">Poisson geométrico</option><option value="force_poisson_v1">Poisson de fuerzas</option>'
+const modelName=m=>m===maherModel?'Poisson Maher':m===forceModel?'Poisson de fuerzas':'Poisson geométrico'
+const modelOptions='<option value="geo_poisson_v1">Poisson geométrico</option><option value="force_poisson_v1">Poisson de fuerzas</option><option value="maher_poisson_v1">Poisson Maher</option>'
 let boardModel=geoModel
 function leagueList(rows){
 const groups=new Map()
@@ -375,6 +375,7 @@ function nextOdds(kick,now=Date.now()){
 }
 function card(g){
 if(boardModel===forceModel)g={...g,x:g.force_home,y:g.force_away,probs:g.force_probs}
+else if(boardModel===maherModel)g={...g,x:g.maher_home,y:g.maher_away,probs:g.maher_probs,hn:g.maher_home_n,an:g.maher_away_n}
 let league=leagues.find(l=>l.id===g.lid),s='<article><em>'+esc(league?.country)+' · '+esc(league?.name)+'</em><h2>'+esc(g.home)+' '+(g.hg==null?'vs':g.hg+' – '+g.ag)+' '+esc(g.away)+'</h2><small>'+time(g.kick)+' · '+esc(g.status)+'</small>'
 if(g.status!=='NS')return s+'</article>'
 s+=nextOdds(g.kick)
@@ -621,7 +622,7 @@ updateHouseHint()
 const modelField=f.elements.model
 modelField.value=b.model||geoModel
 modelField.onchange=()=>{
-const rule=modelField.value===forceModel?'Ajusta el ataque y la defensa por el promedio de goles de la liga, separando local y visitante.':'Usa la media geométrica entre los goles anotados por cada equipo y los recibidos por su rival.'
+const rule=modelField.value===maherModel?'Estima ataques y defensas simultáneamente según la calidad de los rivales de la temporada actual. Requiere una muestra suficiente; si no existe, no genera señales.':modelField.value===forceModel?'Ajusta el ataque y la defensa por el promedio de goles de la liga, separando local y visitante.':'Usa la media geométrica entre los goles anotados por cada equipo y los recibidos por su rival.'
 $('modelHelp').textContent=rule+(b.id&&modelField.value!==(b.model||geoModel)?' El cambio se aplica a las nuevas señales y al backtesting. Tu historial y el Profit acumulado se conservan.':'')
 }
 modelField.onchange()
