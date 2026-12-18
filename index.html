@@ -442,12 +442,12 @@ function selectionMetrics(ps,stake,unit){
  '<p>'+s.n+' liquidadas · '+s.wins+' ganadas · '+s.losses+' perdidas</p>'+
  '<p>'+s.pending+' pendientes · '+s.voided+' anuladas</p><p>'+clvLine(ps)+'</p>'
 }
-function marketBreakdown(b,ps,stake=b.stake,unit=b.stake_unit){
+function marketBreakdown(b,ps,stake=b.stake,unit=b.stake_unit,includeTotals=true){
  const groups=marketGroups(b.markets,ps)
  if(!groups.length)return ''
  return '<div class=marketBreakdown><h3>Rendimiento por mercado y selección</h3>'+groups.map(g=>{
   const rows=g.selections.map(r=>'<div class=selectionStats><h4>'+esc(r.label)+(r.active?'':' · Histórica')+'</h4>'+selectionMetrics(r.picks,stake,unit)+(r.picks.length?'':'<small>Sin señales registradas</small>')+'</div>').join('')
-  const subtotal=g.selections.length>1?'<div class=marketSubtotal><strong>Total del mercado</strong>'+selectionMetrics(g.selections.flatMap(r=>r.picks),stake,unit)+'</div>':''
+  const subtotal=includeTotals&&g.selections.length>1?'<div class=marketSubtotal><strong>Total del mercado</strong>'+selectionMetrics(g.selections.flatMap(r=>r.picks),stake,unit)+'</div>':''
   return '<div class=marketGroup><div class=marketGroupHead>'+esc(g.name)+'</div>'+subtotal+rows+'</div>'
  }).join('')+'</div>'
 }
@@ -618,8 +618,8 @@ $('add').disabled=full
 if(full)$('add').textContent='Límite alcanzado'
 else $('add').onclick=()=>edit({})
 for(let b of bs){
-let ps=all.filter(x=>x.bot===b.id),s=stats(ps,b.stake),el=document.createElement('article')
-el.innerHTML='<em>'+(b.active?'ACTIVO':'EN PAUSA')+' · '+b.leagues.length+' LIGAS</em><h2>'+esc(b.name)+'</h2><p>'+b.markets.map(m=>labels[m]).join(' · ')+'</p><p>'+modelName(b.model)+' · '+timing(b)+'</p><small>Cuotas · '+esc(bookmakerName(b))+'</small><p><strong>Total del bot</strong></p><p>Profit '+signed(s.profit)+' '+b.stake_unit+'　ROI '+s.roi+'</p><p>'+s.n+' liquidadas · '+s.pending+' pendientes · Stake '+fmt(b.stake)+' '+b.stake_unit+'</p>'+clvSummary(ps)+marketBreakdown(b,ps)+'<button class="reviewButton on">Revisar bot</button><div class=row><button>Editar</button><button>'+(b.active?'Pausar':'Activar')+'</button></div>'+muteControl()+'<button type=button class=removeBot>Eliminar bot</button>'
+let ps=all.filter(x=>x.bot===b.id),el=document.createElement('article')
+el.innerHTML='<em>'+(b.active?'ACTIVO':'EN PAUSA')+' · '+b.leagues.length+' LIGAS</em><h2>'+esc(b.name)+'</h2><p>'+modelName(b.model)+' · '+timing(b)+'</p><small>Cuotas · '+esc(bookmakerName(b))+' · Stake '+fmt(b.stake)+' '+esc(b.stake_unit)+'</small>'+marketBreakdown(b,ps,b.stake,b.stake_unit,false)+'<button class="reviewButton on">Revisar bot</button><div class=row><button>Editar</button><button>'+(b.active?'Pausar':'Activar')+'</button></div>'+muteControl()+'<button type=button class=removeBot>Eliminar bot</button>'
 const [openBot,editBot,toggleBot]=el.querySelectorAll('button'),remove=el.querySelector('.removeBot')
 bindMute(el,b)
 remove.onclick=()=>removeBot(b,remove)
