@@ -1233,7 +1233,17 @@ function pickCard(x,b){
 const g=x.sc_games,league=leagues.find(l=>l.id===g.lid)
 const result=x.profit==null?(upcoming(x)?'Próximo':'Pendiente de liquidación'):x.profit===0?'Anulada':(x.profit>0?'Ganada · ':'Perdida · ')+signed(x.profit*b.stake)+' '+b.stake_unit
 const score=g.hg!=null&&g.ag!=null?' '+g.hg+' – '+g.ag+' ':' vs '
-return '<article><small>'+esc(league?.name||'')+' · '+date(g.kick)+' · '+time(g.kick)+'</small><h3>'+esc(g.home)+score+esc(g.away)+'</h3><b>'+labels[x.market]+' @ '+fmt(x.price)+'</b> · '+esc(x.book)+'<p>Probabilidad '+fmt(x.prob*100)+'% · EV '+signed(x.ev)+'%</p><small>'+modelName(x.model)+' · Señal del '+date(x.created)+' a las '+time(x.created)+'<br>'+closingLine(x)+'</small><p>'+result+'</p></article>'
+return '<article><small>'+esc(league?.name||'')+' · '+date(g.kick)+' · '+time(g.kick)+'</small><h3>'+esc(g.home)+score+esc(g.away)+'</h3><b>'+labels[x.market]+' @ '+fmt(x.price)+'</b> · '+esc(x.book)+'<p>Probabilidad '+fmt(x.prob*100)+'% · EV '+signed(x.ev)+'%</p><small>'+modelName(x.model)+' · Señal del '+date(x.created)+' a las '+time(x.created)+'<br>'+closingLine(x)+'</small>'+(x.yield_decision?'<small>Filtro al registrar · '+(x.yield_decision==='pass'?'Premium':'Silenciado')+'</small>':'')+'<p>'+result+'</p></article>'
+}
+function yieldComparison(b,ps,stake,unit){
+ const evaluated=ps.filter(p=>['pass','silent'].includes(p.yield_decision))
+ if(!evaluated.length&&!b.auto_mute)return b.canCompare?'<h3>Comparativa Premium</h3><small>Activa «Silenciar ligas no rentables» en Editar para empezar a comparar los nuevos picks.</small>':''
+ const intro='<h3>Comparativa Premium</h3><small>Decisión del filtro automático al registrar cada pick. Premium indica que pasó el filtro, aunque Telegram esté silenciado o el envío falle.</small>'
+ if(!evaluated.length)return intro+'<p>Esperando el primer pick con el filtro activo.</p>'
+ const rows=[evaluated,evaluated.filter(p=>p.yield_decision==='pass'),evaluated.filter(p=>p.yield_decision==='silent')]
+ const metrics=rows.map(r=>stats(r,stake))
+ const line=(label,fn)=>'<div style="display:grid;grid-template-columns:1.15fr repeat(3,1fr);gap:4px;padding:7px 0;border-bottom:1px solid #8099aa33;font-size:clamp(11px,3vw,14px);overflow-wrap:anywhere"><span>'+label+'</span>'+metrics.map((m,i)=>'<span style="text-align:right">'+fn(m,i)+'</span>').join('')+'</div>'
+ return intro+line('Grupo',(_,i)=>['Evaluados','Premium','Silenciados'][i])+line('Picks',(_,i)=>rows[i].length)+line('Liquidados',m=>m.n)+line('Aciertos',m=>m.n?fmt(100*m.wins/m.n)+'%':'—')+line('Profit ('+esc(unit)+')',m=>m.n?signed(m.profit):'—')+line('Yield',m=>m.roi)+line('Pendientes',m=>m.pending)+line('Anulados',m=>m.voided)+'<p><small>Desde '+date(evaluated.reduce((d,p)=>p.created<d?p.created:d,evaluated[0].created))+' · '+(ps.length-evaluated.length)+' sin clasificación, solo en el total del bot. El yield y los aciertos excluyen pendientes y anulados.</small></p>'
 }
 function profitPanel(b,ps){
 const area=$('detail')
@@ -1244,7 +1254,7 @@ function preview(){
 const amount=form.elements.amount.valueAsNumber,unit=form.elements.unit.value
 if(!form.checkValidity()){out.textContent='Elige un stake positivo con hasta dos decimales.';return}
 const s=stats(ps,amount)
-out.innerHTML='<em>PROFIT NETO · TOTAL DEL BOT</em><h2>'+signed(s.profit)+' '+unit+'</h2><p>ROI '+s.roi+' · Total apostado '+fmt(s.total)+' '+unit+'</p><p>'+s.wins+' ganadas · '+s.losses+' perdidas<br>'+s.pending+' pendientes · '+s.voided+' anuladas</p>'+clvSummary(ps)+marketBreakdown(b,ps,amount,unit)
+out.innerHTML='<em>PROFIT NETO · TOTAL DEL BOT</em><h2>'+signed(s.profit)+' '+unit+'</h2><p>ROI '+s.roi+' · Total apostado '+fmt(s.total)+' '+unit+'</p><p>'+s.wins+' ganadas · '+s.losses+' perdidas<br>'+s.pending+' pendientes · '+s.voided+' anuladas</p>'+yieldComparison(b,ps,amount,unit)+clvSummary(ps)+marketBreakdown(b,ps,amount,unit)
 }
 form.oninput=()=>{notice.textContent='Vista previa';preview()}
 form.onsubmit=async e=>{
@@ -1478,8 +1488,9 @@ if(!session)return accountPage()
 const [bs,capacity]=await Promise.all([api('bots?order=name'),request('rest/v1/rpc/sc_capacity',{})])
 const full=bs.length>=capacity.bot_limit,allowMultiple=capacity.allow_multi_selection===true,allowConsensus=capacity.allow_consensus===true
 let all=[]
-for(let i=0;;i+=500){let page=await api('picks?select=bot,fid,market,price,book,prob,ev,created,model:rules->>model,profit,close_price,close_book,close_at,close_kick,clv_pct,sc_games(lid,home,away,kick,hg,ag,status)&order=created.desc,bot,fid,market&limit=500&offset='+i);all.push(...page);if(page.length<500)break}
+for(let i=0;;i+=500){let page=await api('picks?select=bot,fid,market,price,book,prob,ev,created,model:rules->>model,yield_decision:rules->>yield_decision,profit,close_price,close_book,close_at,close_kick,clv_pct,sc_games(lid,home,away,kick,hg,ag,status)&order=created.desc,bot,fid,market&limit=500&offset='+i);all.push(...page);if(page.length<500)break}
 if(v!==version)return
+for(const bot of bs)bot.canCompare=capacity.manage_accounts===true
 if(reviewing){
 const selected=bs.find(b=>b.id===reviewing.id)
 if(selected)return review(selected,all.filter(p=>p.bot===selected.id),reviewing.view)
