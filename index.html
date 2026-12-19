@@ -37,7 +37,9 @@
 #btReport h2,#btReport h3{overflow-wrap:anywhere}
 @media(min-width:560px){#reviewNav{grid-template-columns:repeat(4,minmax(0,1fr))}}
 #signin{max-width:490px;margin:22px auto}#signin button{width:100%}#signin form{margin:17px 0}#signin input{font-size:16px}#notice{color:#69e8cc;overflow-wrap:anywhere}
-#tgPanel button{width:100%}.tgOpen{display:block;text-align:center;text-decoration:none;border-radius:12px;background:#64d4ff;color:#071925;font-weight:700;padding:13px;margin:12px 0}#tgPanel small{display:block;margin-top:8px}</style>
+#tgPanel button{width:100%}.tgOpen{display:block;text-align:center;text-decoration:none;border-radius:12px;background:#64d4ff;color:#071925;font-weight:700;padding:13px;margin:12px 0}#tgPanel small{display:block;margin-top:8px}.mutedBot>article>h2{display:none}
+.mutedBot>summary small{letter-spacing:.04em;margin-bottom:3px}
+</style>
 <header><strong>BET<b>AGS</b>　<em>SCANNER</em></strong><button id=account>Entrar</button></header>
 <nav hidden id=tabs style="display:none"><button id=games>Partidos</button><button id=bots>Bots</button><button id=refresh>Actualizar</button></nav><p role=status id=msg></p><main id=app></main><footer>Hora de Aguascalientes · Simulación con stake fijo por bot · +18</footer>
 <script type=module>
@@ -572,7 +574,7 @@ return '<details class="league dayGroup"'+(open?' open':'')+'><summary><strong>'
 function muteControl(){
 return '<div class=muteBox><button type=button class=muteToggle></button><small role=status></small></div>'
 }
-function bindMute(root,b){
+function bindMute(root,b,onChange){
 const button=root.querySelector('.muteToggle'),status=button.nextElementSibling
 function update(){
 button.textContent=b.telegram_muted?'🔕 Quitar silencio':'🔔 Silenciar Telegram'
@@ -588,6 +590,7 @@ const rows=await api('bots?id=eq.'+b.id+'&select=telegram_muted',{telegram_muted
 if(rows?.[0]?.telegram_muted!==next)throw Error()
 b.telegram_muted=next
 update()
+onChange?.()
 if(!next)status.textContent='Silencio desactivado. Solo se enviarán señales nuevas si el bot está activo y Telegram está conectado.'
 }catch{status.textContent='No se pudo confirmar el cambio. Pulsa Actualizar para comprobarlo.'}
 finally{button.disabled=false}
@@ -643,14 +646,43 @@ app.innerHTML='<section><div class=row><h2>Mis bots</h2><button class=on id=add>
 $('add').disabled=full
 if(full)$('add').textContent='Límite alcanzado'
 else $('add').onclick=()=>edit({},allowMultiple,allowConsensus)
+const cards=[]
+function sortCards(){
+const rank=b=>!b.active?2:b.telegram_muted?1:0
+for(const card of [...cards].sort((a,b)=>rank(a.bot)-rank(b.bot)))app.append(card.node)
+}
 for(let b of bs){
 let ps=all.filter(x=>x.bot===b.id),el=document.createElement('article'),needsSelection=!allowMultiple&&b.markets.length!==1
 el.innerHTML='<em>'+(b.active?'ACTIVO':'EN PAUSA')+' · '+b.leagues.length+' LIGAS</em><h2>'+esc(b.name)+'</h2><p>'+modelName(b.model)+' · '+timing(b)+'</p><small>Cuotas · '+esc(bookmakerName(b))+' · Stake '+fmt(b.stake)+' '+esc(b.stake_unit)+'</small>'+marketBreakdown(b,ps,b.stake,b.stake_unit,false)+(needsSelection?'<p class=neg>Elige una sola selección en Editar para poder activar este bot. Tu historial se conserva.</p>':'')+'<button class="reviewButton on">Revisar bot</button><div class=row><button>Editar</button><button>'+(b.active?'Pausar':'Activar')+'</button></div>'+muteControl()+'<button type=button class=removeBot>Eliminar bot</button>'
 const [openBot,editBot,toggleBot]=el.querySelectorAll('button'),remove=el.querySelector('.removeBot')
-bindMute(el,b)
+const card={bot:b,node:el}
+cards.push(card)
+function groupCard(){
+const previous=card.node
+if(b.telegram_muted){
+const fold=document.createElement('details')
+fold.className='league mutedBot'
+fold.innerHTML='<summary><strong><small>'+(b.active?'🔕 Silenciado':'En pausa · Silenciado')+'</small>'+esc(b.name)+'</strong></summary>'
+fold.append(el)
+card.node=fold
+}else{
+if(previous!==el)previous.remove()
+card.node=el
+}
+}
+groupCard()
+bindMute(el,b,()=>{
+if(!card.node.isConnected)return
+groupCard()
+sortCards()
+card.node.scrollIntoView({block:'nearest'})
+})
 remove.onclick=()=>removeBot(b,remove)
 openBot.onclick=()=>review(b,ps)
-editBot.onclick=()=>edit(b,allowMultiple,allowConsensus);toggleBot.disabled=needsSelection&&!b.active;toggleBot.onclick=async()=>{try{await api('bots?id=eq.'+b.id,{active:!b.active},'PATCH');render()}catch(e){error(e)}};app.append(el)}}
+editBot.onclick=()=>edit(b,allowMultiple,allowConsensus);toggleBot.disabled=needsSelection&&!b.active;toggleBot.onclick=async()=>{try{await api('bots?id=eq.'+b.id,{active:!b.active},'PATCH');render()}catch(e){error(e)}}
+}
+sortCards()
+}
 const scanHours=[48,24,12,6,3,1]
 function timing(b){
 if(b.scan_mode==='hours')return 'Revisión a '+scanHours.filter(h=>b.scan_hours.includes(h)).join(', ')+' h del inicio'
