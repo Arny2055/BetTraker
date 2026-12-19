@@ -1,0 +1,1 @@
+select cron.schedule('scanner-match-stats','15 seconds','select scanner.match_stat_wake()');

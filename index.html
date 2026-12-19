@@ -159,6 +159,38 @@ body:has(#scores) header{margin:8px 0 14px}
 #scores .favoriteEmpty button{display:block;margin:14px auto 0;padding:10px 15px;border:1px solid #478c80;border-radius:8px;color:#72ffda}
 #scores .favoriteHint{font-size:10px;color:#9bb3bf;text-align:right;padding:6px 12px;margin:0}
 @media(max-width:375px){#scores .favoriteFilters button{font-size:11px}#scores .followNav button{font-size:13px}}
+#scores .matchStatsCard{margin:2px 8px 12px;padding:0;overflow:hidden;border:1px solid #1f4554;border-radius:13px;background:#091c27}
+#scores .matchStatsHeader{padding:12px 13px;background:#102c39;text-align:center}
+.matchStatsLeague{display:block;font-size:11px;color:#b7cbd4;letter-spacing:.6px;text-transform:uppercase;text-align:left;margin-bottom:13px}
+.matchStatsScoreboard{display:grid;grid-template-columns:minmax(0,1fr) minmax(86px,.8fr) minmax(0,1fr);gap:7px;align-items:center}
+.matchStatsTeam{display:grid;justify-items:center;align-content:start;gap:7px;min-width:0;font-weight:650;font-size:13px;overflow-wrap:anywhere}
+.matchStatsTeam .crest{width:52px;height:52px;border-radius:10px;background:#fff;color:#183542}
+.matchStatsTeam .crest img{background:#fff;padding:4px}
+.matchStatsResult{font-size:30px;font-weight:800;letter-spacing:-1px;line-height:1.12;white-space:nowrap}
+.matchStatsStatus{color:#b4cbd3;font-size:12px;display:block;margin-top:6px}
+.matchStatsStatus.live{color:var(--hot)}
+.matchStatsTabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;padding:10px;background:#061c28}
+#scores .matchStatsTabs button{min-height:42px;padding:6px 3px;border:1px solid #2b4b5a;border-radius:8px;background:#142f3b;font-size:12px}
+#scores .matchStatsTabs button[aria-pressed=true]{color:#75ffda;background:#18433f;border-color:#478c80}
+#scores .matchStatsTabs button:disabled{opacity:.48;cursor:default}
+.matchStatsBody{padding:10px 13px 15px;min-height:72px}
+.matchStatsSource{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11px;color:#9bb6c3;padding-bottom:10px;flex-wrap:wrap}
+.matchStatsSource .statsOld{color:#ffc779}
+.matchStatsMetric{padding:9px 0 10px;border-top:1px solid #153541}
+.matchStatsValues{display:grid;grid-template-columns:minmax(36px,.65fr) minmax(0,2.7fr) minmax(36px,.65fr);align-items:center;gap:5px;font-size:13px;text-align:center}
+.matchStatsValues strong{font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap;text-align:left}
+.matchStatsValues strong:last-child{text-align:right}
+.matchStatsBar{display:grid;grid-template-columns:1fr 1fr;gap:3px;margin-top:7px}
+.matchStatsBar>span{height:6px;border-radius:6px;background:#1b3944;overflow:hidden;display:flex}
+.matchStatsBar>span:first-child{justify-content:flex-end}
+.matchStatsBar i{display:block;background:#59f3c2;border-radius:6px;height:100%}
+.matchStatsBar>span:last-child i{background:#91afd0}
+.matchStatsMessage{padding:12px 4px;color:#a9bbcd;text-align:center;font-size:13px;line-height:1.5}
+#scores .matchStatsMessage button{display:block;margin:8px auto 0;border:1px solid #478c80;border-radius:8px;padding:8px 14px;color:#72ffda}
+#scores .matchWatchDetails{margin:0 8px 12px;padding:0;background:#0a2532;border:1px solid #29414c;border-radius:11px}
+#scores .matchWatchDetails>summary{padding:12px;color:#f4ce59;font-size:13px}
+#scores .matchWatchDetails .watchBox{margin:0}
+@media(max-width:375px){.matchStatsResult{font-size:26px}.matchStatsBody{padding:9px 9px 12px}.matchStatsTeam{font-size:12px}.matchStatsValues{font-size:12px}.matchStatsValues strong{font-size:13px}}
 </style>
 <header><strong>BET<b>AGS</b>　<em>SCANNER</em></strong><button id=account>Entrar</button></header>
 <nav hidden id=tabs style="display:none"><button id=games>Partidos</button><button id=bots>Bots</button><button id=refresh>Actualizar</button></nav><p role=status id=msg></p><main id=app></main><footer>Hora de Aguascalientes · Simulación con stake fijo por bot · +18</footer>
@@ -753,6 +785,62 @@ function fixtureLine(g){
  }).join('')
  return '<details class="fixture '+(playing?'playing':'')+'" data-game="'+g.id+'"><summary><span class=sides>'+side(g.home,g.h,g.hg,g.ag)+side(g.away,g.a,g.ag,g.hg)+'</span><span class=phase>'+esc(phaseLabel(g))+'</span><span class=quickOdds>'+odds+'</span></summary><div></div></details>'
 }
+const statsEligible=g=>isPlaying(g)||['FT','AET','PEN'].includes(g.status)
+const statsPeriods=[['all','Partido'],['1h','1er tiempo'],['2h','2do tiempo']]
+const metricDefinitions=[
+ ['expected_goals','Goles esperados (xG)','decimal'],['Ball Possession','Posesión','percent'],
+ ['Total Shots','Remates totales'],['Shots on Goal','Remates a puerta'],['Big Chances','Grandes ocasiones'],
+ ['Corner Kicks','Córners'],['Passes %','Precisión de pases','percent'],['Total passes','Pases totales'],
+ ['Passes accurate','Pases acertados'],['Shots off Goal','Remates desviados'],['Blocked Shots','Remates bloqueados'],
+ ['Shots insidebox','Remates dentro del área'],['Shots outsidebox','Remates fuera del área'],
+ ['Fouls','Faltas'],['Offsides','Fueras de juego'],['Yellow Cards','Tarjetas amarillas'],['Red Cards','Tarjetas rojas'],
+ ['Goalkeeper Saves','Paradas'],['Free Kicks','Tiros libres']
+]
+const statNumber=v=>{
+ if(typeof v!=='number'&&typeof v!=='string')return null
+ if(typeof v==='string'&&!/^\d+(?:\.\d+)?%?$/.test(v.trim()))return null
+ const n=Number(String(v).replace('%',''))
+ return Number.isFinite(n)&&n>=0?n:null
+}
+function metricData(data,g,period){
+ const teams=data?.payload?.teams
+ if(!Array.isArray(teams))return []
+ const source=period==='1h'?'statistics_1h':period==='2h'?'statistics_2h':'statistics'
+ const map=id=>{
+ const raw=teams.find(t=>t?.team?.id===id)?.[source]
+ const values=new Map((Array.isArray(raw)?raw:[]).filter(x=>typeof x?.type==='string').map(x=>[x.type.toLowerCase(),statNumber(x.value)]))
+ const acc=values.get('passes accurate'),total=values.get('total passes')
+ if(values.get('passes %')==null&&acc!=null&&total>0&&acc<=total)values.set('passes %',Math.round(acc/total*100))
+ return values
+ }
+ const a=map(g.h),b=map(g.a)
+ return metricDefinitions.map(([key,label,format])=>({key,label,format,a:a.get(key.toLowerCase())??null,b:b.get(key.toLowerCase())??null})).filter(x=>x.a!==null||x.b!==null)
+}
+function statsContent(g,period,data,failed=false){
+ if(!data?.payload){
+ const msg=failed?'No se pudieron actualizar las estadísticas. Se reintentará automáticamente.':data?.state==='unavailable'?'El proveedor todavía no envía estas estadísticas para el encuentro.':data?.state==='retry'?'Consulta temporalmente interrumpida. Se reintentará automáticamente.':'Consultando estadísticas del encuentro…'
+ return '<div class=matchStatsMessage>'+esc(msg)+'</div>'
+ }
+ const metrics=metricData(data,g,period)
+ const old=!data.final&&Date.now()-Date.parse(data.fetched_at)>120000
+ const label=data.final?'Datos finales':(Number.isInteger(data.elapsed)?'Datos al min. '+data.elapsed:'Última captura')
+ const status='<div class=matchStatsSource><span>'+esc(label)+' · '+esc(time(data.fetched_at))+'</span>'+(failed||old||data.state==='retry'?'<span class=statsOld>Últimos datos disponibles</span>':'<span>API-Football</span>')+'</div>'
+ if(!metrics.length)return status+'<div class=matchStatsMessage>Estadísticas de este periodo todavía no disponibles.</div>'
+ return status+metrics.map(({label,format,a,b})=>{
+ const display=n=>n===null?'—':format==='percent'?Math.round(n)+'%':format==='decimal'?n.toFixed(2):String(n)
+ const comparable=a!==null&&b!==null&&a+b>0
+ const share=n=>comparable?Math.max(0,Math.min(100,n/(a+b)*100)):0
+ return '<div class=matchStatsMetric><div class=matchStatsValues><strong>'+display(a)+'</strong><span>'+esc(label)+'</span><strong>'+display(b)+'</strong></div>'+
+ (comparable?'<div class=matchStatsBar aria-hidden=true><span><i style="width:'+share(a)+'%"></i></span><span><i style="width:'+share(b)+'%"></i></span></div>':'')+'</div>'
+ }).join('')
+}
+function statsCard(g,l,period,data,authenticated,failed=false){
+ const secondStarted=['2H','ET','BT','P','LIVE','FT','AET','PEN'].includes(g.status)
+ const side=(id,name)=>'<div class=matchStatsTeam>'+crest(id,name)+'<span>'+esc(name)+'</span></div>'
+ return '<div class=matchStatsCard data-stat-game="'+g.id+'"><div class=matchStatsHeader><span class=matchStatsLeague>'+esc(nation(l.country).name)+' · '+esc(l.name)+'</span><div class=matchStatsScoreboard>'+side(g.h,g.home)+'<div><div class=matchStatsResult>'+esc(g.hg??'–')+' : '+esc(g.ag??'–')+'</div><span class="matchStatsStatus matchClock '+(isPlaying(g)?'live':'')+'">'+esc(phaseLabel(g))+'</span><small>'+esc(time(g.kick))+'</small></div>'+side(g.a,g.away)+'</div></div>'+
+ '<div class=matchStatsTabs aria-label="Periodo de estadísticas">'+statsPeriods.map(([key,label])=>'<button data-stats-period="'+key+'" data-id="'+g.id+'" aria-pressed="'+(period===key)+'"'+(key==='2h'&&!secondStarted?' disabled':'')+'>'+label+'</button>').join('')+'</div><div class=matchStatsBody aria-live=polite>'+
+ (authenticated?statsContent(g,period,data,failed):'<div class=matchStatsMessage>Entra a tu cuenta para consultar las estadísticas en vivo.<button data-stats-login>Entrar</button></div>')+'</div></div>'
+}
 function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  const following=watch.matches||{}
  const matchMode=scoreMode==='matches'
@@ -775,6 +863,43 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  board.classList.toggle('showingFavorites',matchMode)
  board.innerHTML='<div class=followNav><button id=allMatches aria-pressed="'+!matchMode+'">Ligas y partidos</button><button id=followedMatches aria-pressed="'+matchMode+'"><span class=favIcon>★</span> Favoritos <span class=followBadge id=followCount></span></button></div><div class=week>'+dayStrip()+'</div><div class=scoreTools><select id=boardModel aria-label="Modelo de pronóstico">'+availableModels(allowConsensus)+'</select><button id=today>Hoy</button><label class=calendar>Fecha<input aria-label="Elegir fecha" type=date id=day value="'+day+'"></label></div><div id=scoreView></div>'
  const view=$('scoreView')
+ const statsCache=new Map(),statsSelection=new Map(),openWatchSettings=new Set()
+ let statsReading=false,statsFailed=false
+ const statsKind=period=>period==='all'?'full':'half'
+ const cacheKey=(fid,kind)=>fid+':'+kind
+ function latestStats(g,period){
+ const d=statsCache.get(cacheKey(g.id,statsKind(period)))
+ if(period!=='all')return d
+ const half=statsCache.get(cacheKey(g.id,'half'))
+ return half?.payload&&(!d?.payload||Date.parse(half.fetched_at)>Date.parse(d.fetched_at))?half:d
+ }
+ function showStatsPanel(el,g){
+ const period=statsSelection.get(g.id)||'all'
+ const body=el.querySelector('.matchStatsBody')
+ if(body&&session){const html=statsContent(g,period,latestStats(g,period),statsFailed);if(body._statsMarkup!==html){body.innerHTML=html;body._statsMarkup=html}}
+ }
+ async function refreshStats(){
+ if(!active()||!session||document.hidden||!navigator.onLine||statsReading)return
+ const opened=[...view.querySelectorAll('.fixture[open]')].map(el=>({el,g:rows.find(g=>String(g.id)===el.dataset.game)})).filter(x=>x.g&&statsEligible(x.g)&&x.el.querySelector('.matchStatsCard'))
+ const pending=opened.filter(({g})=>!latestStats(g,statsSelection.get(g.id)||'all')?.final).slice(0,8)
+ if(!pending.length)return
+ const p_requests=pending.map(({g})=>({fid:g.id,kind:statsKind(statsSelection.get(g.id)||'all')}))
+ statsReading=true
+ try{
+ const result=await request('rest/v1/rpc/sc_match_stats',{p_requests})
+ if(!active())return
+ if(!Array.isArray(result))throw Error('Estadísticas no disponibles')
+ for(const data of result)statsCache.set(cacheKey(data.fid,data.kind),data)
+ statsFailed=false
+ }catch{if(active())statsFailed=true}
+ finally{
+ statsReading=false
+ if(active())for(const {el,g} of opened){
+ const current=view.querySelector('[data-game="'+g.id+'"]')
+ if(current?.open)showStatsPanel(current,g)
+ }
+ }
+ }
  const followCount=$('followCount')
  const refreshFollowCount=()=>{followCount.textContent=watch.unavailable?'—':Object.keys(following).length}
  $('allMatches').onclick=()=>{if(matchMode&&!saving){scoreMode='all';openedLeague=null;scoreQuery='';render('games')}}
@@ -812,7 +937,14 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  function bindFixtures(matches,opened){
  const byId=new Map(matches.map(g=>[String(g.id),g]))
  view.querySelectorAll('.fixture').forEach(el=>{
- const fill=()=>{if(el.open&&!el.lastElementChild.childElementCount){const g=byId.get(el.dataset.game);el.lastElementChild.innerHTML=matchSettings(g)+card(g,leagueMeta(g))}}
+ const fill=()=>{if(el.open&&!el.lastElementChild.childElementCount){
+ const g=byId.get(el.dataset.game)
+ if(statsEligible(g)){
+ const period=statsSelection.get(g.id)||'all',settings=matchSettings(g)
+ el.lastElementChild.innerHTML=statsCard(g,leagueMeta(g),period,latestStats(g,period),!!session,statsFailed)+(settings?'<details class=matchWatchDetails'+(openWatchSettings.has(String(g.id))?' open':'')+'><summary>★ Avisos y favoritos</summary>'+settings+'</details>':'')
+ queueMicrotask(refreshStats)
+ }else el.lastElementChild.innerHTML=matchSettings(g)+card(g,leagueMeta(g))
+ }else if(el.open)queueMicrotask(refreshStats)}
  el.ontoggle=fill
  if(opened.has(el.dataset.game)){el.open=true;fill()}
  })
@@ -836,6 +968,8 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  function draw(){
  refreshFollowCount()
  const opened=new Set([...view.querySelectorAll('.fixture[open]')].map(el=>el.dataset.game))
+ openWatchSettings.clear()
+ for(const el of view.querySelectorAll('.fixture[open] .matchWatchDetails[open]'))openWatchSettings.add(el.closest('.fixture').dataset.game)
  if(matchMode){drawFavoriteMatches(opened);return}
  const league=leagues.find(l=>l.id===openedLeague&&(scoreMode==='pick'||rows.some(g=>g.lid===l.id)))
  if(!league){
@@ -856,6 +990,15 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  const b=e.target.closest('button')
  if(!b||!active())return
  const d=b.dataset
+ if('statsLogin' in d){accountPage();return}
+ if(d.statsPeriod){
+ const g=rows.find(g=>g.id===Number(d.id))
+ const item=view.querySelector('[data-game="'+Number(d.id)+'"]')
+ if(!g||!item||!statsPeriods.some(([key])=>key===d.statsPeriod))return
+ statsSelection.set(g.id,d.statsPeriod)
+ item.querySelectorAll('[data-stats-period]').forEach(btn=>btn.setAttribute('aria-pressed',String(btn.dataset.statsPeriod===d.statsPeriod)))
+ showStatsPanel(item,g);refreshStats();return
+ }
  if(d.matchFilter){favoriteFilter=d.matchFilter;draw();return}
  if('browseMatches' in d){$('allMatches').click();return}
  if('favoriteLogin' in d){accountPage();return}
@@ -939,14 +1082,20 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  }
  stopScores()
  const timer=setInterval(tick,15000)
+ const statsTimer=setInterval(refreshStats,15000)
  function stop(){
  clearInterval(timer)
+ clearInterval(statsTimer)
  document.removeEventListener('visibilitychange',tick)
  window.removeEventListener('online',tick)
+ document.removeEventListener('visibilitychange',refreshStats)
+ window.removeEventListener('online',refreshStats)
  }
  stopScores=stop
  document.addEventListener('visibilitychange',tick)
  window.addEventListener('online',tick)
+ document.addEventListener('visibilitychange',refreshStats)
+ window.addEventListener('online',refreshStats)
 }
 async function render(next=tab){
 if(next==='admin')return ownerPage()

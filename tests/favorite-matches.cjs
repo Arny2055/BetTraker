@@ -14,7 +14,7 @@ const fixture = (id,status,offset=0,lid=1) => ({id,lid,kick:kick(offset),status,
 const fixtures = [fixture(11,'FT'),fixture(12,'2H'),fixture(13,'NS',4),fixture(14,'FT',-1,2),fixture(15,'NS'),fixture(16,'CANC'),fixture(17,'HT'),fixture(18,'TBD',1)]
 const watch = {matches:{11:['goal'],12:['goal'],13:[],14:['finish'],16:[],17:[],18:[]}}
 const calls = []
-let updates = [], timer, renderCalls = [], accountCalls = 0
+let updates = [], timer, intervalCount=0, renderCalls = [], accountCalls = 0
 function makeNode(){return {innerHTML:'',textContent:'',classList:{toggle(){}},isConnected:true,querySelectorAll:()=>[],querySelector:()=>null,addEventListener(){},replaceChildren(){},click(){return this.onclick?.()},scrollIntoView(){}}}
 const nodes = {}
 const $ = k => nodes[k] ||= makeNode()
@@ -29,7 +29,7 @@ const context = vm.createContext({
  leagues:[league],availableModels:()=>'',boardModel:'geo',consensusModel:'consensus',
  esc:x=>String(x??''),fmt:x=>Number(x).toFixed(2),nation:x=>({flag:'●',name:x}),card:g=>'Detalles '+g.id,
  pushOptions:[['goal','Goles'],['finish','Final']],defaultEvents:['start','goal','finish'],pushControl:()=>'',togglePhone:async()=>{},jumpGame:null,
- setInterval:f=>{timer=f;return 1},clearInterval(){},
+ setInterval:f=>{if(intervalCount++%2===0)timer=f;return intervalCount},clearInterval(){},
  render:mode=>{renderCalls.push(mode)},accountPage:()=>{accountCalls++},error:e=>{throw Error(String(e))},
  request:async (url,payload)=>{calls.push({url,payload})},
  api:async url=>{
