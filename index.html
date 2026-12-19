@@ -113,6 +113,32 @@ body:has(#scores) header{margin:8px 0 14px}
 #scores .pickGame{display:flex;gap:10px;align-items:center;justify-content:space-between;width:100%;padding:14px;border-bottom:1px solid #10303a;text-align:left}
 .pickGame span{white-space:nowrap;color:#59f3c2}
 @media(max-width:410px){.matchEntry .fixture>summary{grid-template-columns:minmax(0,1fr) 57px 34px;padding-right:8px}.matchEntry .side{font-size:14px}.matchEntry .crest{height:20px;width:20px}}
+#reviewNav button[data-view=leagueProfit]{white-space:nowrap}
+@media(min-width:560px){#reviewNav{grid-template-columns:repeat(5,minmax(0,1fr))}}
+@media(max-width:559px){#reviewNav button:last-child{grid-column:1/-1}}
+.lpTools{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:9px}
+.lpTools label{min-width:0}
+.lpLeague{padding:0;overflow:hidden}
+.lpHeader{display:flex;align-items:center;gap:10px;justify-content:flex-start;padding:14px 12px;margin:0;letter-spacing:0;background:#122536}
+.lpHeader div{min-width:0}
+.lpFlag{font-size:24px}
+.lpHeader h3{font-size:16px;line-height:1.3;margin:0;overflow-wrap:anywhere}
+.lpHeader small{font-size:12px}
+.lpGrid{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,.9fr) 35px;align-items:center;gap:6px;text-align:right;padding:10px 12px;font-variant-numeric:tabular-nums;font-size:13px}
+.lpGrid>:first-child{text-align:left;min-width:0;overflow-wrap:anywhere}
+.lpGrid>span:not(:first-child){overflow-wrap:anywhere}
+.lpGrid small{font-size:11px}
+.lpGrid>:first-child small{display:block}
+.lpColumns{padding-top:8px;padding-bottom:8px}
+.lpFamily h4{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:#a9c1d3;background:#0d1926;padding:7px 12px;margin:0}
+.lpSelection{padding:0;border:0;border-bottom:1px solid #26364b;margin:0;border-radius:0;background:#101b2a}
+.lpSelection>summary{list-style:none;cursor:pointer}
+.lpSelection>summary::-webkit-details-marker{display:none}
+.lpSelection>summary>:first-child::after{content:' ›';color:#819aab}
+.lpSelection[open]>summary>:first-child::after{content:' ⌄';color:#59f3c2}
+.lpDetail{padding:0 12px 12px;background:#0d1724}
+.lpDetail p{font-size:13px;margin:4px 0}
+@media(max-width:360px){.lpGrid{font-size:12px;padding-left:8px;padding-right:8px;gap:4px}}
 </style>
 <header><strong>BET<b>AGS</b>　<em>SCANNER</em></strong><button id=account>Entrar</button></header>
 <nav hidden id=tabs style="display:none"><button id=games>Partidos</button><button id=bots>Bots</button><button id=refresh>Actualizar</button></nav><p role=status id=msg></p><main id=app></main><footer>Hora de Aguascalientes · Simulación con stake fijo por bot · +18</footer>
@@ -962,6 +988,89 @@ finally{fields.forEach(f=>f.disabled=false)}
 }
 preview()
 }
+// Use the same fixed-stake accounting as the existing Profit view.
+function leaguePerformanceData(bot,picks,catalog){
+ const configured=new Set((bot.leagues||[]).map(String))
+ const grouped=new Map([...configured].map(id=>[id,[]]))
+ for(const p of picks){
+  const id=p.sc_games?.lid==null?'unknown':String(p.sc_games.lid)
+  if(!grouped.has(id))grouped.set(id,[])
+  grouped.get(id).push(p)
+ }
+ const names=new Map(catalog.map(l=>[String(l.id),l]))
+ return [...grouped].map(([id,rows])=>{
+  const l=names.get(id)
+  return {id,name:l?.name||(id==='unknown'?'Liga sin identificar':'Liga '+id),country:l?.country||'',historical:!configured.has(id),groups:marketGroups(bot.markets,rows).map(g=>({
+   name:g.name,selections:g.selections.map(r=>({...r,stats:stats(r.picks,Number(bot.stake))}))
+  }))}
+ })
+}
+function leaguePerformanceVisible(all,key,showEmpty,query,order){
+ const norm=s=>String(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
+ const matches=row=>!key||key===row.key||key.startsWith('family:')&&marketFamilies[Number(key.slice(7))]?.keys.includes(row.key)
+ const result=[]
+ for(const league of all){
+  if(query&&!norm(league.name+' '+league.country+' '+nation(league.country).name).includes(norm(query.trim())))continue
+  const groups=league.groups.map(g=>({...g,selections:g.selections.filter(r=>matches(r)&&(showEmpty||r.picks.length))})).filter(g=>g.selections.length)
+  if(!groups.length)continue
+  const rows=groups.flatMap(g=>g.selections),settled=rows.reduce((n,r)=>n+r.stats.n,0)
+  result.push({...league,groups,settled,signals:rows.reduce((n,r)=>n+r.picks.length,0)})
+ }
+ function value(l){
+  const row=l.groups[0]?.selections[0]?.stats
+  if(!row?.n)return -Infinity
+  return order==='roi'?row.profit/row.total*100:row.profit
+ }
+ const single=key&&!key.startsWith('family:')
+ const nameSort=(a,b)=>a.name.localeCompare(b.name,'es')||a.country.localeCompare(b.country,'es')
+ return result.sort((a,b)=>{
+  if(a.signals&&!b.signals)return -1
+  if(b.signals&&!a.signals)return 1
+  if(single&&(order==='roi'||order==='profit'))return (value(b)>value(a)?1:value(b)<value(a)?-1:0)||b.settled-a.settled||nameSort(a,b)
+  return (order==='sample'?b.settled-a.settled||b.signals-a.signals:0)||nameSort(a,b)
+ })
+}
+function leagueProfitPanel(b,ps){
+ const area=$('detail'),catalog=[...leagues],opened=new Set()
+ let data=leaguePerformanceData(b,ps,catalog)
+ const configured=marketGroups(b.markets,ps)
+ const opts='<option value="">Todos los mercados y selecciones</option>'+configured.map(g=>{
+  const i=marketFamilies.findIndex(f=>f.name===g.name)
+  return '<optgroup label="'+esc(g.name)+'">'+(i<0?'':'<option value="family:'+i+'">Todas las selecciones de este mercado</option>')+g.selections.map(r=>'<option value="'+esc(r.key)+'">'+esc(r.label)+(r.active?'':' · Histórica')+'</option>').join('')+'</optgroup>'
+ }).join('')
+ area.innerHTML='<section class=leagueProfitFilters><h3>Rentabilidad por liga</h3><small>Historial registrado · Stake '+fmt(b.stake)+' '+esc(b.stake_unit)+' · Profit y ROI independientes por selección. Con pocas señales, el ROI es orientativo.</small><label>Mercado o selección<select id=lpSelection>'+opts+'</select></label><div class=lpTools><label>Buscar liga o país<input id=lpSearch type=search placeholder="Ej. España"></label><label>Orden<select id=lpOrder><option value=sample>Más liquidadas</option><option value=name>Nombre A–Z</option><option value=roi>Mayor ROI</option><option value=profit>Mayor profit</option></select></label></div><label><input id=lpEmpty type=checkbox> Mostrar también ligas y selecciones sin señales</label><small id=lpCount role=status></small></section><div id=lpResults></div>'
+ const selection=$('lpSelection'),search=$('lpSearch'),sort=$('lpOrder'),empty=$('lpEmpty'),results=$('lpResults'),notice=$('lpCount')
+ function detail(r,league){
+  const s=r.stats,key=league.id+'|'+r.key
+  return '<details class=lpSelection data-key="'+esc(key)+'"'+(opened.has(key)?' open':'')+'><summary class=lpGrid><span>'+esc(r.label)+(r.active?'':'<small>Histórica</small>')+'</span><span>'+ (s.n?signed(s.profit)+' '+esc(b.stake_unit):'—')+'</span><span>'+s.roi+'</span><span>'+s.n+'</span></summary><div class=lpDetail>'+selectionMetrics(r.picks,b.stake,b.stake_unit)+(r.picks.length?'': '<small>Sin señales registradas</small>')+'</div></details>'
+ }
+ function draw(){
+  if(!results.isConnected)return
+  opened.clear()
+  results.querySelectorAll('.lpSelection[open]').forEach(el=>opened.add(el.dataset.key))
+  const single=!!selection.value&&!selection.value.startsWith('family:')
+  for(const option of sort.options)if(['roi','profit'].includes(option.value))option.disabled=!single
+  if(!single&&['roi','profit'].includes(sort.value))sort.value='sample'
+  const rows=leaguePerformanceVisible(data,selection.value,empty.checked,search.value,sort.value)
+  notice.textContent=rows.length+' ligas · '+rows.reduce((n,l)=>n+l.signals,0)+' señales · Abre cada selección para ver el detalle y CLV'
+  results.innerHTML=rows.map(l=>{
+   const n=nation(l.country),subtitle=[l.country?n.name:'',l.historical?'Liga histórica':'',l.signals+' señales'].filter(Boolean).join(' · ')
+   return '<section class=lpLeague><header class=lpHeader><span class=lpFlag>'+esc(n.flag)+'</span><div><h3>'+esc(l.name)+'</h3><small>'+esc(subtitle)+'</small></div></header><div class=lpGrid lpColumns><small>Selección</small><small>Profit</small><small>ROI</small><small>Liq.</small></div>'+l.groups.map(g=>'<div class=lpFamily><h4>'+esc(g.name)+'</h4>'+g.selections.map(r=>detail(r,l)).join('')+'</div>').join('')+'</section>'
+  }).join('')||'<section><p>No hay señales para estos filtros.</p><small>Activa «Mostrar también ligas y selecciones sin señales» para consultar la configuración del bot.</small></section>'
+ }
+ selection.onchange=()=>{sort.value=selection.value&&!selection.value.startsWith('family:')?'roi':'sample';draw()}
+ sort.onchange=empty.onchange=draw
+ search.oninput=draw
+ draw()
+ const missing=data.filter(l=>l.id!=='unknown'&&!catalog.some(c=>String(c.id)===l.id)).map(l=>Number(l.id)).filter(Number.isSafeInteger)
+ if(missing.length)api('leagues?select=id,name,country&id=in.('+missing.join(',')+')').then(rows=>{
+  if(!results.isConnected)return
+  catalog.push(...rows)
+  data=leaguePerformanceData(b,ps,catalog)
+  draw()
+ }).catch(()=>{})
+}
+
 function movementCard(x){
 if(!x.movement?.length)return ''
 return '<details style="margin-top:10px"><summary>Historial de cuotas · '+esc(x.book)+'</summary>'+x.movement.map(v=>'<p style="display:flex;justify-content:space-between;gap:10px"><span>'+(v.mins===5?'5 min':v.mins/60+' h')+' · '+date(v.at)+' '+time(v.at)+'</span><b>'+fmt(v.price)+'</b></p>').join('')+'</details>'
@@ -1058,13 +1167,14 @@ update()
 }
 function review(b,ps,view='next'){
 reviewing={id:b.id,view}
-app.innerHTML='<button id=returnBots>← Mis bots</button><section><em>'+(b.active?'ACTIVO':'EN PAUSA')+'</em><h2>'+esc(b.name)+'</h2><small>'+b.leagues.length+' ligas · '+b.markets.map(m=>labels[m]).join(' · ')+'</small><p>'+modelName(b.model)+' · '+timing(b)+'</p><small>Cuotas · '+esc(bookmakerName(b))+'</small>'+muteControl()+'</section><nav id=reviewNav><button data-view=past>Historial</button><button data-view=next>Próximos</button><button data-view=profit>Profit</button><button data-view=backtest>Backtesting</button></nav><div id=detail></div>'
+app.innerHTML='<button id=returnBots>← Mis bots</button><section><em>'+(b.active?'ACTIVO':'EN PAUSA')+'</em><h2>'+esc(b.name)+'</h2><small>'+b.leagues.length+' ligas · '+b.markets.map(m=>labels[m]).join(' · ')+'</small><p>'+modelName(b.model)+' · '+timing(b)+'</p><small>Cuotas · '+esc(bookmakerName(b))+'</small>'+muteControl()+'</section><nav id=reviewNav><button data-view=past>Historial</button><button data-view=next>Próximos</button><button data-view=profit>Profit</button><button data-view=leagueProfit>Por liga</button><button data-view=backtest>Backtesting</button></nav><div id=detail></div>'
 bindMute(app,b)
 $('returnBots').onclick=()=>{reviewing=null;render('bots')}
 function show(which){
 reviewing.view=which
 for(const btn of $('reviewNav').children)btn.className=btn.dataset.view===which?'on':''
 if(which==='profit')return profitPanel(b,ps)
+if(which==='leagueProfit')return leagueProfitPanel(b,ps)
 if(which==='backtest')return backtestPanel(b)
 const future=which==='next',rows=ps.filter(x=>upcoming(x)===future)
 if(future){
