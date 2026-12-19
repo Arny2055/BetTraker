@@ -638,7 +638,7 @@ const isDone=g=>['FT','AET','PEN','AWD','WO'].includes(g.status)
 const liveTotal=games=>games.filter(isPlaying).length
 const localFavKey='betags.guest.favorites'
 function guestFavorites(){try{return JSON.parse(localStorage.getItem(localFavKey)||'[]')}catch{return []}}
-let openedLeague=null,scoreMode='all',scoreQuery='',savedScroll=0,scoreTimer
+let openedLeague=null,scoreMode='all',scoreQuery='',savedScroll=0,stopScores=()=>{}
 function dayStrip(){
  const today=date(Date.now()),center=Date.parse(day+'T12:00:00Z')
  return Array.from({length:7},(_,i)=>{
@@ -777,29 +777,41 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch){
  }
  draw()
  if(jumpGame){showGame(jumpGame);jumpGame=null}
+ let reading=false
+ const staleMessage='No se actualizaron los marcadores. Pulsa Actualizar.'
  async function tick(){
- if(!active())return
- if(!document.hidden&&date(Date.now())===day){
+ if(!active()){stop();return}
+ if(reading||document.hidden||!navigator.onLine)return
+ if(date(Date.now())!==day&&!rows.some(isPlaying))return
+ reading=true
  try{
  const updates=await api('games?select=id,status,hg,ag,kick&kick=gte.'+start+'&kick=lt.'+end+'&order=kick,id')
  if(!active())return
+ if($('msg').textContent===staleMessage)$('msg').textContent=''
  const map=new Map(updates.map(g=>[g.id,g]))
  let changed=false
  for(const g of rows){
  const n=map.get(g.id)
- if(n&&(n.status!==g.status||n.hg!==g.hg||n.ag!==g.ag||n.kick!==g.kick)){Object.assign(g,n);changed=true}
+ if(n&&(n.status!==g.status||n.hg!==g.hg||n.ag!==g.ag||Date.parse(n.kick)!==Date.parse(g.kick))){Object.assign(g,n);changed=true}
  }
  if(changed){
  rows.sort((a,b)=>Date.parse(a.kick)-Date.parse(b.kick))
  if(openedLeague===null){list();view.querySelector('.findLeague .counts').outerHTML=count(rows)}
  else draw()
  }
- }catch{if(active())$('msg').textContent='No se actualizaron los marcadores. Pulsa Actualizar.'}
+ }catch{if(active())$('msg').textContent=staleMessage}
+ finally{reading=false}
  }
- if(active())scoreTimer=setTimeout(tick,60000)
+ stopScores()
+ const timer=setInterval(tick,15000)
+ function stop(){
+ clearInterval(timer)
+ document.removeEventListener('visibilitychange',tick)
+ window.removeEventListener('online',tick)
  }
- clearTimeout(scoreTimer)
- scoreTimer=setTimeout(tick,60000)
+ stopScores=stop
+ document.addEventListener('visibilitychange',tick)
+ window.addEventListener('online',tick)
 }
 async function render(next=tab){
 if(next==='admin')return ownerPage()
