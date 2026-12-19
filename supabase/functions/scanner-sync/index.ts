@@ -44,7 +44,21 @@ Deno.serve(async req=>{
  if(!res.ok)throw Error("http "+res.status);
  let j=await res.json();if(Object.keys(j.errors||{}).length)throw Error("provider "+Object.keys(j.errors).join(","));
  let d=parse(path,j);if(path.startsWith("fixtures?league") && (!d.rows.length || !path.includes("league="+d.rows[0].lid+"&season="+d.rows[0].season)))throw Error("counts "+j.results+" "+d.rows.length+" "+d.rows[0]?.lid+" "+d.rows[0]?.season);if(path.startsWith("leagues")&&d.rows.length<100)throw Error("eligible "+d.rows.length);
- await sync(path,d);
+ const saved=await sync(path,d);
+ if(saved?.match_push_ready===true){
+   const dispatch=(async()=>{
+     try{
+       const secret=await db.rpc("sc_push_dispatch_secret");
+       if(secret.error||typeof secret.data!=="string")return;
+       const response=await fetch(Deno.env.get("SUPABASE_URL")!+"/functions/v1/betags-match-push",{
+         method:"POST",headers:{"Content-Type":"application/json","x-betags-worker":secret.data},
+         body:"{}",signal:AbortSignal.timeout(25000)
+       });
+       await response.body?.cancel();
+     }catch{ /* The durable queue and its cron retry remain available. */ }
+   })();
+   (globalThis as any).EdgeRuntime.waitUntil(dispatch);
+ }
  if(+(res.headers.get('x-ratelimit-requests-remaining')??9999)<100)break;
  }catch(e){let error=String(e).slice(0,120);await sync(path,{error});if(error.includes("counts")||error.includes("Empty season")){await new Promise(r=>setTimeout(r,1100));continue}return Response.json({done,error})}
  await new Promise(r=>setTimeout(r,1050))
