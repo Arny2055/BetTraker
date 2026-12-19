@@ -49,15 +49,53 @@ const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replac
 const time=d=>new Date(d).toLocaleTimeString('es-MX',{timeZone:zone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}),date=d=>new Date(d).toLocaleDateString('sv-SE',{timeZone:zone}),fmt=x=>Number(x).toFixed(2),signed=x=>'<span class="'+(x<0?'neg':'pos')+'">'+(x>0?'+':'')+fmt(x)+'</span>'
 const sessionKey='betags.user.v1'
 let session=null,renewal=null,sendAfter=0
-try{session=JSON.parse(sessionStorage.getItem(sessionKey)||'null')}catch{}
+let persistent=true
+function readSession(){
+if(!persistent)return session
+try{
+const data=JSON.parse(localStorage.getItem(sessionKey)||'null')
+return data?.refresh_token&&data.access_token&&data.email?data:null
+}catch{return session}
+}
+function persistSession(){
+try{
+localStorage.setItem(sessionKey,JSON.stringify(session))
+persistent=true
+}catch{persistent=false;try{localStorage.removeItem(sessionKey)}catch{}}
+try{
+if(!persistent&&session)sessionStorage.setItem(sessionKey,JSON.stringify(session))
+else sessionStorage.removeItem(sessionKey)
+}catch{}
+}
+try{
+if(localStorage.getItem(sessionKey)===null){
+session=JSON.parse(sessionStorage.getItem(sessionKey)||'null')
+if(session)persistSession()
+}else{
+session=readSession()
+sessionStorage.removeItem(sessionKey)
+}
+}catch{persistent=false;try{session=JSON.parse(sessionStorage.getItem(sessionKey)||'null')}catch{}}
+function syncAccount(){
+const next=readSession()
+if(next?.email!==session?.email){
+session=next
+$('account').textContent=session?'Mi cuenta':'Entrar'
+accountPage()
+return false
+}
+if(next?.access_token!==session?.access_token)session=next
+return true
+}
+window.addEventListener('storage',e=>{if(e.key===sessionKey||e.key===null)syncAccount()})
 function saveAccount(data){
 session={access_token:data.access_token,refresh_token:data.refresh_token,expires_at:data.expires_at||Date.now()/1000+data.expires_in,email:data.user.email}
-try{sessionStorage.setItem(sessionKey,JSON.stringify(session))}catch{}
+persistSession()
 $('account').textContent='Mi cuenta'
 }
 function clearAccount(){
 session=null;reviewing=null
-try{sessionStorage.removeItem(sessionKey)}catch{}
+persistSession()
 $('account').textContent='Entrar'
 }
 async function authPost(path,body){
@@ -65,6 +103,8 @@ const destination=(path==='recover'||path==='otp'||path==='signup')?'?redirect_t
 const res=await fetch(url+'/auth/v1/'+path+destination,{method:'POST',headers:{apikey:key,'Content-Type':'application/json'},body:JSON.stringify(body)})
 const data=await res.json()
 if(!res.ok){
+if(path==='token?grant_type=refresh_token'&&[400,401,403].includes(res.status)&&['refresh_token_not_found','refresh_token_already_used','session_not_found','session_expired','user_banned','user_not_found','invalid_grant'].includes(data.error_code||data.error))
+throw Object.assign(Error('La sesión ya no es válida.'),{revoked:true})
 if(data.error_code==='over_email_send_rate_limit'||(res.status===429&&['signup','otp','recover'].includes(path)))throw Error('Límite temporal de correos. No se envió otro enlace. Si tienes BETAGS abierto con sesión iniciada, ve a Mi cuenta → Establecer contraseña. Si no, espera antes de solicitar uno nuevo.')
 if(res.status===429)throw Error('Demasiados intentos de acceso. Inténtalo más tarde.')
 if(data.error_code==='email_not_confirmed')throw Error('Confirma tu correo una sola vez y vuelve a entrar.')
@@ -76,18 +116,39 @@ throw Error(data.msg||data.message||'No se pudo iniciar sesión.')
 }
 return data
 }
-async function ensureSession(){
-if(!session)return false
-if(session.expires_at*1000>Date.now()+60000)return true
+async function ensureSession(rejected){
+if(!syncAccount()||!session)return false
+const owner=session.email
+const fresh=()=>session.expires_at*1000>Date.now()+60000&&session.access_token!==rejected
+if(fresh())return true
 if(!renewal){
+const refresh=async()=>{
+if(!syncAccount()||session?.email!==owner)return false
+if(fresh())return true
 const current=session
-renewal=authPost('token?grant_type=refresh_token',{refresh_token:current.refresh_token}).then(data=>{
-if(session!==current)return false
-saveAccount(data);return true
-}).catch(()=>{if(session===current)clearAccount();return false}).finally(()=>{renewal=null})
+try{
+const data=await authPost('token?grant_type=refresh_token',{refresh_token:current.refresh_token})
+if(!syncAccount()||session!==current)return session?.email===owner
+if(!data.access_token||!data.refresh_token||data.user?.email!==owner)throw Error()
+saveAccount(data)
+return true
+}catch(e){
+if(!syncAccount()||session!==current)return session?.email===owner
+if(e.revoked){clearAccount();accountPage();return false}
+throw Error('No se pudo renovar la sesión. Revisa la conexión y pulsa Actualizar.')
+}
+}
+renewal=(navigator.locks?navigator.locks.request(sessionKey,refresh):refresh()).finally(()=>{renewal=null})
 }
 return renewal
 }
+function resumeSession(){
+if(!document.hidden&&syncAccount()&&session)ensureSession().catch(()=>{})
+}
+window.addEventListener('pageshow',resumeSession)
+window.addEventListener('online',resumeSession)
+document.addEventListener('visibilitychange',resumeSession)
+setInterval(resumeSession,30000)
 async function verifyRecovery(raw){
 let link
 try{link=new URL(raw.trim())}catch{}
@@ -319,7 +380,8 @@ if(location.hash)history.replaceState(null,'',location.pathname+location.search)
 let leagues=[],day=date(Date.now()),tab='games',version=0
 function error(e){$('msg').textContent=e.message||e}
 window.onunhandledrejection=e=>error(e.reason)
-async function request(path,data,method=data?'POST':'GET'){
+async function request(path,data,method=data?'POST':'GET',retry=true){
+const initialOwner=session?.email
 let headers={apikey:key,'Content-Type':'application/json'}
 const privateData=(!!session&&path.startsWith('rest/v1/sc_board?'))||path.startsWith('rest/v1/rpc/')||/^rest\/v1\/sc_(bots|picks)/.test(path)
 if(privateData){
@@ -329,7 +391,8 @@ headers.Authorization='Bearer '+session.access_token
 }
 if(method==='PATCH'&&(path.includes('select=stake,')||path.includes('select=telegram_muted')))headers.Prefer='return=representation'
 let res=await fetch(url+'/'+path,{headers,method,body:data?JSON.stringify(data):undefined}),s=await res.text(),r=s?JSON.parse(s):null
-if(privateData&&res.status===401&&headers.Authorization==='Bearer '+session?.access_token){clearAccount();accountPage();throw Error('Sesión vencida. Vuelve a entrar.')}
+if(privateData&&initialOwner!==session?.email)throw Error('La cuenta cambió.')
+if(privateData&&res.status===401&&retry&&await ensureSession(headers.Authorization.slice(7))&&session?.email===initialOwner)return request(path,data,method,false)
 if(!res.ok)throw Error(r?.msg||r?.message||r?.error_description||'No se pudo conectar')
 return r}
 const api=(path,...a)=>request('rest/v1/sc_'+path,...a)
