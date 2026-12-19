@@ -24,7 +24,7 @@ const context=vm.createContext({
  setInterval:f=>{timers.push(f);return timers.length},clearInterval(){},queueMicrotask:f=>Promise.resolve().then(f),
  request:async (path,data)=>{calls.push({path,data});return currentResponse},api:async()=>[],render:()=>{},accountPage:()=>{},error:e=>{throw Error(e)}
 })
-vm.runInContext(source+'\nthis.tests={statsEligible,statNumber,metricData,statsContent,statsCard,scoreboard,mode:x=>scoreMode=x}',context)
+vm.runInContext(source+'\nthis.tests={statsEligible,statNumber,metricData,statsContent,statsCard,statsNeedsQuickPoll,scoreboard,mode:x=>scoreMode=x}',context)
 const f=context.tests,norm=x=>JSON.parse(JSON.stringify(x))
 ;(async()=>{
  assert.equal(f.statsEligible(fixture),true)
@@ -51,9 +51,18 @@ const f=context.tests,norm=x=>JSON.parse(JSON.stringify(x))
  assert.match(f.statsCard({...fixture,status:'1H'},league,'all',fakeData,true),/data-stats-period="2h"[^>]*disabled/)
  assert.match(f.statsCard(fixture,league,'all',null,false),/Entra a tu cuenta/)
  f.mode('matches');f.scoreboard([fixture],true,[],1,'','',watch)
- const poll=timers.at(-1)
- await poll();assert.equal(calls.length,0,'closed details make no stats request')
- opened=[match];await poll()
+ const poll=timers[1],fast=timers[2]
+ const stamp=Date.now()
+ assert.equal(f.statsNeedsQuickPoll(null,stamp,stamp+1000),true)
+ assert.equal(f.statsNeedsQuickPoll(null,stamp,stamp+20000),false)
+ assert.equal(f.statsNeedsQuickPoll(fakeData,stamp,stamp+1000),false)
+ assert.equal(f.statsNeedsQuickPoll({state:'retry',next_at:new Date(stamp+60000).toISOString()},stamp,stamp+1000),false)
+ await poll();await fast();assert.equal(calls.length,0,'closed details make no stats request')
+ opened=[match];currentResponse=[{fid:11,kind:'full',state:'waiting',payload:null,final:false}]
+ await poll();assert.match(body.innerHTML,/Consultando estadísticas/)
+ currentResponse=[fakeData];await fast()
+ assert.equal(calls.length,2,'cold card receives the two-second Supabase poll')
+ const freshCalls=calls.length;await fast();assert.equal(calls.length,freshCalls,'fast polling stops after data arrives')
  assert.deepEqual(norm(calls.at(-1).data),{p_requests:[{fid:11,kind:'full'}]})
  assert.match(body.innerHTML,/Datos al min. 72/)
  currentResponse=[{...fakeData,kind:'half'}]
@@ -68,5 +77,5 @@ const f=context.tests,norm=x=>JSON.parse(JSON.stringify(x))
  await poll()
  assert.equal(calls.length,before,'final data cached, no repeated requests')
  opened=[];await poll();assert.equal(calls.length,before)
- console.log('PASS: live stats, half filters, home/away IDs, missing/zero, passes, stale data, guest, polling only while open, final cache.')
+ console.log('PASS: cold 2s polling, stops on data or timeout, no requests when closed, live stats, halves, missing/zero, cache, guest.')
 })().catch(e=>{console.error(e);process.exitCode=1})

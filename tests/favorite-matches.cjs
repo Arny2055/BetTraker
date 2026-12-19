@@ -29,7 +29,7 @@ const context = vm.createContext({
  leagues:[league],availableModels:()=>'',boardModel:'geo',consensusModel:'consensus',
  esc:x=>String(x??''),fmt:x=>Number(x).toFixed(2),nation:x=>({flag:'●',name:x}),card:g=>'Detalles '+g.id,
  pushOptions:[['goal','Goles'],['finish','Final']],defaultEvents:['start','goal','finish'],pushControl:()=>'',togglePhone:async()=>{},jumpGame:null,
- setInterval:f=>{if(intervalCount++%2===0)timer=f;return intervalCount},clearInterval(){},
+ setInterval:f=>{if(intervalCount++%3===0)timer=f;return intervalCount},clearInterval(){},
  render:mode=>{renderCalls.push(mode)},accountPage:()=>{accountCalls++},error:e=>{throw Error(String(e))},
  request:async (url,payload)=>{calls.push({url,payload})},
  api:async url=>{
