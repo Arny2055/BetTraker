@@ -319,7 +319,7 @@ function error(e){$('msg').textContent=e.message||e}
 window.onunhandledrejection=e=>error(e.reason)
 async function request(path,data,method=data?'POST':'GET'){
 let headers={apikey:key,'Content-Type':'application/json'}
-const privateData=path.startsWith('rest/v1/rpc/')||/^rest\/v1\/sc_(bots|picks)/.test(path)
+const privateData=(!!session&&path.startsWith('rest/v1/sc_board?'))||path.startsWith('rest/v1/rpc/')||/^rest\/v1\/sc_(bots|picks)/.test(path)
 if(privateData){
 const owner=session?.email
 if(!await ensureSession()||session?.email!==owner){if(!session)accountPage();throw Error('Entra a tu cuenta para consultar tus bots.')}
@@ -336,6 +336,9 @@ const geoModel='geo_poisson_v1',forceModel='force_poisson_v1',maherModel='maher_
 const bookmakerName=b=>b.bookmaker||'Mejor cuota disponible'
 const modelName=m=>m===consensusModel?'Consensus adaptativo':m===cmpModel?'Poisson Conway-Maxwell':m===dixonModel?'Poisson Dixon-Coles':m===maherModel?'Poisson Maher':m===forceModel?'Poisson de fuerzas':'Poisson geométrico'
 const modelOptions='<option value="geo_poisson_v1">Poisson geométrico</option><option value="force_poisson_v1">Poisson de fuerzas</option><option value="maher_poisson_v1">Poisson Maher</option><option value="dixon_coles_poisson_v1">Poisson Dixon-Coles</option><option value="cmp_poisson_v1">Poisson Conway-Maxwell</option><option value="consensus_v1">Consensus adaptativo</option>'
+function availableModels(allowed){
+return allowed?modelOptions:modelOptions.replace('<option value="consensus_v1">Consensus adaptativo</option>','<option value="consensus_v1" disabled>🔒 Consensus adaptativo · Solo administrador</option>')
+}
 let boardModel=geoModel
 function leagueList(rows){
 const groups=new Map()
@@ -371,11 +374,13 @@ leagues=await api('leagues?active=eq.true&order=rank')
 if(v!==version)return
 if(tab==='games'){
 let start=day+'T06:00:00Z',end=new Date(Date.parse(start)+86400000).toISOString()
-let rows=await api('board?kick=gte.'+start+'&kick=lt.'+end+'&order=kick')
+const [rows,access]=await Promise.all([api('board?kick=gte.'+start+'&kick=lt.'+end+'&order=kick'),session?request('rest/v1/rpc/sc_capacity',{}):null])
 if(v!==version)return
-app.innerHTML='<section><div class=row><input aria-label=Fecha type=date id=day value="'+day+'"><button id=today>Hoy</button></div><label>Modelo para esta vista<select id=boardModel>'+modelOptions+'</select></label><small>'+rows.length+' partidos · '+leagues.filter(l=>l.loaded).length+'/'+leagues.length+' ligas cargadas</small></section>'+ (rows.length?'':'<p>Sin partidos registrados en esta fecha.</p>')
+const allowConsensus=access?.allow_consensus===true
+if(!allowConsensus&&boardModel===consensusModel)boardModel=geoModel
+app.innerHTML='<section><div class=row><input aria-label=Fecha type=date id=day value="'+day+'"><button id=today>Hoy</button></div><label>Modelo para esta vista<select id=boardModel>'+availableModels(allowConsensus)+'</select></label><small>'+rows.length+' partidos · '+leagues.filter(l=>l.loaded).length+'/'+leagues.length+' ligas cargadas</small></section>'+ (rows.length?'':'<p>Sin partidos registrados en esta fecha.</p>')
 $('boardModel').value=boardModel
-$('boardModel').onchange=e=>{boardModel=e.target.value;app.querySelectorAll('details.league').forEach(x=>x.remove());leagueList(rows)}
+$('boardModel').onchange=e=>{if(!allowConsensus&&e.target.value===consensusModel){e.target.value=boardModel;return}boardModel=e.target.value;app.querySelectorAll('details.league').forEach(x=>x.remove());leagueList(rows)}
 leagueList(rows)
 $('day').onchange=e=>{if(e.target.value){day=e.target.value;render()}};$('today').onclick=()=>{day=date(Date.now());render()}
 }else await botList(v)
@@ -625,7 +630,7 @@ if(tab==='bots')$('msg').textContent='Bot eliminado. El historial se conservó e
 async function botList(v){
 if(!session)return accountPage()
 const [bs,capacity]=await Promise.all([api('bots?order=name'),request('rest/v1/rpc/sc_capacity',{})])
-const full=bs.length>=capacity.bot_limit,allowMultiple=capacity.allow_multi_selection===true
+const full=bs.length>=capacity.bot_limit,allowMultiple=capacity.allow_multi_selection===true,allowConsensus=capacity.allow_consensus===true
 let all=[]
 for(let i=0;;i+=500){let page=await api('picks?select=bot,fid,market,price,book,prob,ev,created,model:rules->>model,profit,close_price,close_book,close_at,close_kick,clv_pct,sc_games(lid,home,away,kick,hg,ag,status)&order=created.desc,bot,fid,market&limit=500&offset='+i);all.push(...page);if(page.length<500)break}
 if(v!==version)return
@@ -637,7 +642,7 @@ reviewing=null
 app.innerHTML='<section><div class=row><h2>Mis bots</h2><button class=on id=add>+ Crear bot</button></div><small>Cuenta · '+esc(session.email)+'<br>Mis bots · '+bs.length+' de '+capacity.bot_limit+' lugares ocupados.<br>'+(full?'Elimina un bot para crear otro. Los pausados y silenciados también cuentan.':'Cada bot usa su horario de revisión y las cuotas disponibles.')+'</small></section>'
 $('add').disabled=full
 if(full)$('add').textContent='Límite alcanzado'
-else $('add').onclick=()=>edit({},allowMultiple)
+else $('add').onclick=()=>edit({},allowMultiple,allowConsensus)
 for(let b of bs){
 let ps=all.filter(x=>x.bot===b.id),el=document.createElement('article'),needsSelection=!allowMultiple&&b.markets.length!==1
 el.innerHTML='<em>'+(b.active?'ACTIVO':'EN PAUSA')+' · '+b.leagues.length+' LIGAS</em><h2>'+esc(b.name)+'</h2><p>'+modelName(b.model)+' · '+timing(b)+'</p><small>Cuotas · '+esc(bookmakerName(b))+' · Stake '+fmt(b.stake)+' '+esc(b.stake_unit)+'</small>'+marketBreakdown(b,ps,b.stake,b.stake_unit,false)+(needsSelection?'<p class=neg>Elige una sola selección en Editar para poder activar este bot. Tu historial se conserva.</p>':'')+'<button class="reviewButton on">Revisar bot</button><div class=row><button>Editar</button><button>'+(b.active?'Pausar':'Activar')+'</button></div>'+muteControl()+'<button type=button class=removeBot>Eliminar bot</button>'
@@ -645,7 +650,7 @@ const [openBot,editBot,toggleBot]=el.querySelectorAll('button'),remove=el.queryS
 bindMute(el,b)
 remove.onclick=()=>removeBot(b,remove)
 openBot.onclick=()=>review(b,ps)
-editBot.onclick=()=>edit(b,allowMultiple);toggleBot.disabled=needsSelection&&!b.active;toggleBot.onclick=async()=>{try{await api('bots?id=eq.'+b.id,{active:!b.active},'PATCH');render()}catch(e){error(e)}};app.append(el)}}
+editBot.onclick=()=>edit(b,allowMultiple,allowConsensus);toggleBot.disabled=needsSelection&&!b.active;toggleBot.onclick=async()=>{try{await api('bots?id=eq.'+b.id,{active:!b.active},'PATCH');render()}catch(e){error(e)}};app.append(el)}}
 const scanHours=[48,24,12,6,3,1]
 function timing(b){
 if(b.scan_mode==='hours')return 'Revisión a '+scanHours.filter(h=>b.scan_hours.includes(h)).join(', ')+' h del inicio'
@@ -678,9 +683,9 @@ function selectionControls(b,allowMultiple){
 const current=b.markets||[],type=allowMultiple?'checkbox':'radio'
 return '<p>Selecciones</p><small>'+(allowMultiple?'Puedes combinar varias selecciones.':'Elige una sola selección por bot.')+(current.length>1&&!allowMultiple?' Tu configuración anterior se conserva en el historial; selecciona una opción para corregirla.':'')+'</small><div class=grid>'+markets.map(m=>'<label><input type='+type+' name=markets value="'+m+'" '+(!allowMultiple?'required ':'')+((allowMultiple||current.length===1)&&current.includes(m)?'checked':'')+'>'+esc(labels[m])+'</label>').join('')+'</div>'
 }
-function edit(b,allowMultiple=false){
+function edit(b,allowMultiple=false,allowConsensus=false){
 tab='edit';let checks=(k,arr)=>'<div class=grid>'+arr.map(([id,n])=>'<label><input type=checkbox name='+k+' value="'+id+'" '+(b[k]?.includes(id)?'checked':'')+'>'+esc(n)+'</label>').join('')+'</div>'
-app.innerHTML='<form id=editor><section><h2>'+(b.id?'Editar':'Crear')+' bot</h2><label>Nombre<input required name=name maxlength=70 value="'+esc(b.name)+'"></label><label>Modelo de goles<select name=model>'+modelOptions+'</select></label><small id=modelHelp></small><label style="margin-top:18px"><input type=checkbox name=telegram_muted '+(b.telegram_muted?'checked':'')+'> Silenciar Telegram</label><small>El bot activo guarda señales, Profit y CLV sin enviar avisos. Al quitar el silencio solo recibirás señales nuevas.</small><label style="margin-top:18px">Casa de apuestas<select name=bookmaker id=botHouse><option value="">Mejor cuota de todas las casas</option></select></label><small id=botHouseHelp>Consultando casas disponibles…</small>'+selectionControls(b,allowMultiple)+
+app.innerHTML='<form id=editor><section><h2>'+(b.id?'Editar':'Crear')+' bot</h2><label>Nombre<input required name=name maxlength=70 value="'+esc(b.name)+'"></label><label>Modelo de goles<select name=model>'+availableModels(allowConsensus)+'</select></label><small id=modelHelp></small><label style="margin-top:18px"><input type=checkbox name=telegram_muted '+(b.telegram_muted?'checked':'')+'> Silenciar Telegram</label><small>El bot activo guarda señales, Profit y CLV sin enviar avisos. Al quitar el silencio solo recibirás señales nuevas.</small><label style="margin-top:18px">Casa de apuestas<select name=bookmaker id=botHouse><option value="">Mejor cuota de todas las casas</option></select></label><small id=botHouseHelp>Consultando casas disponibles…</small>'+selectionControls(b,allowMultiple)+
 [['p','Probabilidad (%)',55,100],['o','Cuota decimal',1.01,100],['e','EV (%)',0,1000]].map(([k,n,l,h])=>'<p>'+n+'</p><div class=row>'+['min','max'].map((x,i)=>'<label>'+(i?'Máximo':'Mínimo')+'<input required type=number step=any name='+k+x+' value="'+(b[k+x]??(i?h:l))+'"></label>').join('')+'</div>').join('')+
 '<label>Posición de cuota en cada mercado<select name=mode><option value=all>Todas, incluido el empate intermedio</option><option value=both>Ambas (menor y mayor)</option><option value=min>Solo la menor</option><option value=max>Solo la mayor</option></select></label><small>Se compara la cuota de cada resultado dentro del mismo mercado, según la casa elegida.</small></section>'+timingControls(b,checks)+'<section><div class=row><h2>Ligas</h2><button type=button id=toggle>Todas / ninguna</button></div>'+checks('leagues',leagues.map(l=>[l.id,l.country+' · '+l.name+(l.loaded?'':' (pendiente)')]))+'</section><div class=row><button type=button id=cancel>Cancelar</button><button class=on>Guardar bot</button></div><p id=err></p></form>'
 let f=$('editor');bindTiming(f,b)
@@ -706,6 +711,7 @@ f.onsubmit=async e=>{e.preventDefault();let d=new FormData(f),o=Object.fromEntri
 o.scan_hours=o.scan_mode==='hours'?d.getAll('scan_hours').map(Number):[]
 try{if(o.scan_mode==='hours'&&!o.scan_hours.length)throw Error('Elige al menos una hora de revisión.')
 if(!o.leagues.length||!o.markets.length)throw Error('Selecciona ligas y mercados.')
+if(!allowConsensus&&o.model===consensusModel)throw Error('Consensus adaptativo está reservado al administrador.')
 if(!allowMultiple&&o.markets.length!==1)throw Error('Tu cuenta permite una sola selección por bot.')
 for(let k of ['p','o','e'])if(+o[k+'min']>+o[k+'max'])throw Error('Revisa mínimos y máximos.')
 if(o.pmin<0||o.pmax>100||o.omin<1)throw Error('Revisa la probabilidad y la cuota.')
