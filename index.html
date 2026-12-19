@@ -1488,7 +1488,7 @@ reviewing=null
 app.innerHTML='<section><div class=row><h2>Mis bots</h2><button class=on id=add>+ Crear bot</button></div><small>Cuenta · '+esc(session.email)+'<br>Mis bots · '+bs.length+' de '+capacity.bot_limit+' lugares ocupados.<br>'+(full?'Elimina un bot para crear otro. Los pausados y silenciados también cuentan.':'Cada bot usa su horario de revisión y las cuotas disponibles.')+'</small></section>'
 $('add').disabled=full
 if(full)$('add').textContent='Límite alcanzado'
-else $('add').onclick=()=>edit({},allowMultiple,allowConsensus)
+else $('add').onclick=()=>edit({},allowMultiple,allowConsensus,capacity.manage_accounts===true)
 const cards=[]
 function sortCards(){
 const rank=b=>!b.active?2:b.telegram_muted?1:0
@@ -1496,7 +1496,7 @@ for(const card of [...cards].sort((a,b)=>rank(a.bot)-rank(b.bot)))app.append(car
 }
 for(let b of bs){
 let ps=all.filter(x=>x.bot===b.id),el=document.createElement('article'),needsSelection=!allowMultiple&&b.markets.length!==1
-el.innerHTML='<em>'+(b.active?'ACTIVO':'EN PAUSA')+' · '+b.leagues.length+' LIGAS</em><h2>'+esc(b.name)+'</h2><p>'+modelName(b.model)+' · '+timing(b)+'</p><small>Cuotas · '+esc(bookmakerName(b))+' · Stake '+fmt(b.stake)+' '+esc(b.stake_unit)+'</small>'+marketBreakdown(b,ps,b.stake,b.stake_unit,false)+(needsSelection?'<p class=neg>Elige una sola selección en Editar para poder activar este bot. Tu historial se conserva.</p>':'')+'<button class="reviewButton on">Revisar bot</button><div class=row><button>Editar</button><button>'+(b.active?'Pausar':'Activar')+'</button></div>'+muteControl()+'<button type=button class=removeBot>Eliminar bot</button>'
+el.innerHTML='<em>'+(b.active?'ACTIVO':'EN PAUSA')+' · '+b.leagues.length+' LIGAS</em><h2>'+esc(b.name)+'</h2><p>'+modelName(b.model)+' · '+timing(b)+'</p><small>Cuotas · '+esc(bookmakerName(b))+' · Stake '+fmt(b.stake)+' '+esc(b.stake_unit)+'</small>'+marketBreakdown(b,ps,b.stake,b.stake_unit,false)+(b.muted_leagues?.length?'<p>🔕 Telegram · '+b.muted_leagues.length+' ligas silenciadas</p>':'')+(needsSelection?'<p class=neg>Elige una sola selección en Editar para poder activar este bot. Tu historial se conserva.</p>':'')+'<button class="reviewButton on">Revisar bot</button><div class=row><button>Editar</button><button>'+(b.active?'Pausar':'Activar')+'</button></div>'+muteControl()+'<button type=button class=removeBot>Eliminar bot</button>'
 const [openBot,editBot,toggleBot]=el.querySelectorAll('button'),remove=el.querySelector('.removeBot')
 const card={bot:b,node:el}
 cards.push(card)
@@ -1522,7 +1522,7 @@ card.node.scrollIntoView({block:'nearest'})
 })
 remove.onclick=()=>removeBot(b,remove)
 openBot.onclick=()=>review(b,ps)
-editBot.onclick=()=>edit(b,allowMultiple,allowConsensus);toggleBot.disabled=needsSelection&&!b.active;toggleBot.onclick=async()=>{try{await api('bots?id=eq.'+b.id,{active:!b.active},'PATCH');render()}catch(e){error(e)}}
+editBot.onclick=()=>edit(b,allowMultiple,allowConsensus,capacity.manage_accounts===true);toggleBot.disabled=needsSelection&&!b.active;toggleBot.onclick=async()=>{try{await api('bots?id=eq.'+b.id,{active:!b.active},'PATCH');render()}catch(e){error(e)}}
 }
 sortCards()
 }
@@ -1558,11 +1558,35 @@ function selectionControls(b,allowMultiple){
 const current=b.markets||[],type=allowMultiple?'checkbox':'radio'
 return '<p>Selecciones</p><small>'+(allowMultiple?'Puedes combinar varias selecciones.':'Elige una sola selección por bot.')+(current.length>1&&!allowMultiple?' Tu configuración anterior se conserva en el historial; selecciona una opción para corregirla.':'')+'</small><div class=grid>'+markets.map(m=>'<label><input type='+type+' name=markets value="'+m+'" '+(!allowMultiple?'required ':'')+((allowMultiple||current.length===1)&&current.includes(m)?'checked':'')+'>'+esc(labels[m])+'</label>').join('')+'</div>'
 }
-function edit(b,allowMultiple=false,allowConsensus=false){
+function leagueMutePanel(allowed){
+ return '<section><small style="color:#efc671">'+(allowed?'':'🔒 ')+'PREMIUM</small><h3>Silenciar ligas en Telegram</h3><small>Las ligas marcadas siguen acumulando picks, Profit y CLV. Al quitar el silencio solo recibirás avisos nuevos.</small>'+
+ (allowed?'<details><summary style="padding:14px 0;cursor:pointer" id="muteSummary"></summary><input type="search" id="muteSearch" placeholder="Buscar liga o país" aria-label="Buscar liga para silenciar"><div id="muteRows" style="max-height:42vh;overflow:auto"></div></details><small id="muteHint"></small>':'<p>🔒 Disponible solo para cuentas Premium.</p>')+'</section>'
+}
+function bindLeagueMutes(f,b){
+ const muted=new Set(b.muted_leagues||[]),list=$('muteRows'),search=$('muteSearch')
+ const selected=()=>new Set([...f.querySelectorAll('[name=leagues]:checked')].map(el=>Number(el.value)))
+ const values=()=>[...selected()].filter(id=>muted.has(id))
+ function summary(){
+  $('muteSummary').textContent='Elegir ligas · '+values().length+' de '+selected().size+' silenciadas'
+  $('muteHint').textContent=f.elements.telegram_muted.checked?'El silencio general tiene prioridad sobre esta lista.':''
+ }
+ function draw(){
+  const ids=selected(),q=search.value.trim().toLowerCase()
+  list.innerHTML=leagues.filter(l=>ids.has(l.id)&&(l.country+' '+l.name).toLowerCase().includes(q)).map(l=>'<label style="display:block;padding:8px 0"><input type="checkbox" value="'+Number(l.id)+'" '+(muted.has(l.id)?'checked':'')+'> '+esc(l.country+' · '+l.name)+'</label>').join('')||(ids.size?'Sin coincidencias.':'Primero selecciona las ligas del bot.')
+  summary()
+ }
+ list.onchange=e=>{const id=Number(e.target.value);if(e.target.checked)muted.add(id);else muted.delete(id);summary()}
+ search.oninput=draw
+ f.addEventListener('change',e=>{if(e.target.name==='leagues')draw();if(e.target.name==='telegram_muted')summary()})
+ $('toggle').addEventListener('click',()=>queueMicrotask(draw))
+ draw()
+ return values
+}
+function edit(b,allowMultiple=false,allowConsensus=false,allowMute=false){
 tab='edit';let checks=(k,arr)=>'<div class=grid>'+arr.map(([id,n])=>'<label><input type=checkbox name='+k+' value="'+id+'" '+(b[k]?.includes(id)?'checked':'')+'>'+esc(n)+'</label>').join('')+'</div>'
 app.innerHTML='<form id=editor><section><h2>'+(b.id?'Editar':'Crear')+' bot</h2><label>Nombre<input required name=name maxlength=70 value="'+esc(b.name)+'"></label><label>Modelo de goles<select name=model>'+availableModels(allowConsensus)+'</select></label><small id=modelHelp></small><label style="margin-top:18px"><input type=checkbox name=telegram_muted '+(b.telegram_muted?'checked':'')+'> Silenciar Telegram</label><small>El bot activo guarda señales, Profit y CLV sin enviar avisos. Al quitar el silencio solo recibirás señales nuevas.</small><label style="margin-top:18px">Casa de apuestas<select name=bookmaker id=botHouse><option value="">Mejor cuota de todas las casas</option></select></label><small id=botHouseHelp>Consultando casas disponibles…</small>'+selectionControls(b,allowMultiple)+
 [['p','Probabilidad (%)',55,100],['o','Cuota decimal',1.01,100],['e','EV (%)',0,1000]].map(([k,n,l,h])=>'<p>'+n+'</p><div class=row>'+['min','max'].map((x,i)=>'<label>'+(i?'Máximo':'Mínimo')+'<input required type=number step=any name='+k+x+' value="'+(b[k+x]??(i?h:l))+'"></label>').join('')+'</div>').join('')+
-'<label>Posición de cuota en cada mercado<select name=mode><option value=all>Todas, incluido el empate intermedio</option><option value=both>Ambas (menor y mayor)</option><option value=min>Solo la menor</option><option value=max>Solo la mayor</option></select></label><small>Se compara la cuota de cada resultado dentro del mismo mercado, según la casa elegida.</small></section>'+timingControls(b,checks)+'<section><div class=row><h2>Ligas</h2><button type=button id=toggle>Todas / ninguna</button></div>'+checks('leagues',leagues.map(l=>[l.id,l.country+' · '+l.name+(l.loaded?'':' (pendiente)')]))+'</section><div class=row><button type=button id=cancel>Cancelar</button><button class=on>Guardar bot</button></div><p id=err></p></form>'
+'<label>Posición de cuota en cada mercado<select name=mode><option value=all>Todas, incluido el empate intermedio</option><option value=both>Ambas (menor y mayor)</option><option value=min>Solo la menor</option><option value=max>Solo la mayor</option></select></label><small>Se compara la cuota de cada resultado dentro del mismo mercado, según la casa elegida.</small></section>'+timingControls(b,checks)+'<section><div class=row><h2>Ligas</h2><button type=button id=toggle>Todas / ninguna</button></div>'+checks('leagues',leagues.map(l=>[l.id,l.country+' · '+l.name+(l.loaded?'':' (pendiente)')]))+'</section>'+leagueMutePanel(allowMute)+'<div class=row><button type=button id=cancel>Cancelar</button><button class=on>Guardar bot</button></div><p id=err></p></form>'
 let f=$('editor');bindTiming(f,b)
 const houseField=f.elements.bookmaker,houseHint=$('botHouseHelp')
 const updateHouseHint=()=>{houseHint.textContent=houseField.value?'Solo se usan cuotas vigentes de '+houseField.value+'. Si no están disponibles, el bot espera.':'Se usa la cuota más alta disponible para cada selección.'}
@@ -1582,7 +1606,8 @@ $('modelHelp').textContent=rule+(b.id&&modelField.value!==(b.model||geoModel)?' 
 modelField.onchange()
 f.elements.mode.value=b.mode||'all';$('cancel').onclick=()=>render('bots')
 $('toggle').onclick=()=>{let a=[...f.querySelectorAll('[name=leagues]')],on=a.some(x=>!x.checked);a.forEach(x=>x.checked=on)}
-f.onsubmit=async e=>{e.preventDefault();let d=new FormData(f),o=Object.fromEntries(d);o.telegram_muted=d.has('telegram_muted');o.bookmaker=o.bookmaker||null;o.leagues=d.getAll('leagues').map(Number);o.markets=d.getAll('markets')
+const savedMutes=allowMute?bindLeagueMutes(f,b):null
+f.onsubmit=async e=>{e.preventDefault();let d=new FormData(f),o=Object.fromEntries(d);if(savedMutes)o.muted_leagues=savedMutes();o.telegram_muted=d.has('telegram_muted');o.bookmaker=o.bookmaker||null;o.leagues=d.getAll('leagues').map(Number);o.markets=d.getAll('markets')
 o.scan_hours=o.scan_mode==='hours'?d.getAll('scan_hours').map(Number):[]
 try{if(o.scan_mode==='hours'&&!o.scan_hours.length)throw Error('Elige al menos una hora de revisión.')
 if(!o.leagues.length||!o.markets.length)throw Error('Selecciona ligas y mercados.')
