@@ -139,6 +139,26 @@ body:has(#scores) header{margin:8px 0 14px}
 .lpDetail{padding:0 12px 12px;background:#0d1724}
 .lpDetail p{font-size:13px;margin:4px 0}
 @media(max-width:360px){.lpGrid{font-size:12px;padding-left:8px;padding-right:8px;gap:4px}}
+#scores .followNav{display:grid;grid-template-columns:1fr 1fr;padding:8px 12px;gap:7px;background:#071924;border-bottom:1px solid var(--line)}
+#scores .followNav button{min-height:44px;border:1px solid #274553;border-radius:10px;background:#102633;font-size:14px;display:flex;justify-content:center;align-items:center;gap:7px}
+#scores .followNav [aria-pressed=true]{background:#17433f;color:#72ffda;border-color:#478c80}
+#scores .followNav .favIcon{color:#ffda36;font-size:19px}
+#scores .followBadge{font-size:11px;border-radius:8px;padding:3px 6px;background:#254553;color:#dce7ed}
+#scores.showingFavorites .week,#scores.showingFavorites #today,#scores.showingFavorites .calendar{display:none}
+#scores .favoriteFilters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;padding:10px 8px;background:#061d29}
+#scores .favoriteFilters button{min-height:52px;border:1px solid #254553;border-radius:9px;background:#102633;font-size:12px;white-space:normal}
+#scores .favoriteFilters button[aria-pressed=true]{background:#17433f;color:#72ffda;border-color:#478c80}
+.favoriteFilters small{display:block;font-size:12px;line-height:1.2;color:inherit;font-weight:700}
+.favoriteFilters [data-match-filter=live] small{color:var(--hot)}
+#scores .favoriteDate{margin:0;padding:16px 13px 10px;font-size:17px;color:#eff6ff;display:flex;align-items:center;gap:8px;background:#071924;border-top:1px solid var(--line)}
+.favoriteDate .followBadge{color:#b6c6cf}
+#scores .favoriteLeagueTitle{display:flex;align-items:center;justify-content:flex-start;gap:9px;padding:9px 12px;background:#0c2936}
+.favoriteLeagueTitle .lname{font-size:14px;color:#dce7ed}
+.favoriteLeagueTitle .lname small{font-size:10px}
+#scores .favoriteEmpty{margin:12px;padding:18px;text-align:center;border:1px solid #254553;border-radius:11px;background:#0b202c}
+#scores .favoriteEmpty button{display:block;margin:14px auto 0;padding:10px 15px;border:1px solid #478c80;border-radius:8px;color:#72ffda}
+#scores .favoriteHint{font-size:10px;color:#9bb3bf;text-align:right;padding:6px 12px;margin:0}
+@media(max-width:375px){#scores .favoriteFilters button{font-size:11px}#scores .followNav button{font-size:13px}}
 </style>
 <header><strong>BET<b>AGS</b>　<em>SCANNER</em></strong><button id=account>Entrar</button></header>
 <nav hidden id=tabs style="display:none"><button id=games>Partidos</button><button id=bots>Bots</button><button id=refresh>Actualizar</button></nav><p role=status id=msg></p><main id=app></main><footer>Hora de Aguascalientes · Simulación con stake fijo por bot · +18</footer>
@@ -263,6 +283,7 @@ $('account').textContent='Mi cuenta'
 }
 function clearAccount(){
 session=null;reviewing=null
+scoreMode='all';favoriteFilter='all';openedLeague=null
 persistSession()
 $('account').textContent='Entrar'
 }
@@ -672,7 +693,46 @@ const isDone=g=>['FT','AET','PEN','AWD','WO'].includes(g.status)
 const liveTotal=games=>games.filter(isPlaying).length
 const localFavKey='betags.guest.favorites'
 function guestFavorites(){try{return JSON.parse(localStorage.getItem(localFavKey)||'[]')}catch{return []}}
-let openedLeague=null,scoreMode='all',scoreQuery='',savedScroll=0,stopScores=()=>{}
+let openedLeague=null,scoreMode='all',scoreQuery='',favoriteFilter='all',savedScroll=0,stopScores=()=>{}
+const favoriteStates=[['all','Todos'],['live','En vivo'],['pending','Pendientes'],['done','Finalizados']]
+const favoritePending=g=>['NS','TBD'].includes(g.status)
+function favoriteMatches(rows,following,filter='all'){
+ return rows.filter(g=>Object.hasOwn(following,g.id)&&(filter==='all'||(filter==='live'&&isPlaying(g))||(filter==='pending'&&favoritePending(g))||(filter==='done'&&isDone(g))))
+}
+function groupFavoriteMatches(rows,today=date(Date.now())){
+ const groups=new Map()
+ for(const g of [...rows].sort((a,b)=>Date.parse(a.kick)-Date.parse(b.kick)||a.id-b.id)){
+ const dayKey=date(g.kick)
+ if(!groups.has(dayKey))groups.set(dayKey,new Map())
+ const competitions=groups.get(dayKey)
+ if(!competitions.has(g.lid))competitions.set(g.lid,[])
+ competitions.get(g.lid).push(g)
+ }
+ // Today and upcoming dates first, then recent completed dates.
+ const order=(a,b)=>a>=today&&b>=today?a.localeCompare(b):a<today&&b<today?b.localeCompare(a):a>=today?-1:1
+ return [...groups.entries()].sort(([a],[b])=>order(a,b))
+}
+function favoriteDateLabel(key,today=date(Date.now())){
+ const value=new Date(key+'T12:00:00Z')
+ const name=key===today?'Hoy':value.toLocaleDateString('es-MX',{weekday:'long',timeZone:zone})
+ return name.charAt(0).toUpperCase()+name.slice(1)+' '+key.slice(8)+'.'+key.slice(5,7)+(key.slice(0,4)!==today.slice(0,4)?'.'+key.slice(0,4):'')
+}
+async function rowsByIds(resource,ids,columns='*'){
+ const clean=[...new Set(ids.map(Number).filter(id=>Number.isSafeInteger(id)&&id>0))]
+ const result=[]
+ for(let i=0;i<clean.length;i+=50){
+ const chunk=clean.slice(i,i+50)
+ result.push(...await api(resource+'?select='+columns+'&id=in.('+chunk.join(',')+')'))
+ }
+ return result
+}
+async function loadFavoriteMatches(following){
+ const ids=Object.keys(following).map(Number)
+ const rows=await rowsByIds('board',ids)
+ const seen=new Set(rows.map(g=>g.id))
+ rows.push(...await rowsByIds('games',ids.filter(id=>!seen.has(id))))
+ return rows.sort((a,b)=>Date.parse(a.kick)-Date.parse(b.kick)||a.id-b.id)
+}
 function dayStrip(){
  const today=date(Date.now()),center=Date.parse(day+'T12:00:00Z')
  return Array.from({length:7},(_,i)=>{
@@ -693,8 +753,11 @@ function fixtureLine(g){
  }).join('')
  return '<details class="fixture '+(playing?'playing':'')+'" data-game="'+g.id+'"><summary><span class=sides>'+side(g.home,g.h,g.hg,g.ag)+side(g.away,g.a,g.ag,g.hg)+'</span><span class=phase>'+esc(phaseLabel(g))+'</span><span class=quickOdds>'+odds+'</span></summary><div></div></details>'
 }
-function scoreboard(rows,allowConsensus,ids,v,start,end,watch){
+function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  const following=watch.matches||{}
+ const matchMode=scoreMode==='matches'
+ const leagueMap=new Map([...leagues,...extraLeagues].map(l=>[l.id,l]))
+ const leagueMeta=g=>leagueMap.get(g.lid)||{id:g.lid,name:'Liga '+g.lid,country:''}
  function matchEntry(g){
  const marked=!!following[g.id]
  return '<div class=matchEntry><button class="star matchStar" data-follow="'+g.id+'" aria-label="Seguir '+esc(g.home)+' contra '+esc(g.away)+'" aria-pressed="'+marked+'">'+(marked?'★':'☆')+'</button>'+fixtureLine(g)+'</div>'
@@ -709,8 +772,14 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch){
  board.id='scores'
  const active=()=>version===v&&board.isConnected&&tab==='games'
  app.replaceChildren(board)
- board.innerHTML='<div class=week>'+dayStrip()+'</div><div class=scoreTools><select id=boardModel aria-label="Modelo de pronóstico">'+availableModels(allowConsensus)+'</select><button id=today>Hoy</button><label class=calendar>Fecha<input aria-label="Elegir fecha" type=date id=day value="'+day+'"></label></div><div id=scoreView></div>'
+ board.classList.toggle('showingFavorites',matchMode)
+ board.innerHTML='<div class=followNav><button id=allMatches aria-pressed="'+!matchMode+'">Ligas y partidos</button><button id=followedMatches aria-pressed="'+matchMode+'"><span class=favIcon>★</span> Favoritos <span class=followBadge id=followCount></span></button></div><div class=week>'+dayStrip()+'</div><div class=scoreTools><select id=boardModel aria-label="Modelo de pronóstico">'+availableModels(allowConsensus)+'</select><button id=today>Hoy</button><label class=calendar>Fecha<input aria-label="Elegir fecha" type=date id=day value="'+day+'"></label></div><div id=scoreView></div>'
  const view=$('scoreView')
+ const followCount=$('followCount')
+ const refreshFollowCount=()=>{followCount.textContent=watch.unavailable?'—':Object.keys(following).length}
+ $('allMatches').onclick=()=>{if(matchMode&&!saving){scoreMode='all';openedLeague=null;scoreQuery='';render('games')}}
+ $('followedMatches').onclick=()=>{if(!matchMode&&!saving){scoreMode='matches';favoriteFilter='all';openedLeague=null;render('games')}}
+ refreshFollowCount()
  board.addEventListener('error',e=>{if(e.target.tagName==='IMG')e.target.remove()},true)
  $('boardModel').value=boardModel
  $('boardModel').onchange=e=>{
@@ -730,7 +799,7 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch){
  const norm=t=>t.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
  const items=leagues.map(l=>({...l,region:nation(l.country).name,games:groups.get(l.id)||[]})).filter(l=>{
  if(scoreMode==='live'&&!liveTotal(l.games))return false
- if(scoreMode==='fav'&&!favorites.has(l.id)&&!l.games.some(g=>following[g.id]))return false
+ if(scoreMode==='fav'&&!favorites.has(l.id))return false
  if(scoreMode!=='pick'&&!l.games.length)return false
  return norm(l.name+' '+l.region+' '+l.country).includes(norm(scoreQuery.trim()))
  }).sort((a,b)=>a.region.localeCompare(b.region,'es')||a.name.localeCompare(b.name,'es'))
@@ -738,15 +807,40 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch){
  const ls=items.filter(l=>favorites.has(l.id)===fav&&(fav||scoreMode!=='fav'))
  return ls.length?'<h3 class="'+(fav?'gold':'')+'">'+(fav?'Competiciones favoritas':'Competiciones A–Z')+'</h3>'+ls.map(l=>'<div class=leagueRow><button class=enter data-league="'+l.id+'">'+heading(l)+count(l.games)+'</button>'+star(l)+'</div>').join(''):''
  }
- const picks=scoreMode==='fav'?items.flatMap(l=>l.games.filter(g=>following[g.id])):[]
- $('competitionList').innerHTML=(picks.length?'<h3 class=gold>Partidos favoritos</h3>'+picks.map(g=>'<button class=pickGame data-league="'+g.lid+'" data-jump="'+g.id+'">'+esc(g.home)+' · '+esc(g.away)+'<span data-clock="'+g.id+'">'+esc(phaseLabel(g))+' ›</span></button>').join(''):'')+group(true)+group(false)||'<p>'+(scoreMode==='fav'&&!favorites.size?'Marca la estrella de un partido o de una liga para seguirlo.':'Sin competiciones para esta selección.')+'</p>'
+ $('competitionList').innerHTML=group(true)+group(false)||'<p>'+(scoreMode==='fav'&&!favorites.size?'Marca la estrella de una liga para seguirla.':'Sin competiciones para esta selección.')+'</p>'
+ }
+ function bindFixtures(matches,opened){
+ const byId=new Map(matches.map(g=>[String(g.id),g]))
+ view.querySelectorAll('.fixture').forEach(el=>{
+ const fill=()=>{if(el.open&&!el.lastElementChild.childElementCount){const g=byId.get(el.dataset.game);el.lastElementChild.innerHTML=matchSettings(g)+card(g,leagueMeta(g))}}
+ el.ontoggle=fill
+ if(opened.has(el.dataset.game)){el.open=true;fill()}
+ })
+ }
+ function drawFavoriteMatches(opened){
+ const all=favoriteMatches(rows,following)
+ const matches=favoriteMatches(rows,following,favoriteFilter)
+ const filters='<div class=favoriteFilters aria-label="Filtrar partidos favoritos">'+favoriteStates.map(([key,label])=>'<button data-match-filter="'+key+'" aria-pressed="'+(favoriteFilter===key)+'">'+label+'<small>'+favoriteMatches(rows,following,key).length+'</small></button>').join('')+'</div>'
+ if(watch.unavailable){view.innerHTML='<div class=favoriteEmpty>No se pudieron cargar tus favoritos.<button data-retry-favorites>Reintentar</button></div>';return}
+ if(!session){view.innerHTML='<div class=favoriteEmpty>Inicia sesión para guardar y seguir partidos desde cualquier dispositivo.<button data-favorite-login>Entrar a mi cuenta</button></div>';return}
+ if(!all.length){view.innerHTML='<div class=favoriteEmpty>'+(!Object.keys(following).length?'Marca la estrella de cualquier partido para añadirlo a esta lista.':'No se encontraron los partidos guardados. Pulsa Actualizar para volver a consultarlos.')+'<button data-browse-matches>Ver partidos</button></div>';return}
+ const today=date(Date.now())
+ const sections=groupFavoriteMatches(matches,today).map(([key,competitions])=>{
+ const total=[...competitions.values()].reduce((sum,gs)=>sum+gs.length,0)
+ return '<h2 class=favoriteDate>'+esc(favoriteDateLabel(key,today))+'<span class=followBadge>'+total+'</span></h2>'+[...competitions].map(([lid,gs])=>'<div class=favoriteLeagueTitle>'+heading(leagueMeta(gs[0]))+'</div>'+gs.map(matchEntry).join('')).join('')
+ }).join('')
+ const missing=Object.keys(following).length-all.length
+ view.innerHTML=filters+'<p class=favoriteHint>Cuotas previas · 1 X 2</p>'+(sections||'<div class=favoriteEmpty>Sin partidos favoritos en este estado.</div>')+(missing>0?'<p>'+missing+' partido(s) guardado(s) no disponibles. Pulsa Actualizar.</p>':'')
+ bindFixtures(matches,opened)
  }
  function draw(){
+ refreshFollowCount()
  const opened=new Set([...view.querySelectorAll('.fixture[open]')].map(el=>el.dataset.game))
+ if(matchMode){drawFavoriteMatches(opened);return}
  const league=leagues.find(l=>l.id===openedLeague&&(scoreMode==='pick'||rows.some(g=>g.lid===l.id)))
  if(!league){
  openedLeague=null
- view.innerHTML='<div class=modebar>'+[['all','Todos'],['live','En vivo'],['fav','Favoritas'],['pick','Elegir ligas']].map(([key,label])=>'<button data-mode="'+key+'" aria-pressed="'+(scoreMode===key)+'">'+label+'</button>').join('')+'</div><div class=findLeague><input id=filterLeague type=search placeholder="Buscar liga o país" aria-label="Buscar liga o país"><span>En vivo / Total</span>'+count(rows)+'</div><div id=competitionList></div>'
+ view.innerHTML='<div class=modebar>'+[['all','Todos'],['live','En vivo'],['fav','Ligas favoritas'],['pick','Elegir ligas']].map(([key,label])=>'<button data-mode="'+key+'" aria-pressed="'+(scoreMode===key)+'">'+label+'</button>').join('')+'</div><div class=findLeague><input id=filterLeague type=search placeholder="Buscar liga o país" aria-label="Buscar liga o país"><span>En vivo / Total</span>'+count(rows)+'</div><div id=competitionList></div>'
  $('filterLeague').value=scoreQuery
  $('filterLeague').oninput=e=>{scoreQuery=e.target.value;list()}
  list()
@@ -756,17 +850,16 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch){
  const buckets=[['En vivo',matches.filter(isPlaying)],['Pendientes',matches.filter(g=>['NS','TBD'].includes(g.status))],['Finalizados',matches.filter(isDone)],['Otros estados',matches.filter(g=>!isPlaying(g)&&!isDone(g)&&!['NS','TBD'].includes(g.status))]]
  view.innerHTML='<div class=backline><button data-back>‹ Ligas</button><strong>'+day.split('-').reverse().join('.')+'</strong></div><div class=leagueTitle>'+crest(league.id,league.name,'leagues')+heading(league)+star(league)+'</div>'+
  (matches.length?buckets.map(([name,group])=>group.length?'<h3>'+name+' · '+group.length+'<span>Cuotas previas · 1 X 2</span></h3>'+group.map(matchEntry).join(''):'').join(''):'<p>Sin partidos en esta fecha. Elige otro día en el calendario.</p>')
- const byId=new Map(matches.map(g=>[String(g.id),g]))
- view.querySelectorAll('.fixture').forEach(el=>{
- const fill=()=>{if(el.open&&!el.lastElementChild.childElementCount)el.lastElementChild.innerHTML=matchSettings(byId.get(el.dataset.game))+card(byId.get(el.dataset.game))}
- el.ontoggle=fill
- if(opened.has(el.dataset.game)){el.open=true;fill()}
- })
+ bindFixtures(matches,opened)
  }
  view.onclick=async e=>{
  const b=e.target.closest('button')
  if(!b||!active())return
  const d=b.dataset
+ if(d.matchFilter){favoriteFilter=d.matchFilter;draw();return}
+ if('browseMatches' in d){$('allMatches').click();return}
+ if('favoriteLogin' in d){accountPage();return}
+ if('retryFavorites' in d){render('games');return}
  if(d.phone){await togglePhone(b,watch.key);return}
  if(d.follow||d.pref){
  if(watch.unavailable){error('No se pudieron leer tus favoritos. Pulsa Actualizar.');return}
@@ -816,10 +909,11 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch){
  async function tick(){
  if(!active()){stop();return}
  if(reading||document.hidden||!navigator.onLine)return
- if(date(Date.now())!==day&&!rows.some(isPlaying))return
+ if(matchMode&&!favoriteMatches(rows,following).length)return
+ if(!matchMode&&date(Date.now())!==day&&!rows.some(isPlaying))return
  reading=true
  try{
- const updates=await api('games?select=id,status,hg,ag,kick,elapsed,added&kick=gte.'+start+'&kick=lt.'+end+'&order=kick,id')
+ const updates=matchMode?await rowsByIds('games',favoriteMatches(rows,following).map(g=>g.id),'id,status,hg,ag,kick,elapsed,added'):await api('games?select=id,status,hg,ag,kick,elapsed,added&kick=gte.'+start+'&kick=lt.'+end+'&order=kick,id')
  if(!active())return
  if($('msg').textContent===staleMessage)$('msg').textContent=''
  const map=new Map(updates.map(g=>[g.id,g]))
@@ -837,7 +931,7 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch){
  }
  if(changed){
  rows.sort((a,b)=>Date.parse(a.kick)-Date.parse(b.kick))
- if(openedLeague===null){list();view.querySelector('.findLeague .counts').outerHTML=count(rows)}
+ if(!matchMode&&openedLeague===null){list();view.querySelector('.findLeague .counts').outerHTML=count(rows)}
  else draw()
  }
  }catch{if(active())$('msg').textContent=staleMessage}
@@ -864,12 +958,23 @@ leagues=await api('leagues?active=eq.true&order=rank')
 if(v!==version)return
 if(tab==='games'){
 let start=day+'T06:00:00Z',end=new Date(Date.parse(start)+86400000).toISOString()
-const [rows,access,favorites,watch]=await Promise.all([api('board?kick=gte.'+start+'&kick=lt.'+end+'&order=kick,id'),session?request('rest/v1/rpc/sc_capacity',{}):null,session?request('rest/v1/rpc/sc_favorites',{}):guestFavorites(),session?request('rest/v1/rpc/sc_watch_list',{}).catch(()=>({unavailable:true})):{}])
+const matchMode=scoreMode==='matches'
+const [dailyRows,access,favorites,watch]=await Promise.all([matchMode?[]:api('board?kick=gte.'+start+'&kick=lt.'+end+'&order=kick,id'),session?request('rest/v1/rpc/sc_capacity',{}):null,session?request('rest/v1/rpc/sc_favorites',{}):guestFavorites(),session?request('rest/v1/rpc/sc_watch_list',{}).catch(()=>({unavailable:true})):{}])
+if(v!==version)return
+let rows=dailyRows,extraLeagues=[]
+if(matchMode&&session&&!watch.unavailable){
+ try{
+ rows=await loadFavoriteMatches(watch.matches||{})
+ if(v!==version)return
+ const activeIds=new Set(leagues.map(l=>l.id))
+ extraLeagues=await rowsByIds('leagues',rows.map(g=>g.lid).filter(id=>!activeIds.has(id)),'id,name,country')
+ }catch{watch.unavailable=true}
+}
 if(v!==version)return
 if(watch.unavailable)error('No se pudieron cargar los partidos favoritos. Pulsa Actualizar.')
 const allowConsensus=access?.allow_consensus===true
 if(!allowConsensus&&boardModel===consensusModel)boardModel=geoModel
-scoreboard(rows,allowConsensus,favorites,v,start,end,watch)
+scoreboard(rows,allowConsensus,favorites,v,start,end,watch,extraLeagues)
 }else await botList(v)
 }
 function nextOdds(kick,now=Date.now()){
@@ -885,13 +990,13 @@ function consensusInfo(weights){
  return v?'<p>'+label+' · '+(v.learned?'Adaptativos':'Iniciales')+' · '+Number(v.n)+' partidos<br>'+v.w.map(w=>(100*w).toFixed(1)+'%').join(' · ')+'</p>':''
  }).join('')+'</details>'
 }
-function card(g){
+function card(g,leagueOverride){
 if(boardModel===forceModel)g={...g,x:g.force_home,y:g.force_away,probs:g.force_probs}
 else if(boardModel===maherModel)g={...g,x:g.maher_home,y:g.maher_away,probs:g.maher_probs,hn:g.maher_home_n,an:g.maher_away_n}
 else if(boardModel===dixonModel)g={...g,x:g.dixon_home,y:g.dixon_away,probs:g.dixon_probs,hn:g.dixon_home_n,an:g.dixon_away_n}
 else if(boardModel===consensusModel)g={...g,probs:g.consensus_probs}
 else if(boardModel===cmpModel)g={...g,x:g.cmp_home,y:g.cmp_away,probs:g.cmp_probs,hn:g.cmp_home_n,an:g.cmp_away_n}
-let league=leagues.find(l=>l.id===g.lid),s='<article><em>'+esc(league?.country)+' · '+esc(league?.name)+'</em><h2>'+esc(g.home)+' '+(g.hg==null?'vs':g.hg+' – '+g.ag)+' '+esc(g.away)+'</h2><small>'+time(g.kick)+' · <span class=matchClock>'+esc(g.status==='NS'?'Pendiente':phaseLabel(g))+'</span>'+'</small>'
+let league=leagueOverride||leagues.find(l=>l.id===g.lid),s='<article><em>'+esc(league?.country)+' · '+esc(league?.name)+'</em><h2>'+esc(g.home)+' '+(g.hg==null?'vs':g.hg+' – '+g.ag)+' '+esc(g.away)+'</h2><small>'+time(g.kick)+' · <span class=matchClock>'+esc(g.status==='NS'?'Pendiente':phaseLabel(g))+'</span>'+'</small>'
 if(g.status!=='NS')return s+'</article>'
 s+=nextOdds(g.kick)
 s+=(boardModel===consensusModel?(g.probs?consensusInfo(g.consensus_weights):'<p>Se necesitan los cinco modelos disponibles y actualizados.</p>'):'<p>'+(g.probs?(boardModel===cmpModel?'Goles esperados μ ':'λ ')+fmt(g.x)+' / '+fmt(g.y)+' · Muestra en casa y fuera '+g.hn+' / '+g.an+(boardModel===dixonModel&&g.dixon_rho!=null?' · ρ '+Number(g.dixon_rho).toFixed(3):'')+(boardModel===cmpModel&&g.cmp_nu!=null?' · ν '+Number(g.cmp_nu).toFixed(3):''):'Sin muestra completa o inicio pendiente de confirmar')+'</p>')+'<table><tr><th>Selección</th><th>Prob.</th><th>Cuota · Casa</th><th>EV</th></tr>'
@@ -1333,7 +1438,7 @@ let jumpGame=null
 async function startApp(){
 const params=new URLSearchParams(location.search)
 if(/^\d+$/.test(params.get('partido'))&&/^\d+$/.test(params.get('liga'))&&/^\d{4}-\d\d-\d\d$/.test(params.get('fecha'))&&Number.isFinite(Date.parse(params.get('fecha')))){
- jumpGame=Number(params.get('partido'));openedLeague=Number(params.get('liga'));day=params.get('fecha')
+ jumpGame=Number(params.get('partido'));openedLeague=Number(params.get('liga'));day=params.get('fecha');scoreMode='all'
  history.replaceState(null,'',location.pathname)
 }
 if(params.has('code')||params.has('error'))return githubReturn(params)
