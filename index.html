@@ -39,6 +39,13 @@
 #signin{max-width:490px;margin:22px auto}#signin button{width:100%}#signin form{margin:17px 0}#signin input{font-size:16px}#notice{color:#69e8cc;overflow-wrap:anywhere}
 #tgPanel button{width:100%}.tgOpen{display:block;text-align:center;text-decoration:none;border-radius:12px;background:#64d4ff;color:#071925;font-weight:700;padding:13px;margin:12px 0}#tgPanel small{display:block;margin-top:8px}.mutedBot>article>h2{display:none}
 .mutedBot>summary small{letter-spacing:.04em;margin-bottom:3px}
+#manageUsers,.ledger button{width:100%;margin-top:12px}
+.ledger .row>label{min-width:0}
+.ledger input{max-width:100%;min-width:0}
+.ledger .payment{padding:14px 0;border-top:1px solid #28394d}
+.ledger .payment button{color:#ffaba3}
+.ledger summary small{margin-top:5px}
+#ownerNotice,.ledger [role=status]{color:#59f3c2}
 </style>
 <header><strong>BET<b>AGS</b>　<em>SCANNER</em></strong><button id=account>Entrar</button></header>
 <nav hidden id=tabs style="display:none"><button id=games>Partidos</button><button id=bots>Bots</button><button id=refresh>Actualizar</button></nav><p role=status id=msg></p><main id=app></main><footer>Hora de Aguascalientes · Simulación con stake fijo por bot · +18</footer>
@@ -289,11 +296,83 @@ back.textContent=session?'Mi cuenta':'Entrar'
 }catch(e){note.textContent=e.message}finally{send.disabled=false;back.disabled=false}
 }
 }
+async function ownerPage(selected='',notice=''){
+if(!session)return accountPage()
+const v=++version,owner=session.email
+tab='admin';reviewing=null
+const current=()=>v===version&&session?.email===owner
+app.textContent='Consultando cuentas…'
+$('msg').textContent=''
+let users
+try{users=await request('rest/v1/rpc/sc_owner_accounts',{})}
+catch(e){if(current()){accountPage();error(e)}return}
+if(!current())return
+const dayLabel=d=>d?d.split('-').reverse().join('/'):'—'
+const money=p=>Number(p.amount).toLocaleString('es-MX',{minimumFractionDigits:2,maximumFractionDigits:2})+' '+p.currency
+const today=date(Date.now())
+app.innerHTML='<section><button id=backOwner>← Mi cuenta</button><h2>Usuarios y pagos</h2><small>'+users.length+' cuentas · Fechas de Aguascalientes</small><label>Buscar por correo<input id=findOwner type=search autocomplete=off></label><div role=status id=ownerNotice></div></section>'
+$('ownerNotice').textContent=notice
+$('backOwner').onclick=accountPage
+const cards=[]
+for(const user of users){
+const active=user.payments.filter(p=>!p.voided_at),last=active[0]
+const end=active.map(p=>p.valid_until).filter(Boolean).sort().pop()
+const status=end?(end<today?'Venció el ':'Vigente hasta ')+dayLabel(end):last?'Sin vencimiento indicado':'Sin pagos registrados'
+const card=document.createElement('details')
+card.className='league ledger'
+card.innerHTML='<summary><strong>'+esc(user.email)+'<small>Alta '+dayLabel(user.created)+' · '+user.bots+' bots</small><small>'+(last?'Último pago '+dayLabel(last.paid_on)+' · '+money(last)+'<br>':'')+'<span class="'+(end?(end<today?'neg':'pos'):'')+'">'+status+'</span></small></strong></summary>'+
+'<article><form><h3>Registrar pago</h3><label>Fecha de pago<input name=paid type=date required value="'+today+'" max="'+today+'"></label><div class=row><label>Importe<input name=total type=number step=0.01 min=0.01 max=9999999999.99 required inputmode=decimal></label><label>Moneda<select name=unit><option>MXN</option><option>USD</option><option>EUR</option></select></label></div><label>Vigencia hasta (opcional)<input name=until_day type=date min="'+today+'"></label><small>Registro manual. No se realiza ningún cobro ni se cambia el acceso.</small><button class=on>Guardar pago</button></form><p role=status></p><h3>Historial de pagos</h3></article>'
+app.append(card);cards.push([card,user.email])
+const form=card.querySelector('form'),body=card.querySelector('article'),note=card.querySelector('p')
+form.elements.paid.onchange=()=>form.elements.until_day.min=form.elements.paid.value
+let receipt=crypto.randomUUID(),busy=false
+async function save(payload){
+if(busy||!current())return
+busy=true
+card.querySelectorAll('button').forEach(b=>b.disabled=true)
+note.textContent='Guardando…'
+try{
+await request('rest/v1/rpc/sc_owner_payment',{target:user.id,...payload})
+if(current())await ownerPage(user.id,payload.cancel_entry?'Pago anulado.':'Pago registrado.')
+}catch(e){
+busy=false
+card.querySelectorAll('button').forEach(b=>b.disabled=false)
+note.textContent='No se confirmó el cambio. Revisa el historial antes de repetirlo. '+e.message
+}
+}
+form.onsubmit=e=>{
+e.preventDefault()
+const data=Object.fromEntries(new FormData(form))
+if(!confirm('¿Registrar '+money({amount:data.total,currency:data.unit})+' para '+user.email+' el '+dayLabel(data.paid)+'?'))return
+save({...data,until_day:data.until_day||null,receipt,cancel_entry:false})
+}
+if(!user.payments.length)body.insertAdjacentHTML('beforeend','<small>Sin movimientos</small>')
+for(const p of user.payments){
+const row=document.createElement('div')
+row.className='payment'
+row.innerHTML='<strong>'+money(p)+'</strong> · '+dayLabel(p.paid_on)+(p.valid_until?'<br><small>Hasta '+dayLabel(p.valid_until)+'</small>':'')+(p.voided_at?' <span class=neg>Anulado</span>':'<button>Anular pago</button>')
+if(!p.voided_at)row.querySelector('button').onclick=()=>{
+if(confirm('¿Anular el registro de '+money(p)+' del '+dayLabel(p.paid_on)+' para '+user.email+'?'))save({receipt:p.id,paid:null,total:null,unit:null,until_day:null,cancel_entry:true})
+}
+body.append(row)
+}
+if(selected===user.id){card.open=true;note.textContent=notice}
+}
+$('findOwner').oninput=e=>{for(const [c,email] of cards)c.hidden=!String(email).toLowerCase().includes(e.target.value.trim().toLowerCase())}
+if(selected)app.querySelector('.ledger[open]')?.scrollIntoView({block:'start'})
+}
 function accountPage(){
 version++;tab='account';reviewing=null
 $('games').className=$('bots').className='';$('msg').textContent=''
 if(session){
-app.innerHTML='<section><em>MI CUENTA</em><h3 style="overflow-wrap:anywhere">'+esc(session.email)+'</h3><div class=row><button class=on id=myBots>Mis bots</button><button id=logout>Cerrar sesión</button></div></section><section id=tgPanel></section><section><form id=changePassword><h3>Establecer contraseña</h3><label>Nueva contraseña<input name=newpassword type=password required minlength=8 placeholder="Mínimo 8 caracteres" autocomplete=new-password></label><button class=on>Establecer contraseña</button><p role=status id=changeNote></p></form></section>'
+app.innerHTML='<section><em>MI CUENTA</em><h3 style="overflow-wrap:anywhere">'+esc(session.email)+'</h3><div class=row><button class=on id=myBots>Mis bots</button><button id=logout>Cerrar sesión</button></div><button hidden id=manageUsers>Usuarios y pagos</button></section><section id=tgPanel></section><section><form id=changePassword><h3>Establecer contraseña</h3><label>Nueva contraseña<input name=newpassword type=password required minlength=8 placeholder="Mínimo 8 caracteres" autocomplete=new-password></label><button class=on>Establecer contraseña</button><p role=status id=changeNote></p></form></section>'
+const manage=$('manageUsers')
+request('rest/v1/rpc/sc_capacity',{}).then(c=>{
+if(manage.isConnected&&c.manage_accounts===true){
+manage.hidden=false
+manage.onclick=()=>ownerPage()
+}
+}).catch(()=>{})
 bindPassword()
 telegramPanel()
 $('myBots').onclick=()=>render('bots')
@@ -431,6 +510,7 @@ app.append(item)
 }
 }
 async function render(next=tab){
+if(next==='admin')return ownerPage()
 if(next==='account'||(next==='bots'&&!session))return accountPage()
 
 const v=++version;tab=next;$('tabs').style.display='flex';$('msg').textContent='';app.textContent='Consultando…'
