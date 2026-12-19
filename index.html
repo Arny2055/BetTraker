@@ -1,4 +1,4 @@
-<!doctype html><html lang=es><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>BETAGS · Scanner</title>
+<!doctype html><html lang=es><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><link rel="manifest" href="./manifest.webmanifest"><link rel="apple-touch-icon" href="./betags-192.png"><meta name="theme-color" content="#03121b"><title>BETAGS · Scanner</title>
 <style>
 *{box-sizing:border-box}body{background:radial-gradient(ellipse at top right,#10323c,transparent 540px),#080e17;color:#eff6ff;font:15px system-ui;margin:auto;max-width:900px;padding:20px 14px 80px;color-scheme:dark}header,nav,.row,summary{display:flex;align-items:center;justify-content:space-between;gap:9px;flex-wrap:wrap}header{margin:10px 0 30px;font-size:21px;letter-spacing:1px}b,em,.pos{color:#59f3c2}em{font-style:normal;font-size:12px;letter-spacing:2px}.neg,#msg{color:#ff9e92}section,article,details{padding:17px;border:1px solid #26364b;border-radius:18px;background:#101b2a;margin:14px 0}button,input,select{padding:11px;background:#19293e;color:inherit;border:1px solid #324761;border-radius:11px;font:inherit;min-width:0}button,summary{cursor:pointer;font-weight:650}button:hover,.on{background:#5bf2c6;color:#092322}nav button,.row>*{flex:1}h2{margin:8px 0 15px;font-size:22px}small,label,p{color:#a9bbcd;line-height:1.55}label{display:block;margin:9px 0}input:not([type=checkbox]):not([type=radio]),select{width:100%;display:block;margin:4px 0}input[type=checkbox],input[type=radio]{accent-color:#58efcb;width:17px;height:17px;vertical-align:middle}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:0 10px;max-height:285px;overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px;text-align:right}td,th{padding:9px 2px;border-top:1px solid #28394d}th{font-size:12px;color:#97aec3}td:first-child,th:first-child{text-align:left}td small{display:block;font-size:10px;max-width:120px;margin-left:auto;overflow-wrap:anywhere}#msg{overflow-wrap:anywhere}button{font-size:14px}footer{text-align:center;color:#899db5;margin:30px 0;font-size:12px}
 .league{padding:0;overflow:hidden;margin:10px 0}
@@ -98,6 +98,21 @@ body:has(#scores) header{margin:8px 0 14px}
 #scores .fixture article{margin:0 8px 12px;padding:10px;overflow:auto}
 #scores #competitionList>p,#scores #scoreView>p{padding:15px}
 @media(max-width:375px){.fixture>summary{grid-template-columns:minmax(0,1fr) 57px 35px;padding:10px 7px}.side{font-size:14px;gap:5px}.phase{font-size:11px}.findLeague{gap:4px}#scores .modebar button{font-size:12px}}
+.matchEntry{position:relative}
+#scores .matchStar{position:absolute;top:13px;left:0;z-index:1;min-width:38px}
+#scores .matchEntry .fixture>summary{padding-left:39px}
+.watchBox{background:#092330;margin:0 8px 10px;border-radius:12px;padding:14px}
+.watchBox strong{color:#ffda36}
+.watchBox small,.phoneControl small{display:block;margin-top:6px}
+.watchTypes{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}
+#scores .watchTypes button{font-size:13px;color:#c4d5e3;padding:9px 11px;border-radius:16px;border:1px solid #496070}
+#scores .watchTypes [aria-pressed=true]{background:#123f40;color:#72ffda;border-color:#3fa78e}
+#scores .enablePush,.phoneControl .enablePush{display:block;width:100%;border-radius:10px;color:#031820;background:#59f3c2;font-weight:700;padding:12px 6px;margin:12px 0 4px}
+#scores .enablePush[data-phone=off],.phoneControl .enablePush[data-phone=off]{background:#193543;color:#cddce4}
+#scores .unfollow{color:#ffac9c;font-size:13px;padding:12px 0 2px}
+#scores .pickGame{display:flex;gap:10px;align-items:center;justify-content:space-between;width:100%;padding:14px;border-bottom:1px solid #10303a;text-align:left}
+.pickGame span{white-space:nowrap;color:#59f3c2}
+@media(max-width:410px){.matchEntry .fixture>summary{grid-template-columns:minmax(0,1fr) 57px 34px;padding-right:8px}.matchEntry .side{font-size:14px}.matchEntry .crest{height:20px;width:20px}}
 </style>
 <header><strong>BET<b>AGS</b>　<em>SCANNER</em></strong><button id=account>Entrar</button></header>
 <nav hidden id=tabs style="display:none"><button id=games>Partidos</button><button id=bots>Bots</button><button id=refresh>Actualizar</button></nav><p role=status id=msg></p><main id=app></main><footer>Hora de Aguascalientes · Simulación con stake fijo por bot · +18</footer>
@@ -106,6 +121,74 @@ const $=s=>document.getElementById(s),app=$('app'),key='sb_publishable_UrdIPeKXp
 const labels={'1':'Local','X':'Empate','2':'Visitante',O:'Over 2.5',U:'Under 2.5',Y:'BTTS Sí',N:'BTTS No'},markets=['1','X','2','O','U','Y','N']
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const time=d=>new Date(d).toLocaleTimeString('es-MX',{timeZone:zone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}),date=d=>new Date(d).toLocaleDateString('sv-SE',{timeZone:zone}),fmt=x=>Number(x).toFixed(2),signed=x=>'<span class="'+(x<0?'neg':'pos')+'">'+(x>0?'+':'')+fmt(x)+'</span>'
+const pushLocal='betags.matchDevice.v1'
+const pushOptions=[['start','Inicio'],['goal','Goles'],['correction','Correcciones'],['half','Medio tiempo'],['finish','Final']]
+const defaultEvents=['start','goal','correction','finish']
+const isApplePhone=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)
+const needsInstall=isApplePhone&&!navigator.standalone&&!matchMedia('(display-mode: standalone)').matches
+const pushCapable='serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window
+const pushReady=pushCapable&&!needsInstall?navigator.serviceWorker.register('./match-sw.js',{scope:'./'}).then(()=>navigator.serviceWorker.ready).catch(()=>null):Promise.resolve(null)
+function phoneLinked(){
+ try{return !!session&&localStorage.getItem(pushLocal)===session.email&&pushCapable&&Notification.permission==='granted'}catch{return false}
+}
+function pushControl(){
+ const linked=phoneLinked()
+ if(needsInstall)return '<small>En Safari, pulsa Compartir → Agregar a pantalla de inicio. Abre BETAGS desde el icono e inicia sesión para activar las alertas.</small>'
+ if(!pushCapable)return '<small>Este navegador no admite notificaciones web.</small>'
+ if(Notification.permission==='denied')return '<small>Activa los permisos de notificación de BETAGS en los ajustes del dispositivo.</small>'
+ return '<button type=button class=enablePush data-phone="'+(linked?'off':'on')+'">'+(linked?'Desactivar avisos en este dispositivo':'Activar avisos en este dispositivo')+'</button>'
+}
+async function unlinkPhone(){
+ try{localStorage.removeItem(pushLocal)}catch{}
+ const reg=await pushReady
+ const sub=await reg?.pushManager.getSubscription()
+ if(!sub)return
+ try{await sub.unsubscribe()}finally{if(session)await request('rest/v1/rpc/sc_push_device',{subscription:sub.toJSON(),enabled:false})}
+}
+async function togglePhone(button,key){
+ const owner=session?.email
+ if(!owner||button.disabled)return
+ const box=button.parentElement
+ button.disabled=true
+ try{
+ if(button.dataset.phone==='off')await unlinkPhone()
+ else{
+ if(!key)throw Error('Actualiza la página para activar los avisos.')
+ const permission=await Notification.requestPermission()
+ if(permission!=='granted')throw Error('Permite las notificaciones en los ajustes del dispositivo.')
+ const reg=await pushReady
+ if(!reg||session?.email!==owner)throw Error('Vuelve a abrir BETAGS e inténtalo de nuevo.')
+ let sub=await reg.pushManager.getSubscription()
+ if(sub&&!phoneLinked()){await sub.unsubscribe();sub=null}
+ const bytes=Uint8Array.from(atob(key.replaceAll('-','+').replaceAll('_','/').padEnd(Math.ceil(key.length/4)*4,'=')),c=>c.charCodeAt(0))
+ sub=sub||await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes})
+ if(session?.email!==owner){await sub.unsubscribe();return}
+ await request('rest/v1/rpc/sc_push_device',{subscription:sub.toJSON(),enabled:true})
+ if(session?.email!==owner){await sub.unsubscribe();return}
+ localStorage.setItem(pushLocal,owner)
+ }
+ document.querySelectorAll('.phoneControl').forEach(x=>x.innerHTML=pushControl())
+ if(box.isConnected)box.insertAdjacentHTML('beforeend','<small role=status>'+(phoneLinked()?'Avisos activados para tus partidos favoritos.':'Avisos desactivados en este dispositivo.')+'</small>')
+ }catch(e){button.disabled=false;const note=box.querySelector('[role=status]')||box.appendChild(document.createElement('small'));note.setAttribute('role','status');note.textContent=e.message||'No se pudo activar el dispositivo.'}
+}
+async function setupPhonePanel(){
+ const panel=$('matchPhone')
+ if(!panel)return
+ try{
+ const settings=await request('rest/v1/rpc/sc_watch_list',{})
+ if(!panel.isConnected)return
+ if(phoneLinked()){
+ const reg=await pushReady
+ const sub=await reg?.pushManager.getSubscription()
+ if(!panel.isConnected)return
+ if(!sub)localStorage.removeItem(pushLocal)
+ else await request('rest/v1/rpc/sc_push_device',{subscription:sub.toJSON(),enabled:true})
+ }
+ panel.innerHTML='<h3>Alertas de partidos</h3><small>Marca la estrella junto al encuentro y elige los avisos. Se reciben aquí, por separado de Telegram.</small><div class=phoneControl>'+pushControl()+'</div>'
+ panel.onclick=e=>{const b=e.target.closest('[data-phone]');if(b)togglePhone(b,settings.key)}
+ }catch{panel.textContent='No se pudo consultar el estado de las alertas de partidos. Pulsa Actualizar.'}
+}
+
 const sessionKey='betags.user.v1'
 let session=null,renewal=null,sendAfter=0
 let persistent=true
@@ -417,7 +500,7 @@ function accountPage(){
 version++;tab='account';reviewing=null
 $('games').className=$('bots').className='';$('msg').textContent=''
 if(session){
-app.innerHTML='<section><em>MI CUENTA</em><h3 style="overflow-wrap:anywhere">'+esc(session.email)+'</h3><div class=row><button class=on id=myBots>Mis bots</button><button id=logout>Cerrar sesión</button></div><button hidden id=manageUsers>Usuarios y pagos</button></section><section id=tgPanel></section><section><form id=changePassword><h3>Establecer contraseña</h3><label>Nueva contraseña<input name=newpassword type=password required minlength=8 placeholder="Mínimo 8 caracteres" autocomplete=new-password></label><button class=on>Establecer contraseña</button><p role=status id=changeNote></p></form></section>'
+app.innerHTML='<section><em>MI CUENTA</em><h3 style="overflow-wrap:anywhere">'+esc(session.email)+'</h3><div class=row><button class=on id=myBots>Mis bots</button><button id=logout>Cerrar sesión</button></div><button hidden id=manageUsers>Usuarios y pagos</button></section><section id=matchPhone></section><section id=tgPanel></section><section><form id=changePassword><h3>Establecer contraseña</h3><label>Nueva contraseña<input name=newpassword type=password required minlength=8 placeholder="Mínimo 8 caracteres" autocomplete=new-password></label><button class=on>Establecer contraseña</button><p role=status id=changeNote></p></form></section>'
 const manage=$('manageUsers')
 request('rest/v1/rpc/sc_capacity',{}).then(c=>{
 if(manage.isConnected&&c.manage_accounts===true){
@@ -426,10 +509,14 @@ manage.onclick=()=>ownerPage()
 }
 }).catch(()=>{})
 bindPassword()
+setupPhonePanel()
 telegramPanel()
 $('myBots').onclick=()=>render('bots')
 $('logout').onclick=async()=>{
-const token=session.access_token;clearAccount();accountPage()
+const token=session.access_token
+$('logout').disabled=true
+try{await Promise.race([unlinkPhone(),new Promise(r=>setTimeout(r,3000))])}catch{}
+clearAccount();accountPage()
 try{await fetch(url+'/auth/v1/logout?scope=local',{method:'POST',headers:{apikey:key,Authorization:'Bearer '+token}})}catch{}
 }
 return
@@ -572,7 +659,17 @@ function fixtureLine(g){
  }).join('')
  return '<details class="fixture '+(playing?'playing':'')+'" data-game="'+g.id+'"><summary><span class=sides>'+side(g.home,g.h,g.hg,g.ag)+side(g.away,g.a,g.ag,g.hg)+'</span><span class=phase>'+(planned?time(g.kick):esc(matchPhases[g.status]||g.status))+'</span><span class=quickOdds>'+odds+'</span></summary><div></div></details>'
 }
-function scoreboard(rows,allowConsensus,ids,v,start,end){
+function scoreboard(rows,allowConsensus,ids,v,start,end,watch){
+ const following=watch.matches||{}
+ function matchEntry(g){
+ const marked=!!following[g.id]
+ return '<div class=matchEntry><button class="star matchStar" data-follow="'+g.id+'" aria-label="Seguir '+esc(g.home)+' contra '+esc(g.away)+'" aria-pressed="'+marked+'">'+(marked?'★':'☆')+'</button>'+fixtureLine(g)+'</div>'
+ }
+ function matchSettings(g){
+ const ev=following[g.id]
+ if(!ev)return ''
+ return '<div class=watchBox><strong>★ Partido favorito</strong>'+(isDone(g)?'<small>Partido finalizado</small>':'<small>Avisos en el teléfono</small><div class=watchTypes>'+pushOptions.map(([k,t])=>'<button data-pref="'+k+'" data-id="'+g.id+'" aria-pressed="'+ev.includes(k)+'">'+t+'</button>').join('')+'</div><div class=phoneControl>'+pushControl()+'</div>')+'<button class=unfollow data-follow="'+g.id+'">Quitar de favoritos</button></div>'
+ }
  let favorites=new Set(ids.map(Number)),saving=false
  const board=document.createElement('div')
  board.id='scores'
@@ -599,15 +696,16 @@ function scoreboard(rows,allowConsensus,ids,v,start,end){
  const norm=t=>t.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
  const items=leagues.map(l=>({...l,region:nation(l.country).name,games:groups.get(l.id)||[]})).filter(l=>{
  if(scoreMode==='live'&&!liveTotal(l.games))return false
- if(scoreMode==='fav'&&!favorites.has(l.id))return false
+ if(scoreMode==='fav'&&!favorites.has(l.id)&&!l.games.some(g=>following[g.id]))return false
  if(scoreMode!=='pick'&&!l.games.length)return false
  return norm(l.name+' '+l.region+' '+l.country).includes(norm(scoreQuery.trim()))
  }).sort((a,b)=>a.region.localeCompare(b.region,'es')||a.name.localeCompare(b.name,'es'))
  function group(fav){
- const ls=items.filter(l=>favorites.has(l.id)===fav)
+ const ls=items.filter(l=>favorites.has(l.id)===fav&&(fav||scoreMode!=='fav'))
  return ls.length?'<h3 class="'+(fav?'gold':'')+'">'+(fav?'Competiciones favoritas':'Competiciones A–Z')+'</h3>'+ls.map(l=>'<div class=leagueRow><button class=enter data-league="'+l.id+'">'+heading(l)+count(l.games)+'</button>'+star(l)+'</div>').join(''):''
  }
- $('competitionList').innerHTML=group(true)+group(false)||'<p>'+(scoreMode==='fav'&&!favorites.size?'Marca la estrella de una liga en «Elegir ligas».':'Sin competiciones para esta selección.')+'</p>'
+ const picks=scoreMode==='fav'?items.flatMap(l=>l.games.filter(g=>following[g.id])):[]
+ $('competitionList').innerHTML=(picks.length?'<h3 class=gold>Partidos favoritos</h3>'+picks.map(g=>'<button class=pickGame data-league="'+g.lid+'" data-jump="'+g.id+'">'+esc(g.home)+' · '+esc(g.away)+'<span>'+time(g.kick)+' ›</span></button>').join(''):'')+group(true)+group(false)||'<p>'+(scoreMode==='fav'&&!favorites.size?'Marca la estrella de un partido o de una liga para seguirlo.':'Sin competiciones para esta selección.')+'</p>'
  }
  function draw(){
  const opened=new Set([...view.querySelectorAll('.fixture[open]')].map(el=>el.dataset.game))
@@ -623,10 +721,10 @@ function scoreboard(rows,allowConsensus,ids,v,start,end){
  const matches=rows.filter(g=>g.lid===league.id)
  const buckets=[['En vivo',matches.filter(isPlaying)],['Pendientes',matches.filter(g=>['NS','TBD'].includes(g.status))],['Finalizados',matches.filter(isDone)],['Otros estados',matches.filter(g=>!isPlaying(g)&&!isDone(g)&&!['NS','TBD'].includes(g.status))]]
  view.innerHTML='<div class=backline><button data-back>‹ Ligas</button><strong>'+day.split('-').reverse().join('.')+'</strong></div><div class=leagueTitle>'+crest(league.id,league.name,'leagues')+heading(league)+star(league)+'</div>'+
- (matches.length?buckets.map(([name,group])=>group.length?'<h3>'+name+' · '+group.length+'<span>Cuotas previas · 1 X 2</span></h3>'+group.map(fixtureLine).join(''):'').join(''):'<p>Sin partidos en esta fecha. Elige otro día en el calendario.</p>')
+ (matches.length?buckets.map(([name,group])=>group.length?'<h3>'+name+' · '+group.length+'<span>Cuotas previas · 1 X 2</span></h3>'+group.map(matchEntry).join(''):'').join(''):'<p>Sin partidos en esta fecha. Elige otro día en el calendario.</p>')
  const byId=new Map(matches.map(g=>[String(g.id),g]))
  view.querySelectorAll('.fixture').forEach(el=>{
- const fill=()=>{if(el.open&&!el.lastElementChild.childElementCount)el.lastElementChild.innerHTML=card(byId.get(el.dataset.game))}
+ const fill=()=>{if(el.open&&!el.lastElementChild.childElementCount)el.lastElementChild.innerHTML=matchSettings(byId.get(el.dataset.game))+card(byId.get(el.dataset.game))}
  el.ontoggle=fill
  if(opened.has(el.dataset.game)){el.open=true;fill()}
  })
@@ -635,6 +733,27 @@ function scoreboard(rows,allowConsensus,ids,v,start,end){
  const b=e.target.closest('button')
  if(!b||!active())return
  const d=b.dataset
+ if(d.phone){await togglePhone(b,watch.key);return}
+ if(d.follow||d.pref){
+ if(watch.unavailable){error('No se pudieron leer tus favoritos. Pulsa Actualizar.');return}
+ if(!session){accountPage();$('msg').textContent='Entra para guardar el partido y elegir tus avisos.';return}
+ if(saving)return
+ const id=d.follow||d.id,old=following[id]
+ let next=old?null:defaultEvents.slice()
+ if(d.pref)next=old.includes(d.pref)?old.filter(k=>k!==d.pref):[...old,d.pref]
+ saving=true;b.disabled=true
+ try{
+ await request('rest/v1/rpc/sc_watch_game',{game_id:Number(id),alerts:next})
+ if(!active())return
+ if(next)following[id]=next
+ else delete following[id]
+ const fixture=view.querySelector('[data-game="'+id+'"]')
+ if(next&&fixture)fixture.open=true
+ draw()
+ $('msg').textContent=''
+ }catch(e){error(e)}finally{saving=false;b.disabled=false}
+ return
+ }
  if(d.fav){
  if(saving)return
  const id=Number(d.fav),want=!favorites.has(id)
@@ -648,11 +767,16 @@ function scoreboard(rows,allowConsensus,ids,v,start,end){
  }
  if(active()){$('msg').textContent='';draw()}
  }catch(err){if(active())error(err)}finally{saving=false;b.disabled=false}
- }else if(d.league){savedScroll=window.scrollY;openedLeague=Number(d.league);draw();window.scrollTo(0,0)}
+ }else if(d.league){savedScroll=window.scrollY;openedLeague=Number(d.league);draw();if(d.jump)showGame(d.jump);else window.scrollTo(0,0)}
  else if('back' in d){openedLeague=null;draw();window.scrollTo(0,savedScroll)}
  else if(d.mode){scoreMode=d.mode;scoreQuery='';draw()}
  }
+ function showGame(id){
+ const item=view.querySelector('[data-game="'+Number(id)+'"]')
+ if(item){item.open=true;item.scrollIntoView({block:'start'})}
+ }
  draw()
+ if(jumpGame){showGame(jumpGame);jumpGame=null}
  async function tick(){
  if(!active())return
  if(!document.hidden&&date(Date.now())===day){
@@ -687,11 +811,12 @@ leagues=await api('leagues?active=eq.true&order=rank')
 if(v!==version)return
 if(tab==='games'){
 let start=day+'T06:00:00Z',end=new Date(Date.parse(start)+86400000).toISOString()
-const [rows,access,favorites]=await Promise.all([api('board?kick=gte.'+start+'&kick=lt.'+end+'&order=kick,id'),session?request('rest/v1/rpc/sc_capacity',{}):null,session?request('rest/v1/rpc/sc_favorites',{}):guestFavorites()])
+const [rows,access,favorites,watch]=await Promise.all([api('board?kick=gte.'+start+'&kick=lt.'+end+'&order=kick,id'),session?request('rest/v1/rpc/sc_capacity',{}):null,session?request('rest/v1/rpc/sc_favorites',{}):guestFavorites(),session?request('rest/v1/rpc/sc_watch_list',{}).catch(()=>({unavailable:true})):{}])
 if(v!==version)return
+if(watch.unavailable)error('No se pudieron cargar los partidos favoritos. Pulsa Actualizar.')
 const allowConsensus=access?.allow_consensus===true
 if(!allowConsensus&&boardModel===consensusModel)boardModel=geoModel
-scoreboard(rows,allowConsensus,favorites,v,start,end)
+scoreboard(rows,allowConsensus,favorites,v,start,end,watch)
 }else await botList(v)
 }
 function nextOdds(kick,now=Date.now()){
@@ -1067,8 +1192,13 @@ accountPage()
 if(session)showPassword()
 if(!session&&(callback.has('error')||callback.has('error_code')||new URLSearchParams(location.search).has('recuperar')))$('help').onclick()
 }
+let jumpGame=null
 async function startApp(){
 const params=new URLSearchParams(location.search)
+if(/^\d+$/.test(params.get('partido'))&&/^\d+$/.test(params.get('liga'))&&/^\d{4}-\d\d-\d\d$/.test(params.get('fecha'))&&Number.isFinite(Date.parse(params.get('fecha')))){
+ jumpGame=Number(params.get('partido'));openedLeague=Number(params.get('liga'));day=params.get('fecha')
+ history.replaceState(null,'',location.pathname)
+}
 if(params.has('code')||params.has('error'))return githubReturn(params)
 const direct=new URLSearchParams(location.search).has('cuenta')
 if(callback.has('error')||callback.has('error_code')){
