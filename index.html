@@ -332,10 +332,10 @@ if(!res.ok)throw Error(r?.msg||r?.message||r?.error_description||'No se pudo con
 return r}
 const api=(path,...a)=>request('rest/v1/sc_'+path,...a)
 const expanded=new Set()
-const geoModel='geo_poisson_v1',forceModel='force_poisson_v1',maherModel='maher_poisson_v1',dixonModel='dixon_coles_poisson_v1'
+const geoModel='geo_poisson_v1',forceModel='force_poisson_v1',maherModel='maher_poisson_v1',dixonModel='dixon_coles_poisson_v1',cmpModel='cmp_poisson_v1'
 const bookmakerName=b=>b.bookmaker||'Mejor cuota disponible'
-const modelName=m=>m===dixonModel?'Poisson Dixon-Coles':m===maherModel?'Poisson Maher':m===forceModel?'Poisson de fuerzas':'Poisson geométrico'
-const modelOptions='<option value="geo_poisson_v1">Poisson geométrico</option><option value="force_poisson_v1">Poisson de fuerzas</option><option value="maher_poisson_v1">Poisson Maher</option><option value="dixon_coles_poisson_v1">Poisson Dixon-Coles</option>'
+const modelName=m=>m===cmpModel?'Poisson Conway-Maxwell':m===dixonModel?'Poisson Dixon-Coles':m===maherModel?'Poisson Maher':m===forceModel?'Poisson de fuerzas':'Poisson geométrico'
+const modelOptions='<option value="geo_poisson_v1">Poisson geométrico</option><option value="force_poisson_v1">Poisson de fuerzas</option><option value="maher_poisson_v1">Poisson Maher</option><option value="dixon_coles_poisson_v1">Poisson Dixon-Coles</option><option value="cmp_poisson_v1">Poisson Conway-Maxwell</option>'
 let boardModel=geoModel
 function leagueList(rows){
 const groups=new Map()
@@ -390,10 +390,11 @@ function card(g){
 if(boardModel===forceModel)g={...g,x:g.force_home,y:g.force_away,probs:g.force_probs}
 else if(boardModel===maherModel)g={...g,x:g.maher_home,y:g.maher_away,probs:g.maher_probs,hn:g.maher_home_n,an:g.maher_away_n}
 else if(boardModel===dixonModel)g={...g,x:g.dixon_home,y:g.dixon_away,probs:g.dixon_probs,hn:g.dixon_home_n,an:g.dixon_away_n}
+else if(boardModel===cmpModel)g={...g,x:g.cmp_home,y:g.cmp_away,probs:g.cmp_probs,hn:g.cmp_home_n,an:g.cmp_away_n}
 let league=leagues.find(l=>l.id===g.lid),s='<article><em>'+esc(league?.country)+' · '+esc(league?.name)+'</em><h2>'+esc(g.home)+' '+(g.hg==null?'vs':g.hg+' – '+g.ag)+' '+esc(g.away)+'</h2><small>'+time(g.kick)+' · '+esc(g.status)+'</small>'
 if(g.status!=='NS')return s+'</article>'
 s+=nextOdds(g.kick)
-s+='<p>'+(g.probs?'λ '+fmt(g.x)+' / '+fmt(g.y)+' · Muestra en casa y fuera '+g.hn+' / '+g.an+(boardModel===dixonModel&&g.dixon_rho!=null?' · ρ '+Number(g.dixon_rho).toFixed(3):''):'Sin muestra completa o inicio pendiente de confirmar')+'</p><table><tr><th>Selección</th><th>Prob.</th><th>Cuota · Casa</th><th>EV</th></tr>'
+s+='<p>'+(g.probs?(boardModel===cmpModel?'Goles esperados μ ':'λ ')+fmt(g.x)+' / '+fmt(g.y)+' · Muestra en casa y fuera '+g.hn+' / '+g.an+(boardModel===dixonModel&&g.dixon_rho!=null?' · ρ '+Number(g.dixon_rho).toFixed(3):'')+(boardModel===cmpModel&&g.cmp_nu!=null?' · ν '+Number(g.cmp_nu).toFixed(3):''):'Sin muestra completa o inicio pendiente de confirmar')+'</p><table><tr><th>Selección</th><th>Prob.</th><th>Cuota · Casa</th><th>EV</th></tr>'
 for(let m of markets){let p=g.probs?.[m],q=g.prices?.[m],old=q&&Date.now()-Date.parse(q[2])>=21600000
 s+='<tr><td>'+labels[m]+'</td><td>'+(p==null?'—':fmt(p*100)+'%')+'</td><td>'+(q?fmt(q[0])+'<small>'+esc(q[1])+' · '+time(q[2])+(old?' · vencida':'')+'</small>':'—')+'</td><td>'+(q&&!old&&p!=null?signed((p*q[0]-1)*100)+'%':'—')+'</td></tr>'}
 return s+'</table><small>— Dato no disponible · Mejor cuota por selección</small></article>'}
@@ -687,7 +688,7 @@ updateHouseHint()
 const modelField=f.elements.model
 modelField.value=b.model||geoModel
 modelField.onchange=()=>{
-const rule=modelField.value===dixonModel?'Aplica la corrección Dixon-Coles de marcadores bajos a las intensidades Maher. Rho se estima por liga con resultados de la temporada actual; sin muestra suficiente no genera señales.':modelField.value===maherModel?'Estima ataques y defensas simultáneamente según la calidad de los rivales de la temporada actual. Requiere una muestra suficiente; si no existe, no genera señales.':modelField.value===forceModel?'Ajusta el ataque y la defensa por el promedio de goles de la liga, separando local y visitante.':'Usa la media geométrica entre los goles anotados por cada equipo y los recibidos por su rival.'
+const rule=modelField.value===cmpModel?'Modelo experimental COM-Poisson: conserva los goles esperados de Maher y ajusta la dispersión por liga con resultados de temporada actual. Sin muestra suficiente no genera señales.':modelField.value===dixonModel?'Aplica la corrección Dixon-Coles de marcadores bajos a las intensidades Maher. Rho se estima por liga con resultados de la temporada actual; sin muestra suficiente no genera señales.':modelField.value===maherModel?'Estima ataques y defensas simultáneamente según la calidad de los rivales de la temporada actual. Requiere una muestra suficiente; si no existe, no genera señales.':modelField.value===forceModel?'Ajusta el ataque y la defensa por el promedio de goles de la liga, separando local y visitante.':'Usa la media geométrica entre los goles anotados por cada equipo y los recibidos por su rival.'
 $('modelHelp').textContent=rule+(b.id&&modelField.value!==(b.model||geoModel)?' El cambio se aplica a las nuevas señales y al backtesting. Tu historial y el Profit acumulado se conservan.':'')
 }
 modelField.onchange()
