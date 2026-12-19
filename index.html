@@ -600,18 +600,18 @@ function scoreboard(rows,allowConsensus,ids,v,start,end){
  const items=leagues.map(l=>({...l,region:nation(l.country).name,games:groups.get(l.id)||[]})).filter(l=>{
  if(scoreMode==='live'&&!liveTotal(l.games))return false
  if(scoreMode==='fav'&&!favorites.has(l.id))return false
- if(scoreMode==='all'&&!l.games.length&&!favorites.has(l.id))return false
+ if(scoreMode!=='pick'&&!l.games.length)return false
  return norm(l.name+' '+l.region+' '+l.country).includes(norm(scoreQuery.trim()))
  }).sort((a,b)=>a.region.localeCompare(b.region,'es')||a.name.localeCompare(b.name,'es'))
  function group(fav){
  const ls=items.filter(l=>favorites.has(l.id)===fav)
  return ls.length?'<h3 class="'+(fav?'gold':'')+'">'+(fav?'Competiciones favoritas':'Competiciones A–Z')+'</h3>'+ls.map(l=>'<div class=leagueRow><button class=enter data-league="'+l.id+'">'+heading(l)+count(l.games)+'</button>'+star(l)+'</div>').join(''):''
  }
- $('competitionList').innerHTML=group(true)+group(false)||'<p>'+(scoreMode==='fav'?'Marca la estrella de una liga en «Elegir ligas».':'Sin competiciones para esta selección.')+'</p>'
+ $('competitionList').innerHTML=group(true)+group(false)||'<p>'+(scoreMode==='fav'&&!favorites.size?'Marca la estrella de una liga en «Elegir ligas».':'Sin competiciones para esta selección.')+'</p>'
  }
  function draw(){
  const opened=new Set([...view.querySelectorAll('.fixture[open]')].map(el=>el.dataset.game))
- const league=leagues.find(l=>l.id===openedLeague)
+ const league=leagues.find(l=>l.id===openedLeague&&(scoreMode==='pick'||rows.some(g=>g.lid===l.id)))
  if(!league){
  openedLeague=null
  view.innerHTML='<div class=modebar>'+[['all','Todos'],['live','En vivo'],['fav','Favoritas'],['pick','Elegir ligas']].map(([key,label])=>'<button data-mode="'+key+'" aria-pressed="'+(scoreMode===key)+'">'+label+'</button>').join('')+'</div><div class=findLeague><input id=filterLeague type=search placeholder="Buscar liga o país" aria-label="Buscar liga o país"><span>En vivo / Total</span>'+count(rows)+'</div><div id=competitionList></div>'
