@@ -633,6 +633,14 @@ function nation(country){
  return {flag,name:special[country]||(code&&countryNames?.of(code))||country||'Internacional'}
 }
 const matchPhases={'1H':'1T',HT:'Descanso','2H':'2T',ET:'Prórroga',BT:'Pausa',P:'Penales',LIVE:'En vivo',FT:'Final',AET:'Final TE',PEN:'Final PEN',PST:'Aplazado',SUSP:'Suspendido',INT:'Interrumpido',ABD:'Abandono',CANC:'Cancelado',AWD:'Adjudicado',WO:'Incomparecencia',TBD:'Por definir'}
+function phaseLabel(g){
+ if(g.status==='NS')return time(g.kick)
+ if(['1H','2H','ET','LIVE'].includes(g.status)&&Number.isInteger(g.elapsed)&&g.elapsed>=0){
+ const added=Number.isInteger(g.added)&&g.added>0?'+'+g.added:''
+ return g.elapsed+added+'′'
+ }
+ return matchPhases[g.status]||g.status
+}
 const isPlaying=g=>['1H','HT','2H','ET','BT','P','LIVE'].includes(g.status)
 const isDone=g=>['FT','AET','PEN','AWD','WO'].includes(g.status)
 const liveTotal=games=>games.filter(isPlaying).length
@@ -657,7 +665,7 @@ function fixtureLine(g){
  const q=g.prices?.[m]
  return '<span>'+(q&&(done||playing||Date.now()-Date.parse(q[2])<21600000)?fmt(q[0]):'–')+'</span>'
  }).join('')
- return '<details class="fixture '+(playing?'playing':'')+'" data-game="'+g.id+'"><summary><span class=sides>'+side(g.home,g.h,g.hg,g.ag)+side(g.away,g.a,g.ag,g.hg)+'</span><span class=phase>'+(planned?time(g.kick):esc(matchPhases[g.status]||g.status))+'</span><span class=quickOdds>'+odds+'</span></summary><div></div></details>'
+ return '<details class="fixture '+(playing?'playing':'')+'" data-game="'+g.id+'"><summary><span class=sides>'+side(g.home,g.h,g.hg,g.ag)+side(g.away,g.a,g.ag,g.hg)+'</span><span class=phase>'+esc(phaseLabel(g))+'</span><span class=quickOdds>'+odds+'</span></summary><div></div></details>'
 }
 function scoreboard(rows,allowConsensus,ids,v,start,end,watch){
  const following=watch.matches||{}
@@ -705,7 +713,7 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch){
  return ls.length?'<h3 class="'+(fav?'gold':'')+'">'+(fav?'Competiciones favoritas':'Competiciones A–Z')+'</h3>'+ls.map(l=>'<div class=leagueRow><button class=enter data-league="'+l.id+'">'+heading(l)+count(l.games)+'</button>'+star(l)+'</div>').join(''):''
  }
  const picks=scoreMode==='fav'?items.flatMap(l=>l.games.filter(g=>following[g.id])):[]
- $('competitionList').innerHTML=(picks.length?'<h3 class=gold>Partidos favoritos</h3>'+picks.map(g=>'<button class=pickGame data-league="'+g.lid+'" data-jump="'+g.id+'">'+esc(g.home)+' · '+esc(g.away)+'<span>'+time(g.kick)+' ›</span></button>').join(''):'')+group(true)+group(false)||'<p>'+(scoreMode==='fav'&&!favorites.size?'Marca la estrella de un partido o de una liga para seguirlo.':'Sin competiciones para esta selección.')+'</p>'
+ $('competitionList').innerHTML=(picks.length?'<h3 class=gold>Partidos favoritos</h3>'+picks.map(g=>'<button class=pickGame data-league="'+g.lid+'" data-jump="'+g.id+'">'+esc(g.home)+' · '+esc(g.away)+'<span data-clock="'+g.id+'">'+esc(phaseLabel(g))+' ›</span></button>').join(''):'')+group(true)+group(false)||'<p>'+(scoreMode==='fav'&&!favorites.size?'Marca la estrella de un partido o de una liga para seguirlo.':'Sin competiciones para esta selección.')+'</p>'
  }
  function draw(){
  const opened=new Set([...view.querySelectorAll('.fixture[open]')].map(el=>el.dataset.game))
@@ -785,7 +793,7 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch){
  if(date(Date.now())!==day&&!rows.some(isPlaying))return
  reading=true
  try{
- const updates=await api('games?select=id,status,hg,ag,kick&kick=gte.'+start+'&kick=lt.'+end+'&order=kick,id')
+ const updates=await api('games?select=id,status,hg,ag,kick,elapsed,added&kick=gte.'+start+'&kick=lt.'+end+'&order=kick,id')
  if(!active())return
  if($('msg').textContent===staleMessage)$('msg').textContent=''
  const map=new Map(updates.map(g=>[g.id,g]))
@@ -793,6 +801,13 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch){
  for(const g of rows){
  const n=map.get(g.id)
  if(n&&(n.status!==g.status||n.hg!==g.hg||n.ag!==g.ag||Date.parse(n.kick)!==Date.parse(g.kick))){Object.assign(g,n);changed=true}
+ else if(n&&(n.elapsed!==g.elapsed||n.added!==g.added)){
+ Object.assign(g,n)
+ const item=view.querySelector('[data-game="'+g.id+'"]')
+ if(item)item.querySelectorAll('.phase,.matchClock').forEach(el=>el.textContent=phaseLabel(g))
+ const fav=view.querySelector('[data-clock="'+g.id+'"]')
+ if(fav)fav.textContent=phaseLabel(g)+' ›'
+ }
  }
  if(changed){
  rows.sort((a,b)=>Date.parse(a.kick)-Date.parse(b.kick))
@@ -850,7 +865,7 @@ else if(boardModel===maherModel)g={...g,x:g.maher_home,y:g.maher_away,probs:g.ma
 else if(boardModel===dixonModel)g={...g,x:g.dixon_home,y:g.dixon_away,probs:g.dixon_probs,hn:g.dixon_home_n,an:g.dixon_away_n}
 else if(boardModel===consensusModel)g={...g,probs:g.consensus_probs}
 else if(boardModel===cmpModel)g={...g,x:g.cmp_home,y:g.cmp_away,probs:g.cmp_probs,hn:g.cmp_home_n,an:g.cmp_away_n}
-let league=leagues.find(l=>l.id===g.lid),s='<article><em>'+esc(league?.country)+' · '+esc(league?.name)+'</em><h2>'+esc(g.home)+' '+(g.hg==null?'vs':g.hg+' – '+g.ag)+' '+esc(g.away)+'</h2><small>'+time(g.kick)+' · '+esc(g.status)+'</small>'
+let league=leagues.find(l=>l.id===g.lid),s='<article><em>'+esc(league?.country)+' · '+esc(league?.name)+'</em><h2>'+esc(g.home)+' '+(g.hg==null?'vs':g.hg+' – '+g.ag)+' '+esc(g.away)+'</h2><small>'+time(g.kick)+' · <span class=matchClock>'+esc(g.status==='NS'?'Pendiente':phaseLabel(g))+'</span>'+'</small>'
 if(g.status!=='NS')return s+'</article>'
 s+=nextOdds(g.kick)
 s+=(boardModel===consensusModel?(g.probs?consensusInfo(g.consensus_weights):'<p>Se necesitan los cinco modelos disponibles y actualizados.</p>'):'<p>'+(g.probs?(boardModel===cmpModel?'Goles esperados μ ':'λ ')+fmt(g.x)+' / '+fmt(g.y)+' · Muestra en casa y fuera '+g.hn+' / '+g.an+(boardModel===dixonModel&&g.dixon_rho!=null?' · ρ '+Number(g.dixon_rho).toFixed(3):'')+(boardModel===cmpModel&&g.cmp_nu!=null?' · ν '+Number(g.cmp_nu).toFixed(3):''):'Sin muestra completa o inicio pendiente de confirmar')+'</p>')+'<table><tr><th>Selección</th><th>Prob.</th><th>Cuota · Casa</th><th>EV</th></tr>'

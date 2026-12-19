@@ -1,6 +1,12 @@
 import {createClient} from "npm:@supabase/supabase-js@2";
 const db=createClient(Deno.env.get("SUPABASE_URL")!,Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const ids=[39,140,135,78,61,2,3,848,40,94,88,203,262,71,128,253,307,179,144,197,207,235,119,113,103,106,169,345,218,210,283,98,292,188,17,141,136,79,62,41,42,43,95,89,204,145,180,72,129,239,265,268,242,281,240,250,11,13,16,45,48,143,137,81,66,40,164,172,271,286,333,357,318,332,233,244,383,342,301,323,114,104,107,208,219,99,293,189,12,15,20,6,5,1,4,9,10,32,34,37,30,31,29,33,36,35,254,263,73,130,243,269,266,399,373,305,288,200,201,116,329,283,390,169,407,373,357,281,255,254,164,172,244,250,268,113,114,116,165,166,181,182,186,192,193,194,220,236,237,284,287,319,334,346,356,365,372,392,362,363,346,347,211,162,163,244,375,504,378,371,377];
+function liveClock(status:any){
+ const live=['1H','2H','LIVE','ET'].includes(status.short);
+ const elapsed=live&&Number.isInteger(status.elapsed)&&status.elapsed>=0&&status.elapsed<=200?status.elapsed:null;
+ const added=elapsed!==null&&Number.isInteger(status.extra)&&status.extra>0&&status.extra<=99?status.extra:null;
+ return {elapsed,added};
+}
 function parse(path:string,j:any){
  let rows=j.response;if(path.startsWith("fixtures"))rows=Array.from(new Map(rows.map((x:any)=>[x.fixture.id,x])).values());
  if(path.startsWith("leagues")){
@@ -9,7 +15,7 @@ function parse(path:string,j:any){
  list.sort((a:any,b:any)=>score(a)-score(b)||a.league.id-b.league.id);
  return {rows:list.filter((x:any,i:number)=>list.findIndex((y:any)=>+y.league.id===+x.league.id)===i).slice(0,100).map((x:any,i:number)=>({id:x.league.id,name:x.league.name,country:x.country.name,season:x.s.year,rank:i+1}))}
  }
- if(path.startsWith("fixtures"))return {rows:rows.map((x:any)=>({id:x.fixture.id,lid:x.league.id,season:x.league.season??(Number(path.split('season=')[1])||null),kick:x.fixture.date,status:x.fixture.status.short,h:x.teams.home.id,a:x.teams.away.id,home:x.teams.home.name,away:x.teams.away.name,hg:x.score?.fulltime?.home??(["AET","PEN"].includes(x.fixture.status.short)?null:x.goals.home),ag:x.score?.fulltime?.away??(["AET","PEN"].includes(x.fixture.status.short)?null:x.goals.away)}))};
+ if(path.startsWith("fixtures"))return {rows:rows.map((x:any)=>({id:x.fixture.id,lid:x.league.id,season:x.league.season??(Number(path.split('season=')[1])||null),kick:x.fixture.date,status:x.fixture.status.short,...liveClock(x.fixture.status),h:x.teams.home.id,a:x.teams.away.id,home:x.teams.home.name,away:x.teams.away.name,hg:x.score?.fulltime?.home??(["AET","PEN"].includes(x.fixture.status.short)?null:x.goals.home),ag:x.score?.fulltime?.away??(["AET","PEN"].includes(x.fixture.status.short)?null:x.goals.away)}))};
  const best=new Map(),books=new Map<string,Record<string,number>>();
  const fixture=Number(path.match(/^odds\?fixture=(\d+)/)?.[1]);
  for(const x of rows)for(const b of x.bookmakers)for(const m of b.bets)for(const v of m.values){
