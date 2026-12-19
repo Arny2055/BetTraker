@@ -491,13 +491,25 @@ function movementCard(x){
 if(!x.movement?.length)return ''
 return '<details style="margin-top:10px"><summary>Historial de cuotas · '+esc(x.book)+'</summary>'+x.movement.map(v=>'<p style="display:flex;justify-content:space-between;gap:10px"><span>'+(v.mins===5?'5 min':v.mins/60+' h')+' · '+date(v.at)+' '+time(v.at)+'</span><b>'+fmt(v.price)+'</b></p>').join('')+'</details>'
 }
+function backtestSelectionSummary(r){
+ const unit=esc(r.unit),selections=r.selection_stats
+ if(!Array.isArray(selections))return '<section>No se pudo cargar el resumen por selección. Actualiza y vuelve a ejecutar el backtesting.</section>'
+ return '<section><h2>Rendimiento por selección</h2><small>Resultados del periodo completo · Stake '+fmt(r.stake)+' '+unit+'</small><div class=marketGroup>'+selections.map(x=>{
+  const roi=x.roi==null?'—':signed(+x.roi)+'%',clv=x.clv_n&&x.clv!=null?signed(+x.clv)+'%':'—'
+  const accuracy=x.total?fmt(100*x.wins/x.total)+'%':'—'
+  return '<div class=selectionStats><h4>'+esc(labels[x.market]||x.market)+'</h4><p class=selectionNumbers><span>Profit '+signed(+x.net)+' '+unit+'</span><span>ROI '+roi+'</span></p><p>Apostado '+fmt(x.total*r.stake)+' '+unit+' · Acierto '+accuracy+'</p><p>'+x.total+' señales · '+x.wins+' ganadas · '+x.losses+' perdidas</p><p>CLV promedio '+clv+' · '+x.clv_n+' de '+x.total+' señales</p><small>'+x.covered+' partidos evaluables'+(x.total?'':' · Sin señales que cumplan los filtros')+'</small></div>'
+ }).join('')+'</div></section>'
+}
 function backtestResults(r,page){
 const unit=esc(r.unit),start=r.archive_start?date(r.archive_start)+' · '+time(r.archive_start):'Sin registros'
 const coverage='<section><em>COBERTURA</em><p>'+modelName(r.model)+' · '+esc(r.house||'Mejor cuota disponible')+'</p><h3>'+r.covered+' de '+r.finished+' partidos finalizados</h3><p>Con al menos una cuota y probabilidad evaluables para este horario y mercado. La cobertura de horarios puede ser parcial.</p><small>Inicio del archivo seleccionado · '+start+'</small></section>'
-if(!r.total)return coverage+'<section>'+(r.covered?'Ninguna selección cumplió todos los filtros.':'Aún no hay partidos finalizados con datos compatibles en este periodo.')+'</section>'
-const info='<section><em>PROFIT SIMULADO</em><h2>'+signed(r.net)+' '+unit+'</h2><b>ROI '+signed(r.roi)+'%</b> · Acierto '+fmt(100*r.wins/r.total)+'%<p>'+r.total+(r.total===1?' señal':' señales')+' · Ganadas '+r.wins+' · Perdidas '+(r.total-r.wins)+'<br>Stake '+fmt(r.stake)+' '+unit+' · Total '+fmt(r.total*r.stake)+' '+unit+'</p><small>CLV medio (misma casa) '+(r.clv_n?signed(r.clv)+'% en '+r.clv_n+' señales':'sin referencias de cierre')+'</small></section>'
-const cards=r.rows.map(x=>'<article><small>'+date(x.kick)+' · '+time(x.kick)+'</small><h3>'+esc(x.home)+' '+x.hg+' – '+x.ag+' '+esc(x.away)+'</h3><b>'+labels[x.market]+' @ '+fmt(x.price)+'</b> · '+esc(x.book)+'<p>Probabilidad '+fmt(x.prob*100)+'% · EV '+signed(x.ev)+'%<br>Resultado '+signed(x.profit*r.stake)+' '+unit+(x.clv==null?'<br>Sin cierre de esta casa':'<br>Cierre @ '+fmt(x.close_price)+' · CLV '+signed(x.clv)+'%')+'</p><small>Señal simulada · '+date(x.observed)+' '+time(x.observed)+(x.slot?' · '+(x.slot/60)+' h antes':'')+'<br>Cuota capturada · '+date(x.seen)+' '+time(x.seen)+'</small>'+movementCard(x)+'</article>').join('')
-return info+coverage+'<h3>Señales simuladas</h3>'+cards+(r.total>50?'<div class=row><button id=btPrev '+(page?'':'disabled')+'>Anterior</button><small>Página '+(page+1)+' de '+Math.ceil(r.total/50)+'</small><button id=btNext '+((page+1)*50>=r.total?'disabled':'')+'>Siguiente</button></div>':'')
+const info=backtestSelectionSummary(r)
+if(!r.total)return info+coverage+'<section>'+(r.covered?'Ninguna selección cumplió todos los filtros.':'Aún no hay partidos finalizados con datos compatibles en este periodo.')+'</section>'
+const card=x=>'<article><small>'+date(x.kick)+' · '+time(x.kick)+'</small><h3>'+esc(x.home)+' '+x.hg+' – '+x.ag+' '+esc(x.away)+'</h3><b>'+labels[x.market]+' @ '+fmt(x.price)+'</b> · '+esc(x.book)+'<p>Probabilidad '+fmt(x.prob*100)+'% · EV '+signed(x.ev)+'%<br>Resultado '+signed(x.profit*r.stake)+' '+unit+(x.clv==null?'<br>Sin cierre de esta casa':'<br>Cierre @ '+fmt(x.close_price)+' · CLV '+signed(x.clv)+'%')+'</p><small>Señal simulada · '+date(x.observed)+' a las '+time(x.observed)+(x.slot?' · '+(x.slot/60)+' h antes':'')+'<br>Cuota capturada · '+date(x.seen)+' '+time(x.seen)+'</small>'+movementCard(x)+'</article>'
+const groups=new Map()
+for(const x of r.rows){if(!groups.has(x.market))groups.set(x.market,[]);groups.get(x.market).push(x)}
+const cards=[...groups].sort(([a],[b])=>markets.indexOf(a)-markets.indexOf(b)).map(([m,rows],i)=>'<details class="league"'+(i===0?' open':'')+'><summary><strong>'+esc(labels[m]||m)+'<small>'+rows.length+' señales en esta página</small></strong></summary>'+rows.map(card).join('')+'</details>').join('')
+return info+coverage+'<h3>Señales simuladas por selección</h3>'+cards+(r.total>50?'<div class=row><button id=btPrev '+(page?'':'disabled')+'>Anterior</button><small>Página '+(page+1)+' de '+Math.ceil(r.total/50)+'</small><button id=btNext '+((page+1)*50>=r.total?'disabled':'')+'>Siguiente</button></div>':'')
 }
 function backtestPanel(b){
 const today=date(Date.now()),initial=date(Date.now()-29*86400000)
