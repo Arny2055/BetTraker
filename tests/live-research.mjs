@@ -17,5 +17,10 @@ assert.ok(saved.results.HT.p.brier>saved.results.HT.q.brier);
 for(const p of ['HT','FT'])assert.ok(saved.results[p].dynamic_minus_time_brier_ci95[0]<0&&saved.results[p].dynamic_minus_time_brier_ci95[1]>0);
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 assert.ok(html.includes('capacity.manage_accounts===true?liveResearchPanel(v):null'));
-assert.ok(html.includes('Sin señales ni apuestas activas'));
+assert.ok(html.includes('Sin dinero real ni Telegram'));
 console.log('Live research: probability range, monotonicity, invalid states, holdout and owner-only UI passed.');
+
+assert.ok(html.includes("sc_live_paper_status"));
+assert.ok(html.includes("sc_live_paper_config"));
+assert.ok(html.includes("One More Goal "));
+assert.ok(html.includes("API-Football · Casa no identificada"));
