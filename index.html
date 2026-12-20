@@ -1891,13 +1891,32 @@ if(tab==='bots')$('msg').textContent='Bot eliminado. El historial se conservó e
 function liveResearchPanel(v){
  const panel=document.createElement('details')
  panel.className='league'
- panel.innerHTML='<summary><strong>Bots en vivo<small>Laboratorio privado · Dixon–Robinson</small></strong></summary><section><small>Simulación experimental · 8 ligas · Sin dinero real ni Telegram</small><div data-bots><small>Cargando bots…</small></div><details><summary>Validación del modelo y consumo</summary><div data-research><small>Consultando…</small></div></details></section>'
- const area=panel.querySelector('[data-bots]'),research=panel.querySelector('[data-research]')
+ panel.innerHTML='<summary><strong>Bots en vivo<small>Laboratorio privado · Dixon–Robinson</small></strong></summary><section><small>Simulación experimental · 8 ligas · Sin dinero real ni Telegram</small><div data-livepush><small>Consultando avisos…</small></div><div data-bots><small>Cargando bots…</small></div><details><summary>Validación del modelo y consumo</summary><div data-research><small>Consultando…</small></div></details></section>'
+ const area=panel.querySelector('[data-bots]'),research=panel.querySelector('[data-research]'),pushBox=panel.querySelector('[data-livepush]')
  const f=(x,d=2)=>x!=null&&Number.isFinite(Number(x))?Number(x).toFixed(d):'—'
  const n=x=>x==null?'—':String(Number(x))
  const pct=x=>x==null?'—':f(x,2)+'%'
  const day=x=>x?new Date(x).toLocaleString('es-MX',{timeZone:'America/Mexico_City',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'—'
  let busy=false,timer=null,configuring=false,loaded=false,openHist=new Set(),openRules=new Set(),notices={}
+ let pushBusy=false
+ function drawLivePush(x){
+  if(pushBusy)return
+  if(!x){pushBox.innerHTML='<small>No se pudo consultar el estado de las notificaciones.</small>';return}
+  const enabled=x.enabled===true,devices=Number(x.devices||0)
+  pushBox.innerHTML='<section><div class=row><h3>Alertas al celular</h3><small>'+(enabled?'ACTIVADAS':'DESACTIVADAS')+'</small></div><small>'+devices+' dispositivo'+(devices===1?'':'s')+' vinculado'+(devices===1?'':'s')+' · Avisos experimentales, independientes de los goles y Telegram.</small>'+(!devices||!phoneLinked()?'<p><small>Para vincular este teléfono, activa los avisos de BETAGS desde Partidos y sus favoritos.</small></p>':'')+'<button type=button data-livepush-switch style="width:100%;margin-top:8px">'+(enabled?'Desactivar alertas en vivo':'Activar alertas en vivo')+'</button><small role=status></small></section>'
+  const btn=pushBox.querySelector('[data-livepush-switch]')
+  btn.onclick=async()=>{
+   if(pushBusy)return
+   pushBusy=true;btn.disabled=true
+   const note=pushBox.querySelector('[role=status]')
+   try{
+    const state=await request('rest/v1/rpc/sc_live_paper_push_config',{p_enabled:!enabled})
+    if(!panel.isConnected||v!==version)return
+    pushBusy=false;drawLivePush(state)
+   }catch(e){if(note.isConnected)note.textContent='No se pudo guardar el cambio. Inténtalo de nuevo.'}
+   finally{pushBusy=false;if(btn.isConnected)btn.disabled=false}
+  }
+ }
  function draw(bots){
   if(!Array.isArray(bots))throw Error('Invalid bot data')
   for(const d of area.querySelectorAll('[data-hist]')){if(d.open)openHist.add(d.dataset.hist);else openHist.delete(d.dataset.hist)}
@@ -1943,9 +1962,9 @@ function liveResearchPanel(v){
   if(!force&&(configuring||area.contains(document.activeElement)&&document.activeElement?.matches('[data-field]'))){timer=setTimeout(()=>refresh(),15000);return}
   busy=true
   try{
-   const [bots,x]=await Promise.all([request('rest/v1/rpc/sc_live_paper_status',{}),request('rest/v1/rpc/sc_live_research_status',{})])
+   const [bots,x,push]=await Promise.all([request('rest/v1/rpc/sc_live_paper_status',{}),request('rest/v1/rpc/sc_live_research_status',{}),request('rest/v1/rpc/sc_live_paper_push_status',{}).catch(()=>null)])
    if(v!==version||!panel.isConnected||!panel.open||configuring&&!force)return
-   draw(bots)
+   draw(bots);drawLivePush(push)
    const metrics=['HT','FT'].map(k=>{const m=x.validation?.[k];return '<p><b>'+k+'</b> · Brier dinámico '+f(m?.p?.brier,4)+' · Solo tiempo '+f(m?.q?.brier,4)+'</p>'}).join('')
    research.innerHTML='<small>'+n(x.sample)+' partidos válidos · '+n(x.leagues)+' ligas · '+n(x.invalid)+' excluidos</small>'+metrics+'<p>Capturas de cuotas: '+n(x.live_captures)+' · Consultas de las últimas 24 h: '+n(x.recent_calls)+'/'+n(x.limit)+'</p><small>Las cuotas y resultados utilizan el mismo presupuesto. La rentabilidad es simulada; HT y FT se liquidan al finalizar con marcador oficial. La ventaja del modelo aún no está demostrada.</small>'
    loaded=true
