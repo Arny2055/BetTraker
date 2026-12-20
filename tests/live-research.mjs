@@ -25,7 +25,7 @@ assert.ok(html.includes("sc_live_paper_config"));
 assert.ok(html.includes("One More Goal "));
 assert.ok(html.includes("API-Football · Casa no identificada"));
 
-assert.ok(html.includes("sc_live_paper_config_v2"));
+assert.ok(html.includes("sc_live_paper_config_v3"));
 for(const field of ["minute_min","minute_max","price_min","price_max"])assert.ok(html.includes("field('"+field+"'"));
 assert.ok(!html.includes("Ventana fuera de la validación histórica inicial"));
 assert.ok(html.includes(" · EXPERIMENTAL"));
@@ -33,3 +33,12 @@ assert.ok(html.includes(" · EXPERIMENTAL"));
 assert.ok(html.includes("sc_live_paper_push_config"));
 assert.ok(html.includes("sc_live_paper_push_status"));
 assert.ok(html.includes("Avisos experimentales, independientes de los goles y Telegram."));
+
+assert.ok(html.includes("sc_live_paper_status_v3"));
+assert.ok(html.includes("p_model:b.model,p_min_probability:rules.min_probability,p_period:b.period"));
+assert.ok(html.includes("return b.model+'-'+b.period"));
+assert.ok(html.includes("field('min_probability'"));
+assert.ok(html.includes("Poisson Cox dinámico"));
+assert.ok(html.includes("Consensus Live"));
+assert.ok(html.includes("Todas las ligas activas"));
+assert.ok(html.includes("Parámetros provisionales sin calibrar"));
