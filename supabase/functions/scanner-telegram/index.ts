@@ -14,6 +14,7 @@ function message(p:any){
  const zone='America/Mexico_City'
  const when=new Intl.DateTimeFormat('es-MX',{timeZone:zone,weekday:'short',day:'numeric',month:'short',year:'numeric'}).format(date)
  const time=new Intl.DateTimeFormat('es-MX',{timeZone:zone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(date)
+ const pure=p.prob==null||p.model==='frequency_pure_v1'
  const prob=Number(p.prob),ev=Number(p.ev)
  const fair=prob>0?(1/prob).toFixed(2):'—'
  const value=(ev>0?'+':'')+ev.toFixed(2)+'%'
@@ -25,13 +26,13 @@ function message(p:any){
   '📍 Hora de Aguascalientes',
   '',
   '🎯 Mercado · <b>'+html(labels[p.market]??p.market)+'</b>',
-  '📊 Probabilidad · <b>'+(100*prob).toFixed(2)+'%</b>',
+  ...(pure?['📊 Frecuencias históricas · Reglas cumplidas']:['📊 Probabilidad · <b>'+(100*prob).toFixed(2)+'%</b>']),
   '',
-  '💰 Cuota justa BETAGS · <b>'+fair+'</b>',
+  ...(pure?[]:['💰 Cuota justa BETAGS · <b>'+fair+'</b>']),
   '🏦 '+html(p.book)+' · <b>'+Number(p.price).toFixed(2)+'</b>',
-  indicator+' Valor esperado (EV) · <b>'+value+'</b>',
+  ...(pure?[]:[indicator+' Valor esperado (EV) · <b>'+value+'</b>']),
   '',
-  '📐 Modelo · '+(p.model==='consensus_v1'?'Consensus adaptativo':p.model==='cmp_poisson_v1'?'Poisson Conway-Maxwell':p.model==='dixon_coles_poisson_v1'?'Poisson Dixon-Coles':p.model==='maher_poisson_v1'?'Poisson Maher':p.model==='force_poisson_v1'?'Poisson de fuerzas':'Poisson geométrico'),
+  '📐 Modelo · '+(p.model==='frequency_pure_v1'?'Frecuencia pura':p.model==='frequency_bayes_v1'?'Frecuencia bayesiana':p.model==='consensus_v1'?'Consensus adaptativo':p.model==='cmp_poisson_v1'?'Poisson Conway-Maxwell':p.model==='dixon_coles_poisson_v1'?'Poisson Dixon-Coles':p.model==='maher_poisson_v1'?'Poisson Maher':p.model==='force_poisson_v1'?'Poisson de fuerzas':'Poisson geométrico'),
   '🤖 <b>BETAGS</b> · '+html(p.bot)
  ].join('\n')
 }
@@ -53,7 +54,7 @@ function agendaMessage(p:any){
  for(const r of p.rows){
   const ev=Number(r.ev), prob=Number(r.prob)
   lines.push(time.format(new Date(r.kick))+' | '+short(r.home,42)+' – '+short(r.away,42))
-  lines.push(short(labels[r.market]??r.market,24)+' · '+Number(r.price).toFixed(2)+' · '+(prob*100).toFixed(1)+'% · EV '+(ev>0?'+':'')+ev.toFixed(1)+'%')
+  lines.push(short(labels[r.market]??r.market,24)+' · '+Number(r.price).toFixed(2)+(r.prob==null?' · Frecuencia pura':' · '+(prob*100).toFixed(1)+'% · EV '+(ev>0?'+':'')+ev.toFixed(1)+'%'))
   lines.push((status[r.outcome]??'⏳ Pendiente')+(r.score?' ('+short(r.score,12)+')':'')+' · '+short(r.bot,30)+' · '+short(r.book,23),'')
  }
  return lines.join('\n')
