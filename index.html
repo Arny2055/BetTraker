@@ -1659,7 +1659,23 @@ function* premiumSearch(series){
  const first=new Map()
  for(const x of rows)if(!first.has(x.id))first.set(x.id,x.at)
  if(first.size<2)return {tried:0,msg:'Se necesitan más partidos para separar ajuste y validación.'}
- const cut=[...first.values()][Math.floor(first.size*.7)]
+ // Keep simultaneous signals together. Choose by availability only, never profit.
+ const times=[...first.values()],finish=new Map()
+ for(const x of rows)if(x.known>x.kick&&x.kick>x.at)finish.set(x.id,Math.max(finish.get(x.id)||0,x.known))
+ const ends=[...finish.values()].sort((a,b)=>a-b)
+ let cut=null,bestDistance=Infinity,confirmed=0,capacity=0,fallback=null,fallbackDistance=Infinity
+ for(let i=0;i<times.length;i++){
+  const t=times[i]
+  if(i&&times[i-1]===t)continue
+  while(confirmed<ends.length&&ends[confirmed]<t)confirmed++
+  const available=times.length-i,distance=Math.abs(i*10-times.length*7)
+  if(available>=30){
+   capacity=Math.max(capacity,confirmed)
+   if(distance<fallbackDistance){fallbackDistance=distance;fallback=t}
+   if(confirmed>=30&&distance<bestDistance){bestDistance=distance;cut=t}
+  }
+ }
+ cut=cut??fallback??times[Math.min(times.length-1,Math.round(times.length*.7))]
  const settled=rows.filter(x=>x.known>x.kick).sort((a,b)=>a.known-b.known)
  const ledger=new Map(),train=[],test=[]
  let j=0
@@ -1679,7 +1695,11 @@ function* premiumSearch(series){
   return [...map.values()]
  }
  const fit=byMatch(train),check=byMatch(test)
- const info={cut,fit:fit.length,check:check.length,excluded:rows.length-train.length-test.length,unknown:rows.length-settled.length,tried:0}
+ const excluded=rows.filter(x=>first.get(x.id)<cut&&!(x.at<cut&&x.known>x.kick&&x.known<cut))
+ const notStarted=excluded.filter(x=>x.kick>=cut).length
+ const missing=excluded.filter(x=>x.kick<cut&&!(x.known>x.kick)).length
+ const info={cut,fit:fit.length,check:check.length,capacity,excluded:excluded.length,notStarted,missing,late:excluded.length-notStarted-missing,unknown:rows.length-settled.length,total:rows.length,tried:0}
+ if(fit.length<30||check.length<30)return {...info,msg:first.size<60?'Se necesitan al menos 60 partidos distintos. Hay '+first.size+'.':'Al reservar al menos 30 partidos para validación, solo hay '+capacity+' con resultado confirmado para ajuste como máximo. Se requieren 30. Amplía el periodo si hay más historial disponible.'}
  const pass=(x,n,y,w)=>x.n<n?!w:100*x.sum+1e-8>=y*x.n
  function evaluate(groups,n,y,w,save){
   let total=0,net=0,kept=0,changed=0,picks=0,all=0,squares=0,deltaSquares=0
@@ -1727,20 +1747,21 @@ function* premiumSearch(series){
 }
 function premiumSearchHTML(v,r){
  const unit=esc(r.unit)
- const heading=v.best?'Candidata con respaldo histórico':'Sin filtro validado'
+ const heading=v.best?'Candidata con respaldo histórico':v.tried?'Sin filtro validado':'Historial insuficiente'
  let html='<em>FILTRO RENTABLE PREMIUM</em><h3>'+heading+'</h3>'
  if(v.best)html+='<p>Muestra mínima por liga <b>'+v.best.n+'</b> · Yield mínimo <b>'+fmt(v.best.y)+'%</b></p><p>Silenciar hasta reunir la muestra <b>'+(v.best.wait?'Sí':'No')+'</b></p>'
  else html+='<p>'+esc(v.msg)+'</p>'
- if(!v.tried)return html
- html+='<small>'+v.tried.toLocaleString('es-MX')+' combinaciones · '+v.fit+' partidos de ajuste · '+v.check+' de validación desde '+date(v.cut*1000)+' '+time(v.cut*1000)+' · '+v.excluded+' picks excluidos del análisis por corte u horario de confirmación.</small>'
- if(v.unknown)html+='<p>'+v.unknown+' picks sin hora de resultado. No alimentan la muestra de liga.</p>'
- if(v.z){
+ if(v.cut==null)return html
+ html+='<small>'+(v.tried?v.tried.toLocaleString('es-MX')+' combinaciones':'Búsqueda omitida por falta de muestra')+' · Corte '+date(v.cut*1000)+' '+time(v.cut*1000)+'</small><p>Ajuste: '+v.fit+' '+(v.fit===1?'partido':'partidos')+' · Validación: '+v.check+' partidos</p>'
+ if(v.excluded)html+='<p>'+v.excluded+' de '+v.total+' picks fuera del ajuste y la validación</p><small>'+[v.notStarted&&v.notStarted+' sin iniciar al corte',v.late&&v.late+' con confirmación posterior o simultánea',v.missing&&v.missing+' sin hora acreditada al corte'].filter(Boolean).join(' · ')+'. Se conservan en el informe general.</small>'
+ if(v.unknown)html+='<p>Del total, '+v.unknown+' picks sin hora de confirmación. Es un dato de cobertura, no una exclusión adicional. Estos picks no alimentan la muestra de liga.</p>'
+  if(v.z){
   const z=v.z
   const row=(name,n,p)=>[name,n,n?signed(p*r.stake)+' '+unit:'—',n?signed(100*p/n)+'%':'—']
   html+='<h4>Validación final</h4>'+btTable(['Grupo','Picks','Profit','Yield'],[row('Sin filtro',z.all,z.total),row('Candidata',z.picks,z.net)])+'<small>'+z.kept+' partidos conservados · '+z.changed+' con algún pick silenciado.</small>'
  }
  if(v.positive!=null)html+='<p>En 5,000 remuestreos por partido, '+fmt(v.positive)+'% terminó con ganancia y '+fmt(v.better)+'% superó al bot sin filtro.</p>'
- return html+'<details><summary>Cómo se evalúa</summary><small>Se prueban muestras de 2 a 51 picks y yields de 0 a 20% en pasos de 0.5 puntos, con y sin espera. Cada liga empieza sin historial en el periodo. Solo cuentan resultados confirmados antes de la señal, incluidos los silenciados. La confirmación antigua puede proceder de Telegram.</small><p>Se elige una candidata en el primer 70% aproximado de partidos por hora de señal, penalizando la variabilidad del beneficio y de la mejora. Se comprueba una vez en el tramo final.</p><small>En cada tramo se exigen 30 partidos conservados y 10 afectados, Profit positivo y superior al original. En validación ambas condiciones deben repetirse por separado en al menos 97.5% de los remuestreos. Se asume independencia entre partidos. Repetir con otras reglas sobre el mismo historial puede sobreajustar. No garantiza resultados futuros.</small></details>'
+ return html+'<details><summary>Cómo se evalúa</summary><small>Con suficiente historial se prueban muestras de 2 a 51 picks y yields de 0 a 20% en pasos de 0.5 puntos, con y sin espera. Cada liga empieza sin historial en el periodo. Solo cuentan resultados confirmados antes de la señal, incluidos los silenciados. Las confirmaciones antiguas pueden proceder de Telegram. Las recuperadas se redondean a la hora siguiente.</small><p>Se busca el corte más cercano al 70% por primera señal que permita 30 partidos confirmados antes del corte y 30 posteriores, sin separar señales simultáneas. Se elige una candidata penalizando la variabilidad del beneficio y de la mejora. Se comprueba una vez en el tramo final.</p><small>En cada tramo se exigen 30 partidos conservados y 10 afectados, Profit positivo y superior al original. En validación ambas condiciones deben repetirse por separado en al menos 97.5% de los remuestreos. Se asume independencia entre partidos. Repetir con otras reglas sobre el mismo historial puede sobreajustar. No garantiza resultados futuros.</small></details>'
 }
 function launchPremiumSearch(host,r,valid){
  const steps=premiumSearch(r.series)
@@ -1760,7 +1781,7 @@ function launchPremiumSearch(host,r,valid){
 
 function backtestPanel(b){
 const today=date(Date.now()),initial=date(Date.now()-29*86400000)
-$('detail').innerHTML='<section><em>BACKTESTING</em><p>Prueba las reglas actuales del bot con los partidos finalizados de las ligas elegidas, incluso si se jugaron antes de crearlo.</p><small>'+modelName(b.model)+' · '+timing(b)+' · Stake '+fmt(b.stake)+' '+esc(b.stake_unit)+'</small><form id=btForm><label>Casa de apuestas<select name=house id=btHouse><option value="">Mejor cuota disponible</option></select></label><small id=houseNote>Se usará la casa configurada en tu bot. Puedes seleccionar otra para comparar.</small><div class=btDates><label>Desde<input type=date name=first_day required max="'+today+'" value="'+initial+'"></label><label>Hasta<input type=date name=last_day required max="'+today+'" value="'+today+'"></label></div><label style="margin:16px 0 4px;color:#efc671"><input type=checkbox id=btSearch '+(b.canCompare?'':'disabled')+'> '+(b.canCompare?'':'🔒 ')+'Filtro rentable premium</label><small>Prueba 4,100 combinaciones de muestra y yield por liga. Solo simulación, sin cambios en el bot.</small><button class=on>Ejecutar backtesting</button></form><p><small>Fechas de inicio del partido en Aguascalientes. Se cuenta la primera señal válida por partido y selección. No envía alertas ni modifica el historial.</small></p></section><div id=btReport aria-live=polite></div>'
+$('detail').innerHTML='<section><em>BACKTESTING</em><p>Prueba las reglas actuales del bot con los partidos finalizados de las ligas elegidas, incluso si se jugaron antes de crearlo.</p><small>'+modelName(b.model)+' · '+timing(b)+' · Stake '+fmt(b.stake)+' '+esc(b.stake_unit)+'</small><form id=btForm><label>Casa de apuestas<select name=house id=btHouse><option value="">Mejor cuota disponible</option></select></label><small id=houseNote>Se usará la casa configurada en tu bot. Puedes seleccionar otra para comparar.</small><div class=btDates><label>Desde<input type=date name=first_day required max="'+today+'" value="'+initial+'"></label><label>Hasta<input type=date name=last_day required max="'+today+'" value="'+today+'"></label></div><label style="margin:16px 0 4px;color:#efc671"><input type=checkbox id=btSearch '+(b.canCompare?'':'disabled')+'> '+(b.canCompare?'':'🔒 ')+'Filtro rentable premium</label><small>Prueba hasta 4,100 combinaciones de muestra y yield por liga. Solo simulación, sin cambios en el bot.</small><button class=on>Ejecutar backtesting</button></form><p><small>Fechas de inicio del partido en Aguascalientes. Se cuenta la primera señal válida por partido y selección. No envía alertas ni modifica el historial.</small></p></section><div id=btReport aria-live=polite></div>'
 const form=$('btForm'),out=$('btReport'),houses=$('btHouse'),hint=$('houseNote')
 loadBookmakers(houses,b.bookmaker,items=>{
  if(!houses.isConnected)return
