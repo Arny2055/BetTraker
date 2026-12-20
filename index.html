@@ -191,6 +191,17 @@ body:has(#scores) header{margin:8px 0 14px}
 #scores .matchWatchDetails>summary{padding:12px;color:#f4ce59;font-size:13px}
 #scores .matchWatchDetails .watchBox{margin:0}
 @media(max-width:375px){.matchStatsResult{font-size:26px}.matchStatsBody{padding:9px 9px 12px}.matchStatsTeam{font-size:12px}.matchStatsValues{font-size:12px}.matchStatsValues strong{font-size:13px}}
+#btAnalytics .btPanel{border-top:1px solid #273b50;padding:10px 0;margin-top:8px}
+#btAnalytics summary{display:list-item;cursor:pointer;line-height:1.55;padding:5px 0;font-weight:650;overflow-wrap:anywhere}
+#btAnalytics .btAxis{display:flex;justify-content:space-between;gap:10px;margin:9px 0;font-size:13px;font-variant-numeric:tabular-nums}
+#btAnalytics .btAxis b{text-align:right}
+#btAnalytics .btScroll{overflow-x:auto;margin:12px 0}
+#btAnalytics table{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}
+#btAnalytics td,#btAnalytics th{padding:9px 5px;text-align:right;white-space:nowrap;border-bottom:1px solid #26384a}
+#btAnalytics th{color:#a5c0d5}
+#btAnalytics td:first-child,#btAnalytics th:first-child{text-align:left}
+#btAnalytics .btPanel .btPanel{padding:6px 0;font-size:13px}
+#btAnalytics svg{display:block;max-height:245px}
 </style>
 <header><strong>BET<b>AGS</b>　<em>SCANNER</em></strong><button id=account>Entrar</button></header>
 <nav hidden id=tabs style="display:none"><button id=games>Partidos</button><button id=bots>Bots</button><button id=refresh>Actualizar</button></nav><p role=status id=msg></p><main id=app></main><footer>Hora de Aguascalientes · Simulación con stake fijo por bot · +18</footer>
@@ -1368,6 +1379,133 @@ function backtestSelectionSummary(r){
   return '<div class=selectionStats><h4>'+esc(labels[x.market]||x.market)+'</h4><p class=selectionNumbers><span>Profit '+signed(+x.net)+' '+unit+'</span><span>ROI '+roi+'</span></p><p>Apostado '+fmt(x.total*r.stake)+' '+unit+' · Acierto '+accuracy+'</p><p>'+x.total+' señales · '+x.wins+' ganadas · '+x.losses+' perdidas</p><p>CLV promedio '+clv+' · '+x.clv_n+' de '+x.total+' señales</p><small>'+x.covered+' partidos evaluables'+(x.total?'':' · Sin señales que cumplan los filtros')+'</small></div>'
  }).join('')+'</div></section>'
 }
+function btMetrics(rows,stake){
+ let sum=0,top=0,dd=0,up=0,down=0,best=0,worst=0,gain=0,loss=0,sq=0,wins=0,peak=0,recovery=0
+ for(const [i,r] of rows.entries()){
+  const x=r.net
+  sum+=x;sq+=x*x
+  if(x>0){gain+=x;wins++;up++;down=0}else{loss-=x;down++;up=0}
+  best=Math.max(best,up);worst=Math.max(worst,down)
+  if(sum>=top-1e-9){if(i>peak)recovery=Math.max(recovery,i+1-peak);peak=i+1;top=Math.max(sum,top)}
+  dd=Math.max(dd,top-sum)
+ }
+ const n=rows.length
+ return {n,wins,profit:sum*stake,y:n?100*sum/n:null,dd:dd*stake,top:top*stake,best,worst,recovery,open:n-peak,factor:loss?fmt(gain/loss):'Sin pérdidas',sd:n>1?fmt(stake*Math.sqrt(Math.max(0,(sq-sum*sum/n)/(n-1)))):'—'}
+}
+function btGroups(rows,key){
+ const groups=new Map()
+ for(const x of rows){const k=key(x);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(x)}
+ return [...groups]
+}
+function btReplay(rows,min,limit,wait){
+ const results=rows.filter(x=>x.known>x.kick).sort((a,b)=>a.known-b.known)
+ const ledger=new Map(),pass=[],silent=[],waiting=[]
+ let j=0
+ for(const x of [...rows].sort((a,b)=>a.at-b.at)){
+  while(j<results.length&&results[j].known<x.at){
+   const v=results[j++],s=ledger.get(v.lid)||{n:0,sum:0}
+   s.n++;s.sum+=v.net;ledger.set(v.lid,s)
+  }
+  const z=ledger.get(x.lid)||{n:0,sum:0}
+  const short=z.n<min
+  if(short)waiting.push(x)
+  const block=short?wait:(100*z.sum+1e-8<limit*z.n)
+  ;(block?silent:pass).push(x)
+ }
+ return {pass,silent,waiting}
+}
+function btCalibration(rows){
+ let brier=0,ll=0,bias=0,ece=0
+ const bands=btGroups(rows,x=>Math.min(9,Math.floor(x.p*10))).sort(([a],[b])=>a-b)
+ for(const x of rows){
+  const y=+(x.net>0),p=Math.min(1-1e-15,Math.max(1e-15,x.p))
+  brier+=(x.p-y)**2;ll-=y?Math.log(p):Math.log1p(-p);bias+=x.p-y
+ }
+ const body=bands.map(([k,a])=>{
+  const p=a.reduce((s,x)=>s+x.p,0)/a.length,w=a.filter(x=>x.net>0).length/a.length
+  ece+=Math.abs(p-w)*a.length
+  return [k*10+'–'+(k+1)*10+'%',a.length,fmt(p*100)+'%',fmt(w*100)+'%',fmt(100*(p-w))]
+ })
+ const n=rows.length
+ return {brier:brier/n,ll:ll/n,bias:100*bias/n,ece:100*ece/n,body}
+}
+function btRobust(rows){
+ const matches=btGroups(rows,x=>x.id),m=matches.length,n=rows.length
+ const sums=matches.map(([,a])=>a.reduce((s,x)=>s+x.net,0)),sum=sums.reduce((a,b)=>a+b,0)
+ const mean=sum/n,variance=matches.reduce((s,[,a],i)=>s+(sums[i]-a.length*mean)**2,0)
+ const margin=m>=30?1.96*Math.sqrt(variance*m/(m-1))/n:null
+ const i=sums.reduce((j,v,k)=>v>sums[j]?k:j,0)
+ return {m,ci:margin===null?'Muestra insuficiente':fmt(100*(mean-margin))+'% a '+fmt(100*(mean+margin))+'%',without:m>1?fmt(100*(sum-sums[i])/(n-matches[i][1].length))+'%':'—'}
+}
+function btTable(head,rows){
+ return '<div class="btScroll"><table><thead><tr>'+head.map(v=>'<th>'+v+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'
+}
+function btCurve(rows,stake,unit,period){
+ const len={day:10,week:10,month:7}[period]
+ const groups=btGroups(rows,x=>{
+  let d=x.day
+  if(period==='week'){const t=new Date(d+'T12:00:00Z');t.setUTCDate(t.getUTCDate()-(t.getUTCDay()+6)%7);d=t.toISOString()}
+  return d.slice(0,len)
+ })
+ let val=0,hi=0,lo=0
+ const points=[0],body=[]
+ for(const [day,a] of groups){
+  const s=btMetrics(a,stake)
+  val+=s.profit;points.push(val);hi=Math.max(hi,val);lo=Math.min(lo,val)
+  body.push([day,s.n,signed(s.profit),signed(val),signed(s.y)+'%'])
+ }
+ const y=v=>12+115*(hi-v)/(hi-lo||1)
+ const coords=points.map((v,i)=>(4+312*i/(points.length-1))+','+y(v))
+ return '<div class="btAxis"><small>'+fmt(hi)+' '+unit+'</small><small>Acumulado '+signed(val)+' '+unit+'</small></div><svg viewBox="0 0 320 140" width="100%" role="img" aria-label="Profit acumulado desde cero"><path d="M4 '+y(0)+' H316" stroke="#698198" stroke-dasharray="4 4"/><polyline points="'+coords.join(' ')+'" fill="none" stroke="#49e4d0" stroke-width="2.5" stroke-linejoin="round"/></svg><div class="btAxis"><small>'+fmt(lo)+' '+unit+'</small><small>'+rows[0].day+' → '+rows[rows.length-1].day+'</small></div><details><summary>Ver periodos</summary>'+btTable(['Inicio','Picks','Profit','Acum.','Yield'],body)+'</details>'
+}
+function btAnalytics(r,b,settings){
+ const root=$('btAnalytics')
+ if(!root||!r.total)return
+ if(!r.series||r.series.length!==r.total){root.textContent='Serie incompleta. Vuelve a ejecutar la prueba.';return}
+ const rows=r.series.map(([id,lid,key,net,p,kick,at,known,source])=>({id,lid,key,net:+net,p:+p,kick:+kick,at:+at,known:+known,source,day:date(kick*1000)}))
+ const stake=+r.stake,unit=esc(r.unit),s=btMetrics(rows,stake)
+ const line=(name,v)=>'<div class="btAxis"><span>'+name+'</span><b>'+v+'</b></div>'
+ const panel=(name,content)=>'<details class="btPanel"><summary>'+name+'</summary>'+content+'</details>'
+ const head=['Grupo','Picks','Acierto','Profit ('+unit+')','Yield']
+ function metric(label,a){
+  const z=btMetrics(a,stake)
+  return [label,z.n,z.n?fmt(z.wins*100/z.n)+'%':'—',z.n?signed(z.profit):'—',z.n?signed(z.y)+'%':'—']
+ }
+ const leagueNames=new Map(leagues.map(l=>[+l.id,l.country+' · '+l.name]))
+ const leagueBody=btGroups(rows,x=>x.lid).sort((a,b)=>b[1].length-a[1].length).map(([lid,a])=>{
+  const z=btMetrics(a,stake)
+  return panel(esc(leagueNames.get(lid)||'Liga '+lid)+' · '+a.length+' picks · '+signed(z.profit)+' '+unit+' · '+signed(z.y)+'%',btTable(['Mercado y selección',...head.slice(1)],btGroups(a,x=>marketFamilies.find(f=>f.keys.includes(x.key))?.name||'Otros').flatMap(([family,group])=>[metric('<b>'+esc(family)+'</b>',group),...btGroups(group,x=>x.key).map(([k,v])=>metric('↳ '+esc(labels[k]||k),v))])))
+ }).join('')
+ const risk=line('Caída máxima',fmt(s.dd)+' '+unit)+line('Máximo acumulado',fmt(s.top)+' '+unit)+line('Racha ganadora / perdedora',s.best+' / '+s.worst)+line('Factor de beneficio',s.factor)+line('Desviación por pick',s.sd+' '+unit)+line('Recuperación más larga',s.recovery?s.recovery+' picks':'—')+line('Desde el último máximo',s.open+' picks')+'<small>Orden por inicio del partido, luego por partido y selección. La recuperación mide desde el máximo hasta volver a alcanzarlo.</small>'
+ let premium=''
+ if(r.premium_report){
+  const c=btCalibration(rows),z=btRobust(rows)
+  const calibration=line('Brier',c.brier.toFixed(4))+line('Log loss',c.ll.toFixed(4))+line('Error medio por bandas',fmt(c.ece)+' pp')+line('Sesgo',signed(c.bias)+' pp')+btTable(['Banda','Picks','Modelo','Real','Δ pp'],c.body)+'<small>Modelo menos acierto real. Un sesgo positivo indica sobreestimación. Brier y log loss menores indican menos error. Solo incluye selecciones simuladas.</small>'
+  const days=btGroups(rows,x=>x.day),cut=Math.floor(days.length*.7)
+  const validation=cut?btTable(head,[metric('Inicial',days.slice(0,cut).flatMap(x=>x[1])),metric('Final',days.slice(cut).flatMap(x=>x[1]))])+'<small>Tramo final desde '+days[cut][0]+'. División por días cercana a 70/30. Si ya ajustaste reglas viendo estos datos, no es una validación independiente.</small>':'<small>Se necesitan al menos dos días para comparar tramos.</small>'
+  const robust=line('Partidos distintos',z.m)+line('IC 95% del yield',z.ci)+line('Yield sin el mejor partido',z.without)+'<small>Intervalo aproximado agrupado por partido a partir de 30 encuentros. Supone independencia entre partidos.</small><h4>Estabilidad mensual</h4>'+btTable(head,btGroups(rows,x=>x.day.slice(0,7)).map(([m,a])=>metric(m,a)))+'<h4>Validación temporal</h4>'+validation
+  const known=new Set(rows.filter(x=>x.known>x.kick).map(x=>x.id)).size
+  const tg=new Set(rows.filter(x=>x.source==='telegram').map(x=>x.id)).size
+  const simulation='<small>Simula el filtro con las reglas actuales y empieza sin muestra al inicio del periodo. Cambiar aquí no modifica el bot.</small><div class="row"><label>Muestra mínima<input type="number" id="simN" min="1" max="1000000" required value="'+Number(settings.n)+'"></label><label>Yield mínimo (%)<input type="number" id="simY" min="-100" max="999999.99" step="0.01" required value="'+Number(settings.y)+'"></label></div><label><input type="checkbox" id="simWait" '+(settings.wait?'checked':'')+'> Silenciar hasta reunir la muestra</label><div id="simReport"></div><small>'+known+' de '+z.m+' partidos con hora de confirmación, incluidos '+tg+' con hora de actualización de Telegram como aproximación. Los demás cuentan en el resultado, pero no alimentan la muestra. Se usan todas las selecciones previas de la liga, incluso silenciadas. Se omite el silencio manual.</small>'
+  premium=panel('Simulación Premium',simulation)+panel('Calibración de probabilidades',calibration)+panel('Robustez y validación',robust)
+ }else premium='<p><small>🔒 Premium · Simulación del filtro, calibración y robustez</small></p>'
+ root.innerHTML='<section><em>PERIODO COMPLETO</em><h2>'+signed(s.profit)+' '+unit+'</h2><p>'+s.n+' picks · Yield '+signed(s.y)+'% · '+fmt(100*s.wins/s.n)+'% de aciertos</p><label>Profit acumulado<select id="curvePeriod"><option value="day">Diario</option><option value="week">Semanal</option><option value="month">Mensual</option></select></label><div id="btCurve"></div>'+panel('Riesgo y rachas',risk)+panel('Ligas, mercados y selecciones',leagueBody)+premium+'</section>'
+ const period=$('curvePeriod')
+ period.value=settings.period
+ period.onchange=()=>{$('btCurve').innerHTML=btCurve(rows,stake,unit,settings.period=period.value)}
+ period.onchange()
+ if(!r.premium_report)return
+ const n=$('simN'),y=$('simY'),wait=$('simWait'),out=$('simReport')
+ function simulate(){
+  if(!n.checkValidity()||!y.checkValidity()){out.textContent='Revisa la muestra y el yield.';return}
+  settings.n=n.valueAsNumber;settings.y=y.valueAsNumber;settings.wait=wait.checked
+  const t=btReplay(rows,settings.n,settings.y,settings.wait)
+  out.innerHTML=btTable(head,[metric('Sin filtro',rows),metric('Premium',t.pass),metric('Silenciados',t.silent)])+line('Sin muestra suficiente',t.waiting.length+' de '+rows.length)+(t.waiting.length===rows.length?'<p>El yield mínimo aún no intervino en ninguna decisión.</p>':'')
+ }
+ n.oninput=y.oninput=wait.onchange=simulate
+ simulate()
+}
+
 function backtestResults(r,page){
 const unit=esc(r.unit),start=r.archive_start?date(r.archive_start)+' · '+time(r.archive_start):'Sin registros'
 const coverage='<section><em>COBERTURA</em><p>'+modelName(r.model)+' · '+esc(r.house||'Mejor cuota disponible')+'</p><h3>'+r.covered+' de '+r.finished+' partidos finalizados</h3><p>Con al menos una cuota y probabilidad evaluables para este horario y mercado. La cobertura de horarios puede ser parcial.</p><small>Inicio del archivo seleccionado · '+start+'</small></section>'
@@ -1377,7 +1515,7 @@ const card=x=>'<article><small>'+date(x.kick)+' · '+time(x.kick)+'</small><h3>'
 const groups=new Map()
 for(const x of r.rows){if(!groups.has(x.market))groups.set(x.market,[]);groups.get(x.market).push(x)}
 const cards=[...groups].sort(([a],[b])=>markets.indexOf(a)-markets.indexOf(b)).map(([m,rows],i)=>'<details class="league"'+(i===0?' open':'')+'><summary><strong>'+esc(labels[m]||m)+'<small>'+rows.length+' señales en esta página</small></strong></summary>'+rows.map(card).join('')+'</details>').join('')
-return info+coverage+'<h3>Señales simuladas por selección</h3>'+cards+(r.total>50?'<div class=row><button id=btPrev '+(page?'':'disabled')+'>Anterior</button><small>Página '+(page+1)+' de '+Math.ceil(r.total/50)+'</small><button id=btNext '+((page+1)*50>=r.total?'disabled':'')+'>Siguiente</button></div>':'')
+return '<div id="btAnalytics"></div>'+info+coverage+'<h3>Señales simuladas por selección</h3>'+cards+(r.total>50?'<div class=row><button id=btPrev '+(page?'':'disabled')+'>Anterior</button><small>Página '+(page+1)+' de '+Math.ceil(r.total/50)+'</small><button id=btNext '+((page+1)*50>=r.total?'disabled':'')+'>Siguiente</button></div>':'')
 }
 function backtestPanel(b){
 const today=date(Date.now()),initial=date(Date.now()-29*86400000)
@@ -1388,6 +1526,7 @@ loadBookmakers(houses,b.bookmaker,items=>{
  hint.textContent='La selección inicial es '+bookmakerName(b)+'. Cambiar de casa aquí solo afecta esta simulación. El EV y el CLV se calculan con las cuotas de la casa elegida.'+(items===null?' No se pudo cargar la lista de otras casas.':'')
 })
 let seq=0
+const settings={period:'day',n:b.mute_sample??50,y:b.mute_yield??3,wait:b.mute_wait??true}
 async function run(page,range){
 const n=++seq
 if(range.first_day>range.last_day){out.textContent='La fecha inicial debe ser anterior o igual a la final.';return}
@@ -1396,6 +1535,7 @@ try{
 const result=await request('rest/v1/rpc/sc_backtest_prices',{target:b.id,...range,page_no:page})
 if(n!==seq||!out.isConnected)return
 out.innerHTML=backtestResults(result,page)
+try{btAnalytics(result,b,settings)}catch(err){if($('btAnalytics'))$('btAnalytics').textContent='No se pudo calcular el análisis ampliado.';console.error(err)}
 if($('btPrev'))$('btPrev').onclick=()=>run(page-1,range)
 if($('btNext'))$('btNext').onclick=()=>run(page+1,range)
 out.scrollIntoView({block:'start'})
