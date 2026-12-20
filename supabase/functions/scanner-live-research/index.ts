@@ -57,12 +57,32 @@ async function captureResults(token:string){
   const raw=await res.json();
   if(!Array.isArray(raw.response)||Object.keys(raw.errors||{}).length){if(/limit|quota|request/i.test(Object.keys(raw.errors||{}).join(" ")))error="rate_limited";throw Error("data");}
   const ids=new Set(c.items.map((x:any)=>x.fid));
-  payload={response:raw.response.filter((x:any)=>ids.has(x?.fixture?.id)).map((x:any)=>({fixture:x.fixture,league:x.league,teams:x.teams,score:x.score}))};
+  payload={response:raw.response.filter((x:any)=>ids.has(x?.fixture?.id)).map((x:any)=>({fixture:x.fixture,league:x.league,teams:x.teams,score:x.score,events:Array.isArray(x.events)?x.events.map((v:any)=>({time:v.time,team:v.team,type:v.type,detail:v.detail})):null}))};
   if(JSON.stringify(payload).length>1500000)throw Error("Response too large");
  }catch{payload=null;error=error||"provider_error";}
  const done=await rpc("sc_live_research_feed_finish",{p_token:token,p_claim:c.claim,p_payload:payload,p_error:error,p_remaining:remaining});
  const settled=done&&!error?Number(await rpc("sc_live_paper_settle",{p_token:token,p_claim:c.claim}))||0:0;
  return Response.json({attempted:1,settled,error});
+}
+async function captureStats(token:string){
+ const c=await rpc("sc_live_intelligence_stats_claim",{p_token:token});
+ if(!c)return Response.json({attempted:0});
+ if(!Array.isArray(c.items)||!c.items.length||c.items.length>20||c.items.some((x:any)=>!isInt(x.fid)||x.fid<1))throw Error("Invalid stats claim");
+ let payload:any=null,error:string|null=null,remaining:number|null=null;
+ try{
+  const res=await fetch("https://v3.football.api-sports.io/fixtures?ids="+c.items.map((x:any)=>x.fid).join("-"),{headers:{"x-apisports-key":key!},signal:AbortSignal.timeout(18000),redirect:"error"});
+  const remain=res.headers.get("x-ratelimit-requests-remaining");
+  if(remain!==null&&/^\d+$/.test(remain))remaining=Number(remain);
+  if(res.status===429){error="rate_limited";throw Error("limit");}
+  if(!res.ok)throw Error("HTTP");
+  const raw=await res.json();
+  if(!Array.isArray(raw.response)||Object.keys(raw.errors||{}).length){if(/limit|quota|request/i.test(Object.keys(raw.errors||{}).join(" ")))error="rate_limited";throw Error("data");}
+  const ids=new Set(c.items.map((x:any)=>x.fid));
+  payload={response:raw.response.filter((x:any)=>ids.has(x?.fixture?.id)).map((x:any)=>({fixture:x.fixture,league:x.league,teams:x.teams,goals:x.goals,statistics:x.statistics,events:Array.isArray(x.events)?x.events.map((v:any)=>({time:v.time,team:v.team,type:v.type,detail:v.detail})):null}))};
+  if(JSON.stringify(payload).length>1500000)throw Error("Response too large");
+ }catch{payload=null;error=error||"provider_error";}
+ const done=await rpc("sc_live_research_feed_finish",{p_token:token,p_claim:c.claim,p_payload:payload,p_error:error,p_remaining:remaining});
+ return Response.json({attempted:1,saved:done?payload?.response?.length??0:0,error});
 }
 Deno.serve(async(req)=>{
  const token=req.headers.get("x-scanner");
@@ -70,6 +90,15 @@ Deno.serve(async(req)=>{
  let attempted=0,saved=0;
  try{
   const body=await req.json().catch(()=>({}));
+  if(body?.kind==="stats")return await captureStats(token);
+  if(body?.kind==="cycle"){
+   const out:Record<string,unknown>={};
+   // Preserve fast paper notifications. Every external call has its own locked budget reservation.
+   if(body.results===true)out.results=await (await captureResults(token)).json();
+   else if(body.odds===true)out.odds=await (await captureFeed(token,"odds")).json();
+   if(body.stats===true)out.stats=await (await captureStats(token)).json();
+   return Response.json(out);
+  }
   if(body?.kind==="results")return await captureResults(token);
   if(body?.kind==="catalog"||body?.kind==="odds")return await captureFeed(token,body.kind);
   for(let j=0;j<10;j++){
