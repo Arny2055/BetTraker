@@ -1462,11 +1462,51 @@ function btCurve(rows,stake,unit,period){
  const coords=points.map((v,i)=>(4+312*i/(points.length-1))+','+y(v))
  return '<div class="btAxis"><small>'+fmt(hi)+' '+unit+'</small><small>Acumulado '+signed(val)+' '+unit+'</small></div><svg viewBox="0 0 320 140" width="100%" role="img" aria-label="Profit acumulado desde cero"><path d="M4 '+y(0)+' H316" stroke="#698198" stroke-dasharray="4 4"/><polyline points="'+coords.join(' ')+'" fill="none" stroke="#49e4d0" stroke-width="2.5" stroke-linejoin="round"/></svg><div class="btAxis"><small>'+fmt(lo)+' '+unit+'</small><small>'+rows[0].day+' → '+rows[rows.length-1].day+'</small></div><details><summary>Ver periodos</summary>'+btTable(['Inicio','Picks','Profit','Acum.','Yield'],body)+'</details>'
 }
+function btIntervalGroups(rows,mode){
+ if(mode==='book')return btGroups(rows,x=>x.interval?.[2]||'Sin casa').sort(([a],[b])=>a.localeCompare(b,'es'))
+ if(mode==='day'){
+  const names=['Lunes','Martes','Miércoles','Jueves','Viernes','Sábado','Domingo']
+  return btGroups(rows,x=>(new Date(x.day+'T12:00:00Z').getUTCDay()+6)%7).sort(([a],[b])=>a-b).map(([i,a])=>[names[i],a])
+ }
+ const [get,cuts,format]={
+  odds:[x=>x.interval?.[0],[1.5,1.75,2,2.5,3,4],v=>v.toFixed(2)],
+  prob:[x=>x.p*100,[40,45,50,55,60,65,70,75,80,90],v=>v+'%'],
+  ev:[x=>x.interval?.[1],[0,3,5,10,15,20,30],v=>v+'%'],
+  hours:[x=>(x.kick-x.at)/60,[15,60,180,360,720,1440,2880],v=>v<60?v+' min':v/60+' h']
+ }[mode]
+ return btGroups(rows,x=>{
+  const v=get(x)
+  if(!Number.isFinite(v))return -1
+  let i=0
+  while(i<cuts.length&&v>=cuts[i])i++
+  return i
+ }).sort(([a],[b])=>a-b).map(([i,a])=>[
+  i<0?'Sin datos':i===0?'Menos de '+format(cuts[0]):i===cuts.length?'Desde '+format(cuts[i-1]):format(cuts[i-1])+' a < '+format(cuts[i]),a])
+}
+function btIntervalView(rows,settings,metric,head){
+ const select=$('btDimension'),out=$('btBands')
+ select.value=settings.dimension||'odds'
+ const notes={
+  odds:'Cuota decimal al registrar la señal.',
+  prob:'Probabilidad calculada por el modelo.',
+  ev:'EV al registrar la señal, antes de redondear.',
+  hours:'Tiempo real entre la señal y el inicio del partido.',
+  book:'Casa de la cuota seleccionada en cada señal.',
+  day:'Día del inicio del partido en Aguascalientes.'
+ }
+ select.onchange=()=>{
+  const mode=settings.dimension=select.value
+  const groups=btIntervalGroups(rows,mode)
+  out.innerHTML='<small>'+notes[mode]+' Solo se incluyen grupos con picks.</small>'+btTable(head,[...groups.map(([name,a])=>metric(esc(name),a)),metric('<b>Total</b>',rows)])
+ }
+ select.onchange()
+}
+
 function btAnalytics(r,b,settings){
  const root=$('btAnalytics')
  if(!root||!r.total)return
  if(!r.series||r.series.length!==r.total){root.textContent='Serie incompleta. Vuelve a ejecutar la prueba.';return}
- const rows=r.series.map(([id,lid,key,net,p,kick,at,known,source])=>({id,lid,key,net:+net,p:+p,kick:+kick,at:+at,known:+known,source,day:date(kick*1000)}))
+ const rows=r.series.map(([id,lid,key,net,p,kick,at,known,source,interval])=>({id,lid,key,interval,net:+net,p:+p,kick:+kick,at:+at,known:+known,source,day:date(kick*1000)}))
  const stake=+r.stake,unit=esc(r.unit),s=btMetrics(rows,stake)
  const line=(name,v)=>'<div class="btAxis"><span>'+name+'</span><b>'+v+'</b></div>'
  const panel=(name,content)=>'<details class="btPanel"><summary>'+name+'</summary>'+content+'</details>'
@@ -1481,6 +1521,7 @@ function btAnalytics(r,b,settings){
   return panel(esc(leagueNames.get(lid)||'Liga '+lid)+' · '+a.length+' picks · '+signed(z.profit)+' '+unit+' · '+signed(z.y)+'%',btTable(['Mercado y selección',...head.slice(1)],btGroups(a,x=>marketFamilies.find(f=>f.keys.includes(x.key))?.name||'Otros').flatMap(([family,group])=>[metric('<b>'+esc(family)+'</b>',group),...btGroups(group,x=>x.key).map(([k,v])=>metric('↳ '+esc(labels[k]||k),v))])))
  }).join('')
  const risk=line('Caída máxima',fmt(s.dd)+' '+unit)+line('Máximo acumulado',fmt(s.top)+' '+unit)+line('Racha ganadora / perdedora',s.best+' / '+s.worst)+line('Factor de beneficio',s.factor)+line('Desviación por pick',s.sd+' '+unit)+line('Recuperación más larga',s.recovery?s.recovery+' picks':'—')+line('Desde el último máximo',s.open+' picks')+'<small>Orden por inicio del partido, luego por partido y selección. La recuperación mide desde el máximo hasta volver a alcanzarlo.</small>'
+ const bands=r.premium_report?panel('Rendimiento por intervalos','<label>Agrupar por<select id="btDimension"><option value="odds">Cuota decimal</option><option value="prob">Probabilidad</option><option value="ev">EV</option><option value="hours">Tiempo antes del inicio</option><option value="book">Casa de apuestas</option><option value="day">Día de la semana</option></select></label><div id="btBands"></div>'):''
  let premium=''
  if(r.premium_report){
   const c=btCalibration(rows),z=btRobust(rows)
@@ -1492,13 +1533,14 @@ function btAnalytics(r,b,settings){
   const tg=new Set(rows.filter(x=>x.source==='telegram').map(x=>x.id)).size
   const simulation='<small>Simula el filtro con las reglas actuales y empieza sin muestra al inicio del periodo. Cambiar aquí no modifica el bot.</small><div class="row"><label>Muestra mínima<input type="number" id="simN" min="1" max="1000000" required value="'+Number(settings.n)+'"></label><label>Yield mínimo (%)<input type="number" id="simY" min="-100" max="999999.99" step="0.01" required value="'+Number(settings.y)+'"></label></div><label><input type="checkbox" id="simWait" '+(settings.wait?'checked':'')+'> Silenciar hasta reunir la muestra</label><div id="simReport"></div><small>'+known+' de '+z.m+' partidos con hora de confirmación, incluidos '+tg+' con hora de actualización de Telegram como aproximación. Los demás cuentan en el resultado, pero no alimentan la muestra. Se usan todas las selecciones previas de la liga, incluso silenciadas. Se omite el silencio manual.</small>'
   premium=panel('Simulación Premium',simulation)+panel('Calibración de probabilidades',calibration)+panel('Robustez y validación',robust)
- }else premium='<p><small>🔒 Premium · Simulación del filtro, calibración y robustez</small></p>'
- root.innerHTML='<section><em>PERIODO COMPLETO</em><h2>'+signed(s.profit)+' '+unit+'</h2><p>'+s.n+' picks · Yield '+signed(s.y)+'% · '+fmt(100*s.wins/s.n)+'% de aciertos</p><label>Profit acumulado<select id="curvePeriod"><option value="day">Diario</option><option value="week">Semanal</option><option value="month">Mensual</option></select></label><div id="btCurve"></div>'+panel('Riesgo y rachas',risk)+panel('Ligas, mercados y selecciones',leagueBody)+premium+'</section>'
+ }else premium='<p><small>🔒 Premium · Rendimiento por intervalos, simulación del filtro, calibración y robustez</small></p>'
+ root.innerHTML='<section><em>PERIODO COMPLETO</em><h2>'+signed(s.profit)+' '+unit+'</h2><p>'+s.n+' picks · Yield '+signed(s.y)+'% · '+fmt(100*s.wins/s.n)+'% de aciertos</p><label>Profit acumulado<select id="curvePeriod"><option value="day">Diario</option><option value="week">Semanal</option><option value="month">Mensual</option></select></label><div id="btCurve"></div>'+panel('Riesgo y rachas',risk)+panel('Ligas, mercados y selecciones',leagueBody)+bands+premium+'</section>'
  const period=$('curvePeriod')
  period.value=settings.period
  period.onchange=()=>{$('btCurve').innerHTML=btCurve(rows,stake,unit,settings.period=period.value)}
  period.onchange()
  if(!r.premium_report)return
+ btIntervalView(rows,settings,metric,head)
  const n=$('simN'),y=$('simY'),wait=$('simWait'),out=$('simReport')
  function simulate(){
   if(!n.checkValidity()||!y.checkValidity()){out.textContent='Revisa la muestra y el yield.';return}
