@@ -24,3 +24,7 @@ assert.ok(html.includes("sc_live_paper_status"));
 assert.ok(html.includes("sc_live_paper_config"));
 assert.ok(html.includes("One More Goal "));
 assert.ok(html.includes("API-Football · Casa no identificada"));
+
+assert.ok(html.includes("sc_live_paper_config_v2"));
+for(const field of ["minute_min","minute_max","price_min","price_max"])assert.ok(html.includes("field('"+field+"'"));
+assert.ok(html.includes("Ventana fuera de la validación histórica inicial"));

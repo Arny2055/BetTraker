@@ -1897,42 +1897,54 @@ function liveResearchPanel(v){
  const n=x=>x==null?'—':String(Number(x))
  const pct=x=>x==null?'—':f(x,2)+'%'
  const day=x=>x?new Date(x).toLocaleString('es-MX',{timeZone:'America/Mexico_City',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'—'
- let busy=false,timer=null,configuring=false,loaded=false,openHist=new Set(),last=[]
+ let busy=false,timer=null,configuring=false,loaded=false,openHist=new Set(),openRules=new Set(),notices={}
  function draw(bots){
   if(!Array.isArray(bots))throw Error('Invalid bot data')
-  last=bots
   for(const d of area.querySelectorAll('[data-hist]')){if(d.open)openHist.add(d.dataset.hist);else openHist.delete(d.dataset.hist)}
+  for(const d of area.querySelectorAll('[data-rules]')){if(d.open)openRules.add(d.dataset.rules);else openRules.delete(d.dataset.rules)}
   const drafts={}
-  for(const i of area.querySelectorAll('[data-ev]'))drafts[i.dataset.ev]=i.value
+  for(const i of area.querySelectorAll('[data-field]'))if(i.value!==i.dataset.saved)drafts[i.dataset.period+':'+i.dataset.field]={value:i.value,version:i.dataset.version}
   area.innerHTML=bots.map(b=>{
    const ht=b.period==='HT',id=ht?'HT':'FT',m=b.summary||{},rows=b.picks||[],active=b.active===true
    const resultNames={pending:'Pendiente',won:'Ganada',lost:'Perdida',void:'Anulada'}
-   const profit=Number(m.profit||0)
-   const cards=rows.map(p=>'<article><small>'+esc(p.league||'Liga')+' · '+esc(day(p.captured_at))+' · '+n(p.minute)+'′</small><h3>'+esc(p.home_name)+' '+n(p.hg)+'–'+n(p.ag)+' '+esc(p.away_name)+'</h3><p>Over '+f(p.line,1)+' '+id+' · Cuota '+f(p.price)+' · Prob. '+pct(Number(p.probability)*100)+' · EV '+pct(Number(p.ev)*100)+'</p><small>API-Football · Casa no identificada · '+esc(day(p.provider_at))+'</small><p><b>'+esc(resultNames[p.result_state]||'Pendiente')+'</b>'+(p.result_h!=null&&p.result_a!=null?' · '+id+' '+n(p.result_h)+'–'+n(p.result_a):'')+(p.profit!=null?' · '+f(p.profit)+' u':'')+(p.result_note?' · '+esc(p.result_note):'')+'</p></article>').join('')
-   return '<article><em>'+ (active?'EN OBSERVACIÓN':'EN PAUSA') +' · EXPERIMENTAL</em><h2>One More Goal '+id+'</h2><p>'+(ht?'Gol antes del descanso · Min. 30–40':'Gol antes del final · Min. 70–80')+'</p><small>Dixon–Robinson · Stake simulado 1.00 u</small><p>Profit <b class="'+(profit<0?'neg':'pos')+'">'+f(profit)+' u</b> · ROI '+pct(m.roi)+'</p><small>'+n(m.won)+' ganadas · '+n(m.lost)+' perdidas · '+n(m.pending)+' pendientes · '+n(m.void)+' anuladas</small><div class=row style="margin-top:10px"><label>EV mínimo (%)<input type=number min=0 max=100 step=0.5 data-ev="'+id+'" value="'+esc(drafts[id]??b.min_ev)+'"></label><button type=button data-save="'+id+'">Guardar</button></div><button type=button data-toggle="'+id+'" style="width:100%;margin-top:10px">'+(active?'Pausar prueba':'Reanudar prueba')+'</button><details data-hist="'+id+'" '+(openHist.has(id)?'open':'')+' style="margin-top:10px"><summary>Historial · '+rows.length+' últimas señales</summary>'+ (cards||'<p><small>Aún no hay señales válidas.</small></p>')+'</details></article>'
+   const profit=Number(m.profit||0),lo=ht?1:46,hi=ht?44:89
+   const extrapolation=Number(b.minute_min)<(ht?30:70)||Number(b.minute_max)>(ht?40:80)
+   function field(key,label,min,max,step){
+    const saved=String(b[key]),draft=drafts[id+':'+key],val=draft?.version===b.updated_at?draft.value:saved
+    return '<label>'+label+'<input type=number required min="'+min+'" max="'+max+'" step="'+step+'" data-period="'+id+'" data-field="'+key+'" data-saved="'+esc(saved)+'" data-version="'+esc(b.updated_at)+'" value="'+esc(val)+'"></label>'
+   }
+   const cards=rows.map(p=>'<article><small>'+esc(p.league||'Liga')+' · '+esc(day(p.captured_at))+' · '+n(p.minute)+'′</small><h3>'+esc(p.home_name)+' '+n(p.hg)+'–'+n(p.ag)+' '+esc(p.away_name)+'</h3><p>Over '+f(p.line,1)+' '+id+' · Cuota '+f(p.price)+' · Prob. '+pct(Number(p.probability)*100)+' · EV '+pct(Number(p.ev)*100)+'</p><small>API-Football · Casa no identificada · '+esc(day(p.provider_at))+'</small>'+(p.minute_min_at!=null?'<p><small>Reglas al entrar: '+n(p.minute_min_at)+'′–'+n(p.minute_max_at)+'′ · Cuota '+f(p.price_min_at)+'–'+f(p.price_max_at)+' · EV mín. '+pct(p.min_ev)+'</small></p>':'')+'<p><b>'+esc(resultNames[p.result_state]||'Pendiente')+'</b>'+(p.result_h!=null&&p.result_a!=null?' · '+id+' '+n(p.result_h)+'–'+n(p.result_a):'')+(p.profit!=null?' · '+f(p.profit)+' u':'')+(p.result_note?' · '+esc(p.result_note):'')+'</p></article>').join('')
+   return '<article><em>'+ (active?'EN OBSERVACIÓN':'EN PAUSA') +' · EXPERIMENTAL</em><h2>One More Goal '+id+'</h2><p>'+(ht?'Gol antes del descanso':'Gol antes del final')+' · Min. '+n(b.minute_min)+'–'+n(b.minute_max)+'</p><small>Cuota '+f(b.price_min)+'–'+f(b.price_max)+' · EV mín. '+pct(b.min_ev)+' · Stake 1.00 u</small>'+(extrapolation?'<p><small class=neg>Ventana fuera de la validación histórica inicial.</small></p>':'')+'<p>Profit <b class="'+(profit<0?'neg':'pos')+'">'+f(profit)+' u</b> · ROI '+pct(m.roi)+'</p><small>'+n(m.won)+' ganadas · '+n(m.lost)+' perdidas · '+n(m.pending)+' pendientes · '+n(m.void)+' anuladas</small><details data-rules="'+id+'" '+(openRules.has(id)?'open':'')+' style="margin-top:12px"><summary>Editar reglas</summary><section><h3>Ventana de señal (minuto)</h3><div class=grid style="grid-template-columns:repeat(2,minmax(0,1fr))">'+field('minute_min','Desde',lo,hi,1)+field('minute_max','Hasta',lo,hi,1)+'</div><h3>Cuota del mercado</h3><div class=grid style="grid-template-columns:repeat(2,minmax(0,1fr))">'+field('price_min','Mínima',1.01,100,0.01)+field('price_max','Máxima',1.01,100,0.01)+'</div>'+field('min_ev','EV mínimo (%)',0,100,0.01)+'<small>Iguala ambos límites para una cuota o minuto exactos. Los cambios aplican solo a nuevas señales.</small><p data-validation="'+id+'" role=status></p><button type=button class=on data-save="'+id+'" style="width:100%">Guardar reglas</button></section></details><small data-notice="'+id+'" role=status>'+esc(notices[id]||'')+'</small><button type=button data-toggle="'+id+'" style="width:100%;margin-top:10px">'+(active?'Pausar prueba':'Reanudar prueba')+'</button><details data-hist="'+id+'" '+(openHist.has(id)?'open':'')+' style="margin-top:10px"><summary>Historial · '+rows.length+' últimas señales</summary>'+ (cards||'<p><small>Aún no hay señales válidas.</small></p>')+'</details></article>'
   }).join('')
   for(const b of bots){
-   const id=b.period,save=area.querySelector('[data-save="'+id+'"]'),toggle=area.querySelector('[data-toggle="'+id+'"]'),input=area.querySelector('[data-ev="'+id+'"]')
-   async function config(active,minEV){
+   const id=b.period,save=area.querySelector('[data-save="'+id+'"]'),toggle=area.querySelector('[data-toggle="'+id+'"]'),hint=area.querySelector('[data-validation="'+id+'"]')
+   const inputs=Array.from(area.querySelectorAll('[data-field][data-period="'+id+'"]'))
+   const read=()=>Object.fromEntries(inputs.map(i=>[i.dataset.field,i.valueAsNumber]))
+   const persisted=Object.fromEntries(inputs.map(i=>[i.dataset.field,Number(b[i.dataset.field])]))
+   async function config(active,rules){
     if(configuring)return
-    if(!Number.isFinite(minEV)||minEV<0||minEV>100){input.reportValidity();return}
-    configuring=true;save.disabled=toggle.disabled=true
-    try{await request('rest/v1/rpc/sc_live_paper_config',{p_period:id,p_active:active,p_min_ev:minEV});input.value=String(minEV);await refresh(true)}
-    catch(e){if(panel.isConnected)error(e)}
+    if(rules.minute_min>rules.minute_max){hint.textContent='El minuto inicial no puede ser mayor que el final.';return}
+    if(rules.price_min>rules.price_max){hint.textContent='La cuota mínima no puede ser mayor que la máxima.';return}
+    configuring=true;save.disabled=toggle.disabled=true;hint.textContent=''
+    try{
+     await request('rest/v1/rpc/sc_live_paper_config_v2',{p_period:id,p_active:active,p_min_ev:rules.min_ev,p_minute_min:rules.minute_min,p_minute_max:rules.minute_max,p_price_min:rules.price_min,p_price_max:rules.price_max,p_updated_at:b.updated_at})
+     notices[id]='Reglas guardadas.'
+     if(!busy)await refresh(true);else timer=setTimeout(()=>refresh(true),700)
+    }catch(e){if(panel.isConnected){hint.textContent='No se guardó. Revisa las reglas o actualiza la vista.';error(e)}}
     finally{configuring=false;if(save.isConnected)save.disabled=toggle.disabled=false}
    }
-   save.onclick=()=>{if(input.value!==''&&input.checkValidity())config(b.active===true,input.valueAsNumber);else input.reportValidity()}
-   toggle.onclick=()=>config(!b.active,Number(b.min_ev))
+   save.onclick=()=>{const invalid=inputs.find(i=>!i.checkValidity());if(invalid){invalid.reportValidity();return}config(b.active===true,read())}
+   toggle.onclick=()=>config(!b.active,persisted)
   }
  }
  async function refresh(force=false){
   clearTimeout(timer)
   if(busy||!panel.isConnected||!panel.open||v!==version)return
-  if(!force&&(configuring||area.contains(document.activeElement)&&document.activeElement?.matches('[data-ev]'))){timer=setTimeout(()=>refresh(),15000);return}
+  if(!force&&(configuring||area.contains(document.activeElement)&&document.activeElement?.matches('[data-field]'))){timer=setTimeout(()=>refresh(),15000);return}
   busy=true
   try{
    const [bots,x]=await Promise.all([request('rest/v1/rpc/sc_live_paper_status',{}),request('rest/v1/rpc/sc_live_research_status',{})])
-   if(v!==version||!panel.isConnected||!panel.open)return
+   if(v!==version||!panel.isConnected||!panel.open||configuring&&!force)return
    draw(bots)
    const metrics=['HT','FT'].map(k=>{const m=x.validation?.[k];return '<p><b>'+k+'</b> · Brier dinámico '+f(m?.p?.brier,4)+' · Solo tiempo '+f(m?.q?.brier,4)+'</p>'}).join('')
    research.innerHTML='<small>'+n(x.sample)+' partidos válidos · '+n(x.leagues)+' ligas · '+n(x.invalid)+' excluidos</small>'+metrics+'<p>Capturas de cuotas: '+n(x.live_captures)+' · Consultas de las últimas 24 h: '+n(x.recent_calls)+'/'+n(x.limit)+'</p><small>Las cuotas y resultados utilizan el mismo presupuesto. La rentabilidad es simulada; HT y FT se liquidan al finalizar con marcador oficial. La ventaja del modelo aún no está demostrada.</small>'
