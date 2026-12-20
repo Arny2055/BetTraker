@@ -191,17 +191,17 @@ body:has(#scores) header{margin:8px 0 14px}
 #scores .matchWatchDetails>summary{padding:12px;color:#f4ce59;font-size:13px}
 #scores .matchWatchDetails .watchBox{margin:0}
 @media(max-width:375px){.matchStatsResult{font-size:26px}.matchStatsBody{padding:9px 9px 12px}.matchStatsTeam{font-size:12px}.matchStatsValues{font-size:12px}.matchStatsValues strong{font-size:13px}}
-:is(#btAnalytics,#btExperiments) .btPanel{border-top:1px solid #273b50;padding:10px 0;margin-top:8px}
-:is(#btAnalytics,#btExperiments) summary{display:list-item;cursor:pointer;line-height:1.55;padding:5px 0;font-weight:650;overflow-wrap:anywhere}
-:is(#btAnalytics,#btExperiments) .btAxis{display:flex;justify-content:space-between;gap:10px;margin:9px 0;font-size:13px;font-variant-numeric:tabular-nums}
-:is(#btAnalytics,#btExperiments) .btAxis b{text-align:right}
-:is(#btAnalytics,#btExperiments) .btScroll{overflow-x:auto;margin:12px 0}
-:is(#btAnalytics,#btExperiments) table{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}
-:is(#btAnalytics,#btExperiments) td,:is(#btAnalytics,#btExperiments) th{padding:9px 5px;text-align:right;white-space:nowrap;border-bottom:1px solid #26384a}
-:is(#btAnalytics,#btExperiments) th{color:#a5c0d5}
-:is(#btAnalytics,#btExperiments) td:first-child,:is(#btAnalytics,#btExperiments) th:first-child{text-align:left}
-:is(#btAnalytics,#btExperiments) .btPanel .btPanel{padding:6px 0;font-size:13px}
-:is(#btAnalytics,#btExperiments) svg{display:block;max-height:245px}
+:is(#btAnalytics,#btExperiments,#btSearchReport) .btPanel{border-top:1px solid #273b50;padding:10px 0;margin-top:8px}
+:is(#btAnalytics,#btExperiments,#btSearchReport) summary{display:list-item;cursor:pointer;line-height:1.55;padding:5px 0;font-weight:650;overflow-wrap:anywhere}
+:is(#btAnalytics,#btExperiments,#btSearchReport) .btAxis{display:flex;justify-content:space-between;gap:10px;margin:9px 0;font-size:13px;font-variant-numeric:tabular-nums}
+:is(#btAnalytics,#btExperiments,#btSearchReport) .btAxis b{text-align:right}
+:is(#btAnalytics,#btExperiments,#btSearchReport) .btScroll{overflow-x:auto;margin:12px 0}
+:is(#btAnalytics,#btExperiments,#btSearchReport) table{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}
+:is(#btAnalytics,#btExperiments,#btSearchReport) td,:is(#btAnalytics,#btExperiments,#btSearchReport) th{padding:9px 5px;text-align:right;white-space:nowrap;border-bottom:1px solid #26384a}
+:is(#btAnalytics,#btExperiments,#btSearchReport) th{color:#a5c0d5}
+:is(#btAnalytics,#btExperiments,#btSearchReport) td:first-child,:is(#btAnalytics,#btExperiments,#btSearchReport) th:first-child{text-align:left}
+:is(#btAnalytics,#btExperiments,#btSearchReport) .btPanel .btPanel{padding:6px 0;font-size:13px}
+:is(#btAnalytics,#btExperiments,#btSearchReport) svg{display:block;max-height:245px}
 #btExperiments button{margin:12px 0}#btExperiments button[hidden]{display:none}
 #btExperiments .mcBars{display:flex;align-items:end;gap:3px;height:105px;border-bottom:1px solid #64839c}
 #btExperiments .mcBars span{flex:1;background:#4cdcca;border-radius:3px 3px 0 0}
@@ -1654,9 +1654,113 @@ for(const x of r.rows){if(!groups.has(x.market))groups.set(x.market,[]);groups.g
 const cards=[...groups].sort(([a],[b])=>markets.indexOf(a)-markets.indexOf(b)).map(([m,rows],i)=>'<details class="league"'+(i===0?' open':'')+'><summary><strong>'+esc(labels[m]||m)+'<small>'+rows.length+' señales en esta página</small></strong></summary>'+rows.map(card).join('')+'</details>').join('')
 return '<div id="btAnalytics"></div>'+experiments+info+coverage+'<h3>Señales simuladas por selección</h3>'+cards+(r.total>50?'<div class=row><button id=btPrev '+(page?'':'disabled')+'>Anterior</button><small>Página '+(page+1)+' de '+Math.ceil(r.total/50)+'</small><button id=btNext '+((page+1)*50>=r.total?'disabled':'')+'>Siguiente</button></div>':'')
 }
+function* premiumSearch(series){
+ const rows=series.map(([id,lid,,net,,kick,at,known])=>({id,lid,net:+net,kick:+kick,at:+at,known:+known})).sort((a,b)=>a.at-b.at)
+ const first=new Map()
+ for(const x of rows)if(!first.has(x.id))first.set(x.id,x.at)
+ if(first.size<2)return {tried:0,msg:'Se necesitan más partidos para separar ajuste y validación.'}
+ const cut=[...first.values()][Math.floor(first.size*.7)]
+ const settled=rows.filter(x=>x.known>x.kick).sort((a,b)=>a.known-b.known)
+ const ledger=new Map(),train=[],test=[]
+ let j=0
+ for(const x of rows){
+  while(j<settled.length&&settled[j].known<x.at){
+   const r=settled[j++],a=ledger.get(r.lid)||{n:0,sum:0}
+   a.n++;a.sum+=r.net;ledger.set(r.lid,a)
+  }
+  const a=ledger.get(x.lid)
+  x.n=a?.n||0;x.sum=a?.sum||0
+  if(x.at<cut&&x.known>x.kick&&x.known<cut)train.push(x)
+  else if(first.get(x.id)>=cut)test.push(x)
+ }
+ function byMatch(a){
+  const map=new Map()
+  for(const x of a){if(!map.has(x.id))map.set(x.id,[]);map.get(x.id).push(x)}
+  return [...map.values()]
+ }
+ const fit=byMatch(train),check=byMatch(test)
+ const info={cut,fit:fit.length,check:check.length,excluded:rows.length-train.length-test.length,unknown:rows.length-settled.length,tried:0}
+ const pass=(x,n,y,w)=>x.n<n?!w:100*x.sum+1e-8>=y*x.n
+ function evaluate(groups,n,y,w,save){
+  let total=0,net=0,kept=0,changed=0,picks=0,all=0,squares=0,deltaSquares=0
+  const pairs=[]
+  for(const g of groups){
+   let baseline=0,filtered=0,k=0
+   for(const x of g){
+    baseline+=x.net
+    if(pass(x,n,y,w)){filtered+=x.net;k++}
+   }
+   if(k)kept++
+   if(k<g.length)changed++
+   total+=baseline;net+=filtered;all+=g.length;picks+=k
+   squares+=filtered*filtered;deltaSquares+=(filtered-baseline)**2
+   if(save)pairs.push([filtered,filtered-baseline])
+  }
+  const lower=(v,s)=>v-1.96*Math.sqrt(Math.max(0,(groups.length*s-v*v)/Math.max(1,groups.length-1)))
+  return {total,net,kept,changed,picks,all,pairs,score:Math.min(lower(net,squares),lower(net-total,deltaSquares))}
+ }
+ let best=null
+ for(let n=2;n<=51;n++)for(let i=0;i<=40;i++)for(const wait of [true,false]){
+  const y=i/2,z=evaluate(fit,n,y,wait,false)
+  if(z.kept>=30&&z.changed>=10&&z.net>0&&z.net>z.total&&(!best||z.score>best.score+1e-8))best={n,y,wait,score:z.score}
+  if(++info.tried%Math.max(1,Math.min(200,Math.floor(50000/Math.max(1,train.length))))===0)yield info.tried
+ }
+ if(!best)return {...info,msg:fit.length<30?'Faltan partidos con resultado confirmado en el tramo inicial.':'Ninguna combinación mejoró el Profit inicial con la muestra exigida.'}
+ const z=evaluate(check,best.n,best.y,best.wait,true)
+ const result={...info,z}
+ if(z.kept<30||z.changed<10)return {...result,msg:'La candidata inicial no alcanzó la muestra mínima en validación.'}
+ if(z.net<=0||z.net<=z.total)return {...result,msg:'La candidata inicial no logró a la vez Profit positivo y mejora en validación.'}
+ let seed=139427,positive=0,better=0
+ for(let i=0;i<5000;i++){
+  let sum=0,diff=0
+  for(let k=0;k<check.length;k++){
+   seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5
+   const pair=z.pairs[Math.floor((seed>>>0)*check.length/4294967296)]
+   sum+=pair[0];diff+=pair[1]
+  }
+  positive+=Number(sum>1e-8);better+=Number(diff>1e-8)
+  if(i%Math.max(1,Math.min(250,Math.floor(50000/check.length)))===0)yield 4100
+ }
+ result.positive=positive/50;result.better=better/50
+ if(positive<4875||better<4875)return {...result,msg:'La mejora no fue suficientemente estable al repetir la muestra.'}
+ return {...result,best}
+}
+function premiumSearchHTML(v,r){
+ const unit=esc(r.unit)
+ const heading=v.best?'Candidata con respaldo histórico':'Sin filtro validado'
+ let html='<em>FILTRO RENTABLE PREMIUM</em><h3>'+heading+'</h3>'
+ if(v.best)html+='<p>Muestra mínima por liga <b>'+v.best.n+'</b> · Yield mínimo <b>'+fmt(v.best.y)+'%</b></p><p>Silenciar hasta reunir la muestra <b>'+(v.best.wait?'Sí':'No')+'</b></p>'
+ else html+='<p>'+esc(v.msg)+'</p>'
+ if(!v.tried)return html
+ html+='<small>'+v.tried.toLocaleString('es-MX')+' combinaciones · '+v.fit+' partidos de ajuste · '+v.check+' de validación desde '+date(v.cut*1000)+' '+time(v.cut*1000)+' · '+v.excluded+' picks excluidos del análisis por corte u horario de confirmación.</small>'
+ if(v.unknown)html+='<p>'+v.unknown+' picks sin hora de resultado. No alimentan la muestra de liga.</p>'
+ if(v.z){
+  const z=v.z
+  const row=(name,n,p)=>[name,n,n?signed(p*r.stake)+' '+unit:'—',n?signed(100*p/n)+'%':'—']
+  html+='<h4>Validación final</h4>'+btTable(['Grupo','Picks','Profit','Yield'],[row('Sin filtro',z.all,z.total),row('Candidata',z.picks,z.net)])+'<small>'+z.kept+' partidos conservados · '+z.changed+' con algún pick silenciado.</small>'
+ }
+ if(v.positive!=null)html+='<p>En 5,000 remuestreos por partido, '+fmt(v.positive)+'% terminó con ganancia y '+fmt(v.better)+'% superó al bot sin filtro.</p>'
+ return html+'<details><summary>Cómo se evalúa</summary><small>Se prueban muestras de 2 a 51 picks y yields de 0 a 20% en pasos de 0.5 puntos, con y sin espera. Cada liga empieza sin historial en el periodo. Solo cuentan resultados confirmados antes de la señal, incluidos los silenciados. La confirmación antigua puede proceder de Telegram.</small><p>Se elige una candidata en el primer 70% aproximado de partidos por hora de señal, penalizando la variabilidad del beneficio y de la mejora. Se comprueba una vez en el tramo final.</p><small>En cada tramo se exigen 30 partidos conservados y 10 afectados, Profit positivo y superior al original. En validación ambas condiciones deben repetirse por separado en al menos 97.5% de los remuestreos. Se asume independencia entre partidos. Repetir con otras reglas sobre el mismo historial puede sobreajustar. No garantiza resultados futuros.</small></details>'
+}
+function launchPremiumSearch(host,r,valid){
+ const steps=premiumSearch(r.series)
+ function tick(){
+  if(!host.isConnected||!valid())return
+  try{
+   const before=performance.now()
+   let a
+   do{a=steps.next()}while(!a.done&&performance.now()-before<12)
+   if(a.done){host.innerHTML=premiumSearchHTML(a.value,r);return}
+   host.textContent=a.value===4100?'Comprobando estabilidad por partido…':'Filtro rentable premium · '+a.value+' de 4,100 combinaciones'
+   setTimeout(tick,10)
+  }catch(e){host.textContent='No se pudo completar la búsqueda. Vuelve a ejecutar el backtesting.';console.error(e)}
+ }
+ setTimeout(tick,0)
+}
+
 function backtestPanel(b){
 const today=date(Date.now()),initial=date(Date.now()-29*86400000)
-$('detail').innerHTML='<section><em>BACKTESTING</em><p>Prueba las reglas actuales del bot con los partidos finalizados de las ligas elegidas, incluso si se jugaron antes de crearlo.</p><small>'+modelName(b.model)+' · '+timing(b)+' · Stake '+fmt(b.stake)+' '+esc(b.stake_unit)+'</small><form id=btForm><label>Casa de apuestas<select name=house id=btHouse><option value="">Mejor cuota disponible</option></select></label><small id=houseNote>Se usará la casa configurada en tu bot. Puedes seleccionar otra para comparar.</small><div class=btDates><label>Desde<input type=date name=first_day required max="'+today+'" value="'+initial+'"></label><label>Hasta<input type=date name=last_day required max="'+today+'" value="'+today+'"></label></div><button class=on>Ejecutar backtesting</button></form><p><small>Fechas de inicio del partido en Aguascalientes. Se cuenta la primera señal válida por partido y selección. No envía alertas ni modifica el historial.</small></p></section><div id=btReport aria-live=polite></div>'
+$('detail').innerHTML='<section><em>BACKTESTING</em><p>Prueba las reglas actuales del bot con los partidos finalizados de las ligas elegidas, incluso si se jugaron antes de crearlo.</p><small>'+modelName(b.model)+' · '+timing(b)+' · Stake '+fmt(b.stake)+' '+esc(b.stake_unit)+'</small><form id=btForm><label>Casa de apuestas<select name=house id=btHouse><option value="">Mejor cuota disponible</option></select></label><small id=houseNote>Se usará la casa configurada en tu bot. Puedes seleccionar otra para comparar.</small><div class=btDates><label>Desde<input type=date name=first_day required max="'+today+'" value="'+initial+'"></label><label>Hasta<input type=date name=last_day required max="'+today+'" value="'+today+'"></label></div><label style="margin:16px 0 4px;color:#efc671"><input type=checkbox id=btSearch '+(b.canCompare?'':'disabled')+'> '+(b.canCompare?'':'🔒 ')+'Filtro rentable premium</label><small>Prueba 4,100 combinaciones de muestra y yield por liga. Solo simulación, sin cambios en el bot.</small><button class=on>Ejecutar backtesting</button></form><p><small>Fechas de inicio del partido en Aguascalientes. Se cuenta la primera señal válida por partido y selección. No envía alertas ni modifica el historial.</small></p></section><div id=btReport aria-live=polite></div>'
 const form=$('btForm'),out=$('btReport'),houses=$('btHouse'),hint=$('houseNote')
 loadBookmakers(houses,b.bookmaker,items=>{
  if(!houses.isConnected)return
@@ -1671,7 +1775,9 @@ out.textContent='Evaluando partidos…'
 try{
 const result=await request('rest/v1/rpc/sc_backtest_prices',{target:b.id,...range,page_no:page})
 if(n!==seq||!out.isConnected)return
-out.innerHTML=backtestResults(result,page)
+const search=$('btSearch').checked&&result.premium_report&&result.total>0
+out.innerHTML=(search?'<section id="btSearchReport" role="status">Iniciando búsqueda…</section>':'')+backtestResults(result,page)
+if(search)launchPremiumSearch($('btSearchReport'),result,()=>seq===n)
 try{btAnalytics(result,b,settings)}catch(err){if($('btAnalytics'))$('btAnalytics').textContent='No se pudo calcular el análisis ampliado.';console.error(err)}
 bindExperiments(result,b,range)
 if($('btPrev'))$('btPrev').onclick=()=>run(page-1,range)
