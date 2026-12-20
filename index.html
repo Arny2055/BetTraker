@@ -191,17 +191,21 @@ body:has(#scores) header{margin:8px 0 14px}
 #scores .matchWatchDetails>summary{padding:12px;color:#f4ce59;font-size:13px}
 #scores .matchWatchDetails .watchBox{margin:0}
 @media(max-width:375px){.matchStatsResult{font-size:26px}.matchStatsBody{padding:9px 9px 12px}.matchStatsTeam{font-size:12px}.matchStatsValues{font-size:12px}.matchStatsValues strong{font-size:13px}}
-#btAnalytics .btPanel{border-top:1px solid #273b50;padding:10px 0;margin-top:8px}
-#btAnalytics summary{display:list-item;cursor:pointer;line-height:1.55;padding:5px 0;font-weight:650;overflow-wrap:anywhere}
-#btAnalytics .btAxis{display:flex;justify-content:space-between;gap:10px;margin:9px 0;font-size:13px;font-variant-numeric:tabular-nums}
-#btAnalytics .btAxis b{text-align:right}
-#btAnalytics .btScroll{overflow-x:auto;margin:12px 0}
-#btAnalytics table{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}
-#btAnalytics td,#btAnalytics th{padding:9px 5px;text-align:right;white-space:nowrap;border-bottom:1px solid #26384a}
-#btAnalytics th{color:#a5c0d5}
-#btAnalytics td:first-child,#btAnalytics th:first-child{text-align:left}
-#btAnalytics .btPanel .btPanel{padding:6px 0;font-size:13px}
-#btAnalytics svg{display:block;max-height:245px}
+:is(#btAnalytics,#btExperiments) .btPanel{border-top:1px solid #273b50;padding:10px 0;margin-top:8px}
+:is(#btAnalytics,#btExperiments) summary{display:list-item;cursor:pointer;line-height:1.55;padding:5px 0;font-weight:650;overflow-wrap:anywhere}
+:is(#btAnalytics,#btExperiments) .btAxis{display:flex;justify-content:space-between;gap:10px;margin:9px 0;font-size:13px;font-variant-numeric:tabular-nums}
+:is(#btAnalytics,#btExperiments) .btAxis b{text-align:right}
+:is(#btAnalytics,#btExperiments) .btScroll{overflow-x:auto;margin:12px 0}
+:is(#btAnalytics,#btExperiments) table{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}
+:is(#btAnalytics,#btExperiments) td,:is(#btAnalytics,#btExperiments) th{padding:9px 5px;text-align:right;white-space:nowrap;border-bottom:1px solid #26384a}
+:is(#btAnalytics,#btExperiments) th{color:#a5c0d5}
+:is(#btAnalytics,#btExperiments) td:first-child,:is(#btAnalytics,#btExperiments) th:first-child{text-align:left}
+:is(#btAnalytics,#btExperiments) .btPanel .btPanel{padding:6px 0;font-size:13px}
+:is(#btAnalytics,#btExperiments) svg{display:block;max-height:245px}
+#btExperiments button{margin:12px 0}#btExperiments button[hidden]{display:none}
+#btExperiments .mcBars{display:flex;align-items:end;gap:3px;height:105px;border-bottom:1px solid #64839c}
+#btExperiments .mcBars span{flex:1;background:#4cdcca;border-radius:3px 3px 0 0}
+#btExperiments .btPanel:first-child{border-top:0;margin:0}
 </style>
 <header><strong>BET<b>AGS</b>　<em>SCANNER</em></strong><button id=account>Entrar</button></header>
 <nav hidden id=tabs style="display:none"><button id=games>Partidos</button><button id=bots>Bots</button><button id=refresh>Actualizar</button></nav><p role=status id=msg></p><main id=app></main><footer>Hora de Aguascalientes · Simulación con stake fijo por bot · +18</footer>
@@ -1506,16 +1510,107 @@ function btAnalytics(r,b,settings){
  simulate()
 }
 
+function sixReport(report){
+ const rows=report.rows
+ if(rows.length!==6||rows.some(x=>x.samples!==rows[0].samples))throw Error('La muestra común está incompleta.')
+ if(!report.matches)return '<p>Sin capturas comunes para los seis modelos. Prueba otro periodo o casa.</p>'
+ const names=['Geométrico','Fuerzas','Maher','Dixon-Coles','Conway-Maxwell','Consensus']
+ const label=x=>esc(names[[geoModel,forceModel,maherModel,dixonModel,cmpModel,consensusModel].indexOf(x.model)]||modelName(x.model))
+ return '<h4>'+report.matches+' de '+report.available+' partidos con muestra común</h4><small>'+rows[0].samples+' selecciones por modelo. Se compara la primera captura común por partido y selección con la misma hora, casa y cuota, antes de filtrar por probabilidad y EV.</small>'+
+ btTable(['Modelo','Brier','Log loss'],rows.map(x=>[label(x),Number(x.brier).toFixed(4),Number(x.logloss).toFixed(4)]))+
+ '<small>Menor puntuación indica menor error en esta muestra.</small><h4>Resultado con las reglas del bot</h4>'+
+ btTable(['Modelo','Picks','Acierto','Profit ('+esc(report.unit)+')','Yield'],rows.map(x=>[label(x),x.picks,x.picks?fmt(100*x.wins/x.picks)+'%':'—',x.picks?signed(+x.profit):'—',x.picks?signed(+x.yield_pct)+'%':'—']))+
+ '<small>Primera señal válida de cada modelo entre las capturas comunes. Stake '+fmt(report.stake)+' '+esc(report.unit)+'. El histórico compartido puede ser más corto que el del bot. Las muestras pequeñas pueden cambiar mucho con un solo partido.</small>'
+}
+function mcBlocks(series,stake){
+ const sums=new Map()
+ for(const [id,,,profit] of series)sums.set(id,(sums.get(id)||0)+Number(profit)*stake)
+ return [...sums.values()]
+}
+function mcEngine(blocks){
+ let seed=0x051a9e
+ const profits=[],drawdowns=[],streaks=[]
+ let negative=0
+ function run(n){
+  for(let i=0;i<n;i++){
+   let net=0,peak=0,dd=0,losing=0,longest=0
+   for(let j=0;j<blocks.length;j++){
+    seed=(seed+0x6D2B79F5)|0
+    let t=Math.imul(seed^(seed>>>15),1|seed)
+    t^=t+Math.imul(t^(t>>>7),61|t)
+    const v=blocks[Math.floor(((t^(t>>>14))>>>0)/4294967296*blocks.length)]
+    net+=v;peak=Math.max(peak,net);dd=Math.max(dd,peak-net)
+    losing=v< -1e-9?losing+1:0;longest=Math.max(longest,losing)
+   }
+   if(net< -1e-9)negative++
+   profits.push(net);drawdowns.push(dd);streaks.push(longest)
+  }
+ }
+ function result(){
+  const percentiles=a=>{
+   a.sort((x,y)=>x-y)
+   return [.025,.5,.975].map(p=>a[Math.floor(p*(a.length-1))])
+  }
+  return {n:profits.length,lossRate:100*negative/profits.length,profit:percentiles(profits),dd:percentiles(drawdowns),streak:percentiles(streaks),profits}
+ }
+ return {run,result}
+}
+function mcReport(res,count,unit){
+ const a=res.profits,lo=a[0],hi=a[a.length-1]
+ const bins=Array(16).fill(0)
+ for(const v of a)bins[Math.min(15,Math.floor((v-lo)/(hi-lo||1)*16))]++
+ const high=Math.max(...bins)
+ const chart=hi>lo?'<div class="mcBars" role="img" aria-label="Distribución de resultados simulados de '+fmt(lo)+' a '+fmt(hi)+'">'+bins.map((v,i)=>'<span title="'+fmt(lo+(hi-lo)*i/16)+' a '+fmt(lo+(hi-lo)*(i+1)/16)+' · '+v+' simulaciones" style="height:'+100*v/high+'%"></span>').join('')+'</div><div class="btAxis"><small>'+fmt(lo)+'</small><small>Profit ('+unit+')</small><small>'+fmt(hi)+'</small></div>':'<p>Todos los escenarios tienen el mismo resultado.</p>'
+ return '<h4>'+fmt(res.lossRate)+'% de escenarios terminaron en pérdida</h4>'+chart+
+ btTable(['Métrica','P2.5','Mediana','P97.5'],[['Profit ('+unit+')',...res.profit.map(signed)],['Caída máx. ('+unit+')',...res.dd.map(fmt)],['Racha negativa',...res.streak]])+
+ '<small>Los extremos delimitan el 95% central simulado. Caída y racha se miden al cierre de cada partido. Se agrupan sus picks para conservar su relación. Se asume independencia entre partidos y se usa una semilla fija para repetir la prueba. Los escenarios describen la muestra, sin garantizar resultados futuros.</small>'+
+ (count<30?'<p>Solo '+count+' partidos distintos. Interpreta con cautela los extremos de la distribución.</p>':'')
+}
+function bindExperiments(r,b,range){
+ const host=$('btExperiments')
+ if(!host)return
+ if(!r.premium_report){host.innerHTML='<small>🔒 Premium · Comparador de modelos y Monte Carlo</small>';return}
+ const blocks=mcBlocks(r.series||[],+r.stake)
+ host.innerHTML='<details class="btPanel"><summary>Comparar seis modelos</summary><p>Se usarán las fechas, la casa y las reglas del backtesting actual.</p><button type="button" id="compareRun">Comparar modelos</button><div id="compareOutput" role="status"></div></details>'+
+ '<details class="btPanel"><summary>Monte Carlo · 10,000 escenarios</summary><p>'+esc(modelName(r.model))+' · '+blocks.length+' partidos · '+r.total+' picks</p><small>Cada escenario vuelve a elegir '+blocks.length+' partidos con reemplazo entre las señales del modelo original, antes del filtro de ligas.</small>'+
+ (blocks.length<2?'<p>Se necesitan al menos dos partidos con picks.</p>':'<button type="button" id="mcRun">Simular escenarios</button><div id="mcOutput" role="status"></div>')+'</details>'
+ const compare=$('compareRun'),view=$('compareOutput')
+ compare.onclick=async()=>{
+  compare.disabled=true;view.textContent='Buscando capturas comunes…'
+  try{
+   const data=await request('rest/v1/rpc/sc_compare_six',{target:b.id,...range})
+   if(view.isConnected){view.innerHTML=sixReport(data);compare.hidden=true}
+  }catch(e){view.textContent=e.message;compare.disabled=false}
+ }
+ const start=$('mcRun'),out=$('mcOutput')
+ if(!start)return
+ start.onclick=()=>{
+  start.disabled=true
+  const engine=mcEngine(blocks)
+  let done=0
+  function tick(){
+   if(!out.isConnected)return
+   const n=Math.min(10000-done,Math.max(1,Math.min(1000,Math.floor(100000/blocks.length))))
+   engine.run(n);done+=n
+   if(done<10000){out.textContent='Simulando… '+Math.floor(done/100)+'%';setTimeout(tick,0);return}
+   out.innerHTML=mcReport(engine.result(),blocks.length,esc(r.unit))
+   start.hidden=true
+  }
+  tick()
+ }
+}
+
 function backtestResults(r,page){
 const unit=esc(r.unit),start=r.archive_start?date(r.archive_start)+' · '+time(r.archive_start):'Sin registros'
 const coverage='<section><em>COBERTURA</em><p>'+modelName(r.model)+' · '+esc(r.house||'Mejor cuota disponible')+'</p><h3>'+r.covered+' de '+r.finished+' partidos finalizados</h3><p>Con al menos una cuota y probabilidad evaluables para este horario y mercado. La cobertura de horarios puede ser parcial.</p><small>Inicio del archivo seleccionado · '+start+'</small></section>'
 const info=backtestSelectionSummary(r)
-if(!r.total)return info+coverage+'<section>'+(r.covered?'Ninguna selección cumplió todos los filtros.':'Aún no hay partidos finalizados con datos compatibles en este periodo.')+'</section>'
+const experiments='<section id="btExperiments"></section>'
+if(!r.total)return experiments+info+coverage+'<section>'+(r.covered?'Ninguna selección cumplió todos los filtros.':'Aún no hay partidos finalizados con datos compatibles en este periodo.')+'</section>'
 const card=x=>'<article><small>'+date(x.kick)+' · '+time(x.kick)+'</small><h3>'+esc(x.home)+' '+x.hg+' – '+x.ag+' '+esc(x.away)+'</h3><b>'+labels[x.market]+' @ '+fmt(x.price)+'</b> · '+esc(x.book)+'<p>Probabilidad '+fmt(x.prob*100)+'% · EV '+signed(x.ev)+'%<br>Resultado '+signed(x.profit*r.stake)+' '+unit+(x.clv==null?'<br>Sin cierre de esta casa':'<br>Cierre @ '+fmt(x.close_price)+' · CLV '+signed(x.clv)+'%')+'</p><small>Señal simulada · '+date(x.observed)+' a las '+time(x.observed)+(x.slot?' · '+(x.slot/60)+' h antes':'')+'<br>Cuota capturada · '+date(x.seen)+' '+time(x.seen)+'</small>'+movementCard(x)+'</article>'
 const groups=new Map()
 for(const x of r.rows){if(!groups.has(x.market))groups.set(x.market,[]);groups.get(x.market).push(x)}
 const cards=[...groups].sort(([a],[b])=>markets.indexOf(a)-markets.indexOf(b)).map(([m,rows],i)=>'<details class="league"'+(i===0?' open':'')+'><summary><strong>'+esc(labels[m]||m)+'<small>'+rows.length+' señales en esta página</small></strong></summary>'+rows.map(card).join('')+'</details>').join('')
-return '<div id="btAnalytics"></div>'+info+coverage+'<h3>Señales simuladas por selección</h3>'+cards+(r.total>50?'<div class=row><button id=btPrev '+(page?'':'disabled')+'>Anterior</button><small>Página '+(page+1)+' de '+Math.ceil(r.total/50)+'</small><button id=btNext '+((page+1)*50>=r.total?'disabled':'')+'>Siguiente</button></div>':'')
+return '<div id="btAnalytics"></div>'+experiments+info+coverage+'<h3>Señales simuladas por selección</h3>'+cards+(r.total>50?'<div class=row><button id=btPrev '+(page?'':'disabled')+'>Anterior</button><small>Página '+(page+1)+' de '+Math.ceil(r.total/50)+'</small><button id=btNext '+((page+1)*50>=r.total?'disabled':'')+'>Siguiente</button></div>':'')
 }
 function backtestPanel(b){
 const today=date(Date.now()),initial=date(Date.now()-29*86400000)
@@ -1536,6 +1631,7 @@ const result=await request('rest/v1/rpc/sc_backtest_prices',{target:b.id,...rang
 if(n!==seq||!out.isConnected)return
 out.innerHTML=backtestResults(result,page)
 try{btAnalytics(result,b,settings)}catch(err){if($('btAnalytics'))$('btAnalytics').textContent='No se pudo calcular el análisis ampliado.';console.error(err)}
+bindExperiments(result,b,range)
 if($('btPrev'))$('btPrev').onclick=()=>run(page-1,range)
 if($('btNext'))$('btNext').onclick=()=>run(page+1,range)
 out.scrollIntoView({block:'start'})
