@@ -1888,6 +1888,31 @@ await render('bots')
 if(tab==='bots')$('msg').textContent='Bot eliminado. El historial se conservó en Supabase.'
 }catch(e){btn.disabled=false;btn.textContent='Eliminar bot';error(e)}
 }
+function liveResearchPanel(v){
+ const panel=document.createElement('details')
+ panel.className='league'
+ panel.innerHTML='<summary><strong>Laboratorio en vivo<small>Dixon–Robinson · En validación</small></strong></summary><section><p>Investigación privada · Sin señales ni apuestas activas</p><div data-status><small>Abre para consultar el progreso.</small></div></section>'
+ const body=panel.querySelector('[data-status]')
+ let loaded=false,busy=false
+ panel.addEventListener('toggle',async()=>{
+  if(!panel.open||loaded||busy)return
+  busy=true;body.textContent='Consultando validación…'
+  try{
+   const x=await request('rest/v1/rpc/sc_live_research_status',{})
+   if(v!==version||!panel.isConnected)return
+   const f=n=>Number.isFinite(Number(n))&&n!=null?Number(n).toFixed(4):'—'
+   const n=v=>Number.isFinite(Number(v))?String(Number(v)):'—'
+   const metrics=['HT','FT'].map(k=>{
+    const m=x.validation?.[k]
+    return '<section><h3>'+(k==='HT'?'Gol antes del descanso':'Un gol más antes del final')+'</h3><small>Brier (menor es mejor) · '+n(m?.games)+' partidos de prueba</small><p>Dinámico: '+f(m?.p?.brier)+' · Solo tiempo: '+f(m?.q?.brier)+' · Residual: '+f(m?.base?.brier)+'</p></section>'
+   }).join('')
+   body.innerHTML='<small>'+n(x.sample)+' partidos válidos · '+n(x.leagues)+' ligas · '+n(x.invalid)+' excluidos</small>'+metrics+'<p>Capturas en vivo: '+n(x.live_captures)+' · Consultas de las últimas 24 h: '+n(x.recent_calls)+'/'+n(x.limit)+'</p><small>Sin rentabilidad validada. Las capturas se almacenan por separado y no generan señales.</small>'
+   loaded=true
+  }catch(e){if(panel.isConnected)body.textContent='No se pudo consultar. Cierra y abre para reintentar.'}
+  finally{busy=false}
+ })
+ return panel
+}
 async function botList(v){
 if(!session)return accountPage()
 const [bs,capacity]=await Promise.all([api('bots?order=name'),request('rest/v1/rpc/sc_capacity',{})])
@@ -1906,9 +1931,11 @@ $('add').disabled=full
 if(full)$('add').textContent='Límite alcanzado'
 else $('add').onclick=()=>edit({},allowMultiple,allowConsensus,capacity.manage_accounts===true)
 const cards=[]
+const researchCard=capacity.manage_accounts===true?liveResearchPanel(v):null
 function sortCards(){
 const rank=b=>!b.active?2:b.telegram_muted?1:0
 for(const card of [...cards].sort((a,b)=>rank(a.bot)-rank(b.bot)))app.append(card.node)
+if(researchCard)app.append(researchCard)
 }
 for(let b of bs){
 let ps=all.filter(x=>x.bot===b.id),el=document.createElement('article'),needsSelection=!allowMultiple&&b.markets.length!==1
