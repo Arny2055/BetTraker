@@ -15,8 +15,8 @@ function clientConfig(){
  if(bucket!=='betags-historicos'||!/^https:\/\/[a-f0-9]{32}\.r2\.cloudflarestorage\.com$/.test(endpoint)||!env('R2_ACCESS_KEY_ID')||!env('R2_SECRET_ACCESS_KEY'))throw Error('config')
  return {base:endpoint+'/'+bucket+'/',client:new AwsClient({accessKeyId:env('R2_ACCESS_KEY_ID'),secretAccessKey:env('R2_SECRET_ACCESS_KEY'),region:'auto',service:'s3',retries:1})}
 }
-async function restore(hour:string,probe=false){
- const [r]=await db`select hour_utc,object_path,row_count,raw_bytes,gzip_bytes,sha256 from scanner.r2_registry where hour_utc=${hour}::timestamptz and packed_at is not null and (${probe} or evicted_at is not null)`
+async function restore(hour:string,probe=false,evict=false){
+ const [r]=await db`select hour_utc,object_path,row_count,raw_bytes,gzip_bytes,sha256 from scanner.r2_registry where hour_utc=${hour}::timestamptz and packed_at is not null and (${probe} or ${evict} or evicted_at is not null)`
  if(!r)return 0
  if(!/^market\/v1\/\d{4}-\d{2}-\d{2}T\d{2}-[a-f0-9]{64}\.json\.gz$/.test(r.object_path)||!r.object_path.endsWith(r.sha256+'.json.gz'))throw Error('manifest_path')
  const {client,base}=clientConfig()
@@ -27,7 +27,7 @@ async function restore(hour:string,probe=false){
  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw)),x=>x.toString(16).padStart(2,'0')).join('')
  if(digest!==r.sha256)throw Error('sha256')
  const payload=new TextDecoder('utf-8',{fatal:true}).decode(raw)
- const [result]=await db`select scanner.r2_restore_market(${hour}::timestamptz,${payload},${probe}) n`
+ const [result]=evict?await db`select scanner.r2_evict_verified(${hour}::timestamptz,${payload}) n`:await db`select scanner.r2_restore_market(${hour}::timestamptz,${payload},${probe}) n`
  return Number(result.n)
 }
 async function getPlan(req:Request,args:Record<string,string>){
@@ -40,13 +40,23 @@ async function getPlan(req:Request,args:Record<string,string>){
 Deno.serve(async req=>{
  if(req.method==='OPTIONS')return new Response(null,{status:204,headers:cors})
  if(req.method!=='POST')return json({message:'Método no permitido.'},405)
- let stage='request'
+ let stage='request',maintenanceAuthorized=false
  try{
   const body=await req.json()
-  if(body?.mode==='probe'){
+  if(body?.mode==='probe'||body?.mode==='maintenance'){
    stage='probe_auth'
    const token=req.headers.get('x-worker')||''
    if(token.length!==72||!(await db`select 1 from vault.decrypted_secrets where name='betags_r2_worker_v1' and decrypted_secret=${token}`).length)return json({message:'Acceso denegado.'},403)
+   if(body.mode==='maintenance'){
+    maintenanceAuthorized=true
+    stage='maintenance'
+    await db`update scanner.r2_maintenance_health set last_attempt=now() where singleton`
+    const candidates=await db`select hour_utc from scanner.r2_registry where packed_at is not null and evicted_at is null and last_kick<now()-interval '30 days' and coalesce(cache_until,'-infinity'::timestamptz)<now() order by hour_utc limit 4`
+    let evictedRows=0;const start=Date.now()
+    for(const row of candidates){if(Date.now()-start>65000)break;evictedRows+=await restore(row.hour_utc.toISOString(),false,true)}
+    await db`update scanner.r2_maintenance_health set last_success=now(),last_error=null,evicted_rows=evicted_rows+${evictedRows},successful_runs=successful_runs+1 where singleton`
+    return json({verified:true,evictedRows,candidates:candidates.length})
+   }
    const [row]=await db`select hour_utc from scanner.r2_registry where packed_at is not null and evicted_at is null order by hour_utc limit 1`
    if(!row)return json({message:'Todavía no hay bloques archivados.'},409)
    stage='probe_restore'
@@ -62,7 +72,8 @@ Deno.serve(async req=>{
   stage='restore'
   let restored=0
   // Sequential bounded batches keep memory and R2 request rate controlled.
-  for(const hour of plan.body.hours.slice(0,8))restored+=await restore(String(hour))
+  const started=Date.now()
+  for(const hour of plan.body.hours.slice(0,8)){if(Date.now()-started>85000)break;restored+=await restore(String(hour))}
   stage='recheck'
   const next=await getPlan(req,args)
   if(next.status!==200)return json(next.body,next.status)
@@ -71,6 +82,7 @@ Deno.serve(async req=>{
   const code=(e instanceof Error?e.message:'')
   // Never log credentials, object contents, or database error detail.
   console.warn('BETAGS archive recovery failed',stage)
+  if(maintenanceAuthorized)try{await db`update scanner.r2_maintenance_health set last_failure=now(),last_error=${stage} where singleton`}catch{}
   return json({message:code.includes('capacity guard')?'El histórico supera el espacio temporal disponible. Reduce el rango de fechas.':'No se pudo recuperar el histórico completo de Cloudflare. No se calculará un resultado parcial.',stage},503)
  }
 })
