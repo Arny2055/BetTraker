@@ -309,6 +309,30 @@ body:has(#tabs #bots.on):not(:has(#scores)) header{margin:8px 0 14px}
 #leagueSelector #leagueSelectionCount{color:#b7d9df;font-size:13px}
 #leagueSelector #leagueChoices{max-height:58vh;overflow:auto}
 #leagueSelector #leagueChoices .grid{grid-template-columns:repeat(auto-fit,minmax(135px,1fr))}
+
+/* Match odds: preserve narrow viewport columns and source status without inline fragments. */
+.preQuoteKick,.preQuoteNext,.preQuoteNote{display:block;line-height:1.5}
+.preQuoteNext{margin-top:4px}
+#scores .preQuoteTable{width:100%;table-layout:fixed;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+#scores .preQuoteTable col:nth-child(1){width:25%}
+#scores .preQuoteTable col:nth-child(2){width:18%}
+#scores .preQuoteTable col:nth-child(3){width:36%}
+#scores .preQuoteTable col:nth-child(4){width:21%}
+#scores .preQuoteTable th,#scores .preQuoteTable td{padding:9px 3px;vertical-align:middle;overflow-wrap:anywhere}
+#scores .preQuoteTable th:first-child,#scores .preQuoteTable td:first-child{padding-left:0;text-align:left}
+#scores .preQuoteTable th:last-child,#scores .preQuoteTable td:last-child{padding-right:0;text-align:right}
+#scores .preQuoteTable td small{display:block;font-size:10px;line-height:1.45;overflow-wrap:anywhere}
+#scores .preQuoteTable .preQuoteEv{font-weight:700;white-space:nowrap}
+#scores .preQuoteTable .preQuoteEv.pos{color:#59f3c2}
+#scores .preQuoteTable .preQuoteEv.neg{color:#ff9e92}
+#scores .preQuoteTable .preQuoteSource{margin-top:3px}
+#scores .preQuotePanel{margin-top:12px;padding:12px}
+.preQuoteMeta{display:grid;gap:7px;padding:2px 0}
+.preQuoteMeta>strong{display:block;font-size:13px;line-height:1.45}
+#scores .preQuoteMeta>small{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:3px 9px;font-size:12px;line-height:1.4}
+.preQuoteMeta>small>b{font-weight:600;color:inherit;text-align:right}
+.preQuoteCoverage{margin:12px 0;font-size:13px}
+@media(max-width:380px){#scores .preQuoteTable{font-size:12px}#scores .preQuoteTable td small{font-size:9.5px}#scores .preQuoteTable th,#scores .preQuoteTable td{padding-left:2px;padding-right:2px}}
 </style>
 <header><strong>BET<b>AGS</b>　<em>SCANNER</em></strong><button id=account>Entrar</button></header>
 <nav hidden id=tabs style="display:none"><button id=games>Partidos</button><button id=bots>Bots</button><button id=refresh>Actualizar</button></nav><p role=status id=msg></p><main id=app></main><footer>Hora de Aguascalientes · Simulación con stake fijo por bot · +18</footer>
@@ -1330,7 +1354,7 @@ function nextOdds(kick,now=Date.now()){
  const start=Date.parse(kick)
  if(!(start>now))return ''
  const next=[2880,2520,2160,1800,1440,1080,720,360,180,60,5].map(m=>start-m*60000).find(t=>t>now)
- return '<small>'+(next?'Próxima captura programada · '+date(next)+' · '+time(next):'Ventana de cierre · 5 min')+' · Vigencia de 6 h</small>'
+ return '<small class=preQuoteNext>'+(next?'Próxima captura programada · '+date(next)+' · '+time(next):'Ventana de cierre · 5 min')+' · Vigencia de 6 h</small>'
 }
 function consensusInfo(weights){
  if(!weights)return 'Sin pesos disponibles'
@@ -1342,7 +1366,26 @@ function consensusInfo(weights){
 function preQuoteStatus(status){
  return ({fresh:'Fuente vigente',stale:'Fuente vencida · no genera alertas',unknown:'Fuente sin fecha válida · no genera alertas',unverified:'Captura anterior · fuente no verificada',missing:'Sin captura'})[status]||'No disponible'
 }
-function preQuoteTime(value){return value?date(value)+' · '+time(value):'—'}
+function preQuoteTime(value){return value&&Number.isFinite(Date.parse(value))?date(value)+' · '+time(value):'—'}
+function preQuoteEvText(raw){
+ if(raw==null||raw==='')return '—'
+ const value=Number(raw)
+ return Number.isFinite(value)?(value>0?'+':'')+fmt(value)+'%':'—'
+}
+function preQuoteEvClass(raw){
+ if(raw==null||raw===''||!Number.isFinite(Number(raw)))return ''
+ return Number(raw)<0?'neg':Number(raw)>0?'pos':''
+}
+function paintPreQuoteEv(cell,raw){
+ if(!cell)return
+ const color=preQuoteEvClass(raw)
+ cell.textContent=preQuoteEvText(raw)
+ cell.classList.toggle('pos',color==='pos')
+ cell.classList.toggle('neg',color==='neg')
+}
+function preQuoteRowStatus(status){
+ return ({fresh:'Fuente vigente',stale:'Fuente vencida',unknown:'Fuente sin fecha válida',unverified:'Fuente no verificada',missing:'Sin captura'})[status]||'No disponible'
+}
 function preQuoteQualityHtml(q){
  const list=markets.map(m=>{
   const x=q.markets?.[m]
@@ -1351,7 +1394,7 @@ function preQuoteQualityHtml(q){
   const movement=x.change_pct==null?'Sin cambio anterior registrado':fmt(x.previous_price)+' → '+fmt(x.quote_price)+' ('+signed(+x.change_pct)+'%) · '+esc(x.quote_book)+' · '+preQuoteTime(x.previous_capture)
   return '<div class=selectionStats><h4>'+esc(labels[m])+' · '+x.books+' casas</h4><p>Rango '+fmt(x.min_price)+' – '+fmt(x.max_price)+' · Mediana '+fmt(x.median_price)+'</p><p>Prob. mercado sin margen '+fair+' · Cuota justa '+(x.fair_prob>0?fmt(1/x.fair_prob):'—')+'</p><small>'+x.complete_books+' casas completas · Margen mediano '+margin+'</small><p>'+movement+'</p></div>'
  }).join('')
- return '<strong>'+esc(preQuoteStatus(q.status))+'</strong><small>Captura BETAGS: '+preQuoteTime(q.captured_at)+'</small><small>Actualización proveedor: '+preQuoteTime(q.provider_at)+'</small><p>'+q.bookmakers+' casas · '+q.markets_found+'/7 selecciones con cuota</p><details><summary>Comparación de casas y movimientos</summary>'+ (list||'<p>No hay cuotas disponibles en la última captura.</p>')+'<small>La probabilidad de mercado promedia las probabilidades sin margen de casas con el mercado completo. Es una referencia independiente; no cambia el modelo ni las reglas del bot. Los cambios se comparan con la última cuota distinta de la misma casa.</small></details>'
+ return '<div class=preQuoteMeta><strong>'+esc(preQuoteStatus(q.status))+'</strong><small><span>Captura BETAGS</span><b>'+preQuoteTime(q.captured_at)+'</b></small><small><span>Actualización proveedor</span><b>'+preQuoteTime(q.provider_at)+'</b></small></div><p class=preQuoteCoverage>'+q.bookmakers+' casas · '+q.markets_found+'/7 selecciones con cuota</p><details><summary>Comparación de casas y movimientos</summary>'+ (list||'<p>No hay cuotas disponibles en la última captura.</p>')+'<small>La probabilidad de mercado promedia las probabilidades sin margen de casas con el mercado completo. Es una referencia independiente; no cambia el modelo ni las reglas del bot. Los cambios se comparan con la última cuota distinta de la misma casa.</small></details>'
 }
 async function loadPreQuoteQuality(root,id){
  const el=root.querySelector('[data-pre-quality]')
@@ -1361,21 +1404,23 @@ async function loadPreQuoteQuality(root,id){
   const q=await request('rest/v1/rpc/sc_pre_quote_quality',{target:Number(id)})
   if(!el.isConnected)return
   el.dataset.state='ready';el.dataset.at=String(Date.now())
-  if(!q){el.textContent='Sin información de calidad disponible.';return}
+  if(!q){el.textContent='Sin información de calidad disponible.';root.querySelectorAll('td[data-pre-ev]').forEach(x=>paintPreQuoteEv(x,null));return}
   el.innerHTML=preQuoteQualityHtml(q)
   root.querySelectorAll('[data-pre-market]').forEach(row=>{
    const v=q.markets?.[row.dataset.preMarket],seen=row.dataset.preSeen
    if(!seen)return
-   const source=row.querySelector('[data-pre-source]'),ev=row.querySelector('[data-pre-ev]')
+   const source=row.querySelector('[data-pre-source]'),ev=row.querySelector('td[data-pre-ev]')
+   if(!source||!ev)return
    if(!v||Date.parse(v.quote_seen)!==Date.parse(seen)||Number(v.quote_price)!==Number(row.dataset.prePrice)||v.quote_book!==row.dataset.preBook){
-    source.textContent='Captura cambió · recarga el partido';ev.textContent='—';return
+    source.textContent='Captura cambió · recarga el partido';paintPreQuoteEv(ev,null);return
    }
-   source.textContent=preQuoteStatus(v.quote_status)+(v.quote_source?' · '+preQuoteTime(v.quote_source):'')
-   if(v.quote_status==='stale'||v.quote_status==='unknown')ev.textContent='—'
-   else if(Date.now()-Date.parse(seen)<21600000&&row.dataset.preEv!=='')ev.textContent=row.dataset.preEv
+   source.textContent=preQuoteRowStatus(v.quote_status)+(v.quote_source?' · '+preQuoteTime(v.quote_source):'')
+   const age=Date.now()-Date.parse(seen)
+   const usable=['fresh','unverified'].includes(v.quote_status)&&Number.isFinite(age)&&age>=0&&age<21600000
+   paintPreQuoteEv(ev,usable?row.dataset.preEv:null)
   })
  }catch{
-  if(el.isConnected){el.dataset.state='failed';delete el.dataset.at;el.textContent='No se pudo verificar la calidad de las cuotas. Vuelve a abrir el partido para actualizar.';root.querySelectorAll('td[data-pre-ev]').forEach(x=>x.textContent='—')}
+  if(el.isConnected){el.dataset.state='failed';delete el.dataset.at;el.textContent='No se pudo verificar la calidad de las cuotas. Vuelve a abrir el partido para actualizar.';root.querySelectorAll('td[data-pre-ev]').forEach(x=>paintPreQuoteEv(x,null))}
  }
 }
 function card(g,leagueOverride){
@@ -1384,14 +1429,15 @@ else if(boardModel===maherModel)g={...g,x:g.maher_home,y:g.maher_away,probs:g.ma
 else if(boardModel===dixonModel)g={...g,x:g.dixon_home,y:g.dixon_away,probs:g.dixon_probs,hn:g.dixon_home_n,an:g.dixon_away_n}
 else if(boardModel===consensusModel)g={...g,probs:g.consensus_probs}
 else if(boardModel===cmpModel)g={...g,x:g.cmp_home,y:g.cmp_away,probs:g.cmp_probs,hn:g.cmp_home_n,an:g.cmp_away_n}
-let league=leagueOverride||leagues.find(l=>l.id===g.lid),s='<article><em>'+esc(league?.country)+' · '+esc(league?.name)+'</em><h2>'+esc(g.home)+' '+(g.hg==null?'vs':g.hg+' – '+g.ag)+' '+esc(g.away)+'</h2><small>'+time(g.kick)+' · <span class=matchClock>'+esc(g.status==='NS'?'Pendiente':phaseLabel(g))+'</span>'+'</small>'
+let league=leagueOverride||leagues.find(l=>l.id===g.lid),s='<article><em>'+esc(league?.country)+' · '+esc(league?.name)+'</em><h2>'+esc(g.home)+' '+(g.hg==null?'vs':g.hg+' – '+g.ag)+' '+esc(g.away)+'</h2><small class=preQuoteKick>'+time(g.kick)+' · <span class=matchClock>'+esc(g.status==='NS'?'Pendiente':phaseLabel(g))+'</span>'+'</small>'
 if(g.status!=='NS')return s+'</article>'
 s+=nextOdds(g.kick)
-s+=(boardModel===consensusModel?(g.probs?consensusInfo(g.consensus_weights):'<p>Se necesitan los cinco modelos disponibles y actualizados.</p>'):'<p>'+(g.probs?(boardModel===cmpModel?'Goles esperados μ ':'λ ')+fmt(g.x)+' / '+fmt(g.y)+' · Muestra en casa y fuera '+g.hn+' / '+g.an+(boardModel===dixonModel&&g.dixon_rho!=null?' · ρ '+Number(g.dixon_rho).toFixed(3):'')+(boardModel===cmpModel&&g.cmp_nu!=null?' · ν '+Number(g.cmp_nu).toFixed(3):''):'Sin muestra completa o inicio pendiente de confirmar')+'</p>')+'<table><tr><th>Selección</th><th>Prob.</th><th>Cuota · Casa</th><th>EV</th></tr>'
-for(let m of markets){let p=g.probs?.[m],q=g.prices?.[m],old=q&&Date.now()-Date.parse(q[2])>=21600000
-const value=q&&!old&&p!=null?signed((p*q[0]-1)*100)+'%':''
-s+='<tr data-pre-market="'+m+'" data-pre-seen="'+esc(q?.[2]||'')+'" data-pre-price="'+esc(q?.[0]??'')+'" data-pre-book="'+esc(q?.[1]||'')+'" data-pre-ev="'+esc(value)+'"><td>'+labels[m]+'</td><td>'+(p==null?'—':fmt(p*100)+'%')+'</td><td>'+(q?fmt(q[0])+'<small>'+esc(q[1])+' · Captura '+time(q[2])+(old?' · vencida':'')+'</small>'+(session?'<small data-pre-source>Verificando fuente…</small>':''):'—')+'</td><td data-pre-ev>'+(session?'—':value||'—')+'</td></tr>'}
-return s+'</table><small>— Dato no disponible · Mejor cuota por selección</small>'+(session?'<section class=marketGroup style="margin-top:12px"><h3>Calidad de cuotas prepartido</h3><div data-pre-quality><small>Consultando capturas…</small></div></section>':'<small>Inicia sesión para verificar la fuente y comparar casas.</small>')+'</article>'}
+s+=(boardModel===consensusModel?(g.probs?consensusInfo(g.consensus_weights):'<p>Se necesitan los cinco modelos disponibles y actualizados.</p>'):'<p>'+(g.probs?(boardModel===cmpModel?'Goles esperados μ ':'λ ')+fmt(g.x)+' / '+fmt(g.y)+' · Muestra en casa y fuera '+g.hn+' / '+g.an+(boardModel===dixonModel&&g.dixon_rho!=null?' · ρ '+Number(g.dixon_rho).toFixed(3):'')+(boardModel===cmpModel&&g.cmp_nu!=null?' · ν '+Number(g.cmp_nu).toFixed(3):''):'Sin muestra completa o inicio pendiente de confirmar')+'</p>')+'<table class=preQuoteTable><colgroup><col><col><col><col></colgroup><tr><th>Selección</th><th>Prob.</th><th>Cuota · Casa</th><th>EV</th></tr>'
+for(let m of markets){let p=g.probs?.[m],q=g.prices?.[m],age=q?Date.now()-Date.parse(q[2]):NaN,old=q&&(!Number.isFinite(age)||age<0||age>=21600000)
+const value=q&&!old&&p!=null&&Number.isFinite(Number(p))&&Number.isFinite(Number(q[0]))?(p*q[0]-1)*100:''
+const visible=session?'':value
+s+='<tr data-pre-market="'+m+'" data-pre-seen="'+esc(q?.[2]||'')+'" data-pre-price="'+esc(q?.[0]??'')+'" data-pre-book="'+esc(q?.[1]||'')+'" data-pre-ev="'+esc(value)+'"><td>'+labels[m]+'</td><td>'+(p==null?'—':fmt(p*100)+'%')+'</td><td>'+(q?fmt(q[0])+'<small>'+esc(q[1])+' · Captura '+(Number.isFinite(age)?time(q[2]):'—')+(old?' · vencida':'')+'</small>'+(session?'<small class=preQuoteSource data-pre-source>Verificando fuente…</small>':''):'—')+'</td><td class="preQuoteEv '+preQuoteEvClass(visible)+'" data-pre-ev>'+preQuoteEvText(visible)+'</td></tr>'}
+return s+'</table><small class=preQuoteNote>— Dato no disponible · Mejor cuota por selección</small>'+(session?'<section class="marketGroup preQuotePanel"><h3>Calidad de cuotas prepartido</h3><div data-pre-quality><small>Consultando capturas…</small></div></section>':'<small>Inicia sesión para verificar la fuente y comparar casas.</small>')+'</article>'}
 function validClose(x){
 return !['rescheduled','postponed'].includes(x.eval_state) && x.book===x.close_book && x.clv_pct!=null && x.profit!==0 && Date.parse(x.close_kick)===Date.parse(x.sc_games.kick) && !['CANC','ABD','AWD','WO'].includes(x.sc_games.status)
 }
