@@ -292,6 +292,17 @@ body:has(#tabs #bots.on):not(:has(#scores)) header{margin:8px 0 14px}
 :where(body:has(#tabs #bots.on):not(:has(#scores))) #app .neg{color:#ff9e92}
 :where(body:has(#tabs #bots.on):not(:has(#scores))) #app .pos{color:#59f3c2}
 :where(body:has(#tabs #bots.on):not(:has(#scores))) #app .league [data-bots]>article>details>summary{overflow-wrap:anywhere}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #totals .profitEvolution{margin:12px 0 1px;padding:12px 10px 10px;background:#0c2531;border:1px solid #254751;border-radius:10px;min-width:0}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #totals .profitChartHeader{display:flex;align-items:center;justify-content:space-between;gap:5px 10px;flex-wrap:wrap}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #totals .profitChartHeader strong{font-size:14px;color:#eaf4f8}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #totals .profitChartHeader small{font-size:11px;color:#a9bac7}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #totals .profitChart{display:block;width:100%;height:auto;max-height:220px;margin:8px auto 2px;overflow:visible}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #totals .profitChart text{fill:#a9bac7;font:14px system-ui;font-variant-numeric:tabular-nums}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #totals .profitRisk{padding:0;margin:10px 0 0;background:#071924;border:1px solid #294753;border-radius:8px;overflow:hidden}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #totals .profitRisk>summary{padding:10px;min-height:44px;font-size:12px;color:#dce7ed;gap:4px 8px}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #totals .profitRisk>div{padding:0 9px 9px}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #totals .profitRisk .profitChart{max-height:160px}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #totals .profitChartCaption{display:block;margin-top:5px;font-size:11px;color:#a9bac7}
 </style>
 <header><strong>BET<b>AGS</b>　<em>SCANNER</em></strong><button id=account>Entrar</button></header>
 <nav hidden id=tabs style="display:none"><button id=games>Partidos</button><button id=bots>Bots</button><button id=refresh>Actualizar</button></nav><p role=status id=msg></p><main id=app></main><footer>Hora de Aguascalientes · Simulación con stake fijo por bot · +18</footer>
@@ -1363,11 +1374,87 @@ function selectionMetrics(ps,stake,unit){
  '<p>'+s.n+' liquidadas · '+s.wins+' ganadas · '+s.losses+' perdidas</p>'+
  '<p>'+s.pending+' pendientes · '+s.voided+' anuladas</p>'+((s.postponed||s.rescheduled)?'<p>'+s.postponed+' aplazadas · '+s.rescheduled+' reprogramadas · Fuera de evaluación</p>':'')+'<p>'+clvLine(ps)+'</p>'
 }
-function marketBreakdown(b,ps,stake=b.stake,unit=b.stake_unit,includeTotals=true){
+// Build the curve and end-of-day drawdown from the same settled picks and fixed stake as stats().
+function profitEvolutionData(ps,stake){
+ const settled=ps.filter(p=>!['rescheduled','postponed'].includes(p.eval_state)&&p.profit!=null&&Number(p.profit)!==0)
+ const days=new Map()
+ let invalid=0
+ for(const p of settled){
+  const timestamp=p.entry_kick||p.sc_games?.kick
+  const value=Number(p.profit)
+  if(!timestamp||!Number.isFinite(Date.parse(timestamp))||!Number.isFinite(value)){invalid++;continue}
+  const day=date(timestamp)
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(day)){invalid++;continue}
+  days.set(day,(days.get(day)||0)+value)
+ }
+ if(!settled.length||invalid)return {count:settled.length,invalid,points:[]}
+ const sorted=[...days.keys()].sort(),first=sorted[0],last=sorted[sorted.length-1]
+ const dayMs=day=>Date.parse(day+'T00:00:00Z'),prior=dayMs(first)-86400000
+ let net=0,peak=0,maxDrawdown=0
+ const points=[{x:prior,y:0,dd:0}]
+ sorted.forEach((d,i)=>{
+  net+=days.get(d)
+  // Use precisely the same total as the headline for the last point (floating-point summation order).
+  const y=i===sorted.length-1?stats(ps,stake).profit:net*stake
+  peak=Math.max(peak,y)
+  const dd=Math.max(0,peak-y)
+  maxDrawdown=Math.max(maxDrawdown,dd)
+  points.push({x:dayMs(d),y,dd:-dd})
+ })
+ return {count:settled.length,invalid:0,first,last,points,maxDrawdown}
+}
+function profitChartSvg(curve,unit,risk=false){
+ const W=340,H=risk?115:160,L=47,R=W-9,T=10,B=H-23
+ const values=curve.points.map(p=>risk?p.dd:p.y)
+ let lo=values.reduce((m,v)=>Math.min(m,v),0),hi=values.reduce((m,v)=>Math.max(m,v),0)
+ if(lo===hi){if(risk)lo=-1;else hi=1}
+ const span=hi-lo,raw=span/3,power=10**Math.floor(Math.log10(raw))
+ const step=[1,2,2.5,5,10].map(n=>n*power).find(n=>n>=raw)||raw
+ lo=Math.floor(lo/step+1e-10)*step;hi=Math.ceil(hi/step-1e-10)*step
+ if(lo===hi)hi=lo+step
+ const x0=curve.points[0].x,x1=curve.points[curve.points.length-1].x
+ const x=p=>L+(R-L)*(p.x-x0)/(x1-x0)
+ const y=v=>T+(B-T)*(hi-v)/(hi-lo)
+ const fix=v=>Number(v.toFixed(2))
+ const axis=v=>{
+  if(Math.abs(v)<step/100)return '0'
+  if(Math.abs(v)>=1000000000000)return v.toExponential(0)
+  if(Math.abs(v)>=1000000000)return Number((v/1000000000).toFixed(1))+'G'
+  if(Math.abs(v)>=1000000)return Number((v/1000000).toFixed(1))+'M'
+  if(Math.abs(v)>=1000)return (v/1000).toFixed(1)+'k'
+  if(Math.abs(v)<.01)return v.toExponential(1)
+  return Number(v.toFixed(2)).toString()
+ }
+ const points=curve.points.map((p,i)=>[fix(x(p)),fix(y(values[i]))])
+ const path=points.reduce((s,p,i)=>s+(i?' H '+p[0]+' V '+p[1]:'M '+p[0]+' '+p[1]),'')
+ const basal=fix(y(0)),color=risk?'#ff9e92':values[values.length-1]<0?'#ff9e92':'#59f3c2'
+ const fill=path+' L '+R+' '+basal+' L '+L+' '+basal+' Z'
+ const lines=[]
+ for(let i=0;i<=Math.min(7,Math.round((hi-lo)/step));i++){
+  const v=lo+i*step,yy=fix(y(v)),zero=Math.abs(v)<step/100
+  lines.push('<line x1="'+L+'" x2="'+R+'" y1="'+yy+'" y2="'+yy+'" stroke="'+(zero?'#718996':'#294753')+'" '+(zero?'stroke-dasharray="4 3"':'')+'/><text x="'+(L-5)+'" y="'+(yy+4)+'" text-anchor="end">'+esc(axis(v))+'</text>')
+ }
+ const dateLabel=ms=>{const d=new Date(ms);return String(d.getUTCDate()).padStart(2,'0')+'/'+String(d.getUTCMonth()+1).padStart(2,'0')}
+ const first=curve.points[1].x,last=x1
+ const ticks=first===last?[last]:last-first>=4*86400000?[first,first+Math.floor((last-first)/172800000)*86400000,last]:[first,last]
+ const labels=ticks.map((d,i)=>'<text x="'+(i===0&&ticks.length>1?Math.max(L,fix(x({x:d}))):fix(x({x:d})))+'" y="'+(H-5)+'" text-anchor="'+(i===ticks.length-1?'end':i===0?'start':'middle')+'">'+dateLabel(d)+'</text>').join('')
+ const end=points[points.length-1]
+ const description=(risk?'Drawdown diario':'Profit acumulado')+' ('+unit+'), del '+curve.first+' al '+curve.last+'. '+(risk?'Caída máxima '+fmt(curve.maxDrawdown):'Resultado final '+fmt(values[values.length-1]))+' '+unit
+ return '<svg class="profitChart" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="'+esc(description)+'"><title>'+esc(description)+'</title>'+lines.join('')+'<path d="'+fill+'" fill="'+color+'" fill-opacity=".13"/><path d="'+path+'" stroke="'+color+'" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none" vector-effect="non-scaling-stroke"/><circle cx="'+end[0]+'" cy="'+end[1]+'" r="3" fill="'+color+'" stroke="#0c2531" stroke-width="1"/>'+labels+'</svg>'
+}
+function profitEvolutionPanel(row,stake,unit,openRisk){
+ const curve=profitEvolutionData(row.picks,stake)
+ if(curve.invalid)return '<small>No se puede trazar la evolución: hay liquidaciones sin fecha válida.</small>'
+ if(!curve.count)return '<small class=profitChartCaption>La gráfica aparecerá al liquidarse la primera señal válida.</small>'
+ return '<div class=profitEvolution><div class=profitChartHeader><strong>Profit acumulado</strong><small>'+esc(unit)+' · '+esc(curve.first)+' a '+esc(curve.last)+'</small></div>'+profitChartSvg(curve,unit)+
+ '<small class=profitChartCaption>Por fecha del partido · Solo señales liquidadas</small>'+
+ '<details class=profitRisk data-profit-risk="'+esc(row.key)+'" '+(openRisk?.has(row.key)?'open':'')+'><summary><span>Drawdown · caída máxima diaria</span><span class="'+(curve.maxDrawdown?'neg':'pos')+'">'+(curve.maxDrawdown?'−':'')+fmt(curve.maxDrawdown)+' '+esc(unit)+'</span></summary><div>'+profitChartSvg(curve,unit,true)+'<small class=profitChartCaption>Caída desde el máximo acumulado, al cierre de cada fecha de partido.</small></div></details></div>'
+}
+function marketBreakdown(b,ps,stake=b.stake,unit=b.stake_unit,includeTotals=true,withCharts=false,openRisk=null){
  const groups=marketGroups(b.markets,ps)
  if(!groups.length)return ''
  return '<div class=marketBreakdown><h3>Rendimiento por mercado y selección</h3>'+groups.map(g=>{
-  const rows=g.selections.map(r=>'<div class=selectionStats><h4>'+esc(r.label)+(r.active?'':' · Histórica')+'</h4>'+selectionMetrics(r.picks,stake,unit)+(r.picks.length?'':'<small>Sin señales registradas</small>')+'</div>').join('')
+  const rows=g.selections.map(r=>'<div class=selectionStats><h4>'+esc(r.label)+(r.active?'':' · Histórica')+'</h4>'+selectionMetrics(r.picks,stake,unit)+(r.picks.length?'':'<small>Sin señales registradas</small>')+(withCharts?profitEvolutionPanel(r,stake,unit,openRisk):'')+'</div>').join('')
   const subtotal=includeTotals&&g.selections.length>1?'<div class=marketSubtotal><strong>Total del mercado</strong>'+selectionMetrics(g.selections.flatMap(r=>r.picks),stake,unit)+'</div>':''
   return '<div class=marketGroup><div class=marketGroupHead>'+esc(g.name)+'</div>'+subtotal+rows+'</div>'
  }).join('')+'</div>'
@@ -1400,8 +1487,8 @@ form.elements.unit.value=b.stake_unit
 function preview(){
 const amount=form.elements.amount.valueAsNumber,unit=form.elements.unit.value
 if(!form.checkValidity()){out.textContent='Elige un stake positivo con hasta dos decimales.';return}
-const s=stats(ps,amount)
-out.innerHTML='<em>PROFIT NETO · TOTAL DEL BOT</em><h2>'+signed(s.profit)+' '+unit+'</h2><p>ROI '+s.roi+' · Total apostado '+fmt(s.total)+' '+unit+'</p><p>'+s.wins+' ganadas · '+s.losses+' perdidas<br>'+s.pending+' pendientes · '+s.voided+' anuladas<br>'+s.postponed+' aplazadas · '+s.rescheduled+' reprogramadas</p>'+yieldComparison(b,ps,amount,unit)+clvSummary(ps)+marketBreakdown(b,ps,amount,unit)
+const s=stats(ps,amount),openRisk=new Set([...out.querySelectorAll('details[data-profit-risk][open]')].map(d=>d.dataset.profitRisk))
+out.innerHTML='<em>PROFIT NETO · TOTAL DEL BOT</em><h2>'+signed(s.profit)+' '+unit+'</h2><p>ROI '+s.roi+' · Total apostado '+fmt(s.total)+' '+unit+'</p><p>'+s.wins+' ganadas · '+s.losses+' perdidas<br>'+s.pending+' pendientes · '+s.voided+' anuladas<br>'+s.postponed+' aplazadas · '+s.rescheduled+' reprogramadas</p>'+yieldComparison(b,ps,amount,unit)+clvSummary(ps)+marketBreakdown(b,ps,amount,unit,true,true,openRisk)
 }
 form.oninput=()=>{notice.textContent='Vista previa';preview()}
 form.onsubmit=async e=>{
