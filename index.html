@@ -303,6 +303,12 @@ body:has(#tabs #bots.on):not(:has(#scores)) header{margin:8px 0 14px}
 :where(body:has(#tabs #bots.on):not(:has(#scores))) #app #totals .profitRisk>div{padding:0 9px 9px}
 :where(body:has(#tabs #bots.on):not(:has(#scores))) #app #totals .profitRisk .profitChart{max-height:160px}
 :where(body:has(#tabs #bots.on):not(:has(#scores))) #app #totals .profitChartCaption{display:block;margin-top:5px;font-size:11px;color:#a9bac7}
+#leagueSelector .leagueGroups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0 12px}
+#leagueSelector .leagueGroups button{width:100%;min-width:0;padding:10px 5px;font-size:13px;white-space:normal}
+#leagueSelector .leagueGroups button[aria-pressed=true]{border-color:#46bbc0}
+#leagueSelector #leagueSelectionCount{color:#b7d9df;font-size:13px}
+#leagueSelector #leagueChoices{max-height:58vh;overflow:auto}
+#leagueSelector #leagueChoices .grid{grid-template-columns:repeat(auto-fit,minmax(135px,1fr))}
 </style>
 <header><strong>BET<b>AGS</b>　<em>SCANNER</em></strong><button id=account>Entrar</button></header>
 <nav hidden id=tabs style="display:none"><button id=games>Partidos</button><button id=bots>Bots</button><button id=refresh>Actualizar</button></nav><p role=status id=msg></p><main id=app></main><footer>Hora de Aguascalientes · Simulación con stake fijo por bot · +18</footer>
@@ -2331,7 +2337,7 @@ function leagueMutePanel(allowed){
  return '<section><small style="color:#efc671">'+(allowed?'':'🔒 ')+'PREMIUM</small><h3>Silenciar ligas en Telegram</h3><small>Las ligas marcadas siguen acumulando picks, Profit y CLV. Al quitar el silencio solo recibirás avisos nuevos.</small>'+
  (allowed?'<details><summary style="padding:14px 0;cursor:pointer" id="muteSummary"></summary><input type="search" id="muteSearch" placeholder="Buscar liga o país" aria-label="Buscar liga para silenciar"><div id="muteRows" style="max-height:42vh;overflow:auto"></div></details><small id="muteHint"></small>':'<p>🔒 Requiere permiso del administrador.</p>')+'</section>'
 }
-function bindLeagueMutes(f,b){
+function bindLeagueMutes(f,b,catalog=leagues){
  const muted=new Set(b.muted_leagues||[]),list=$('muteRows'),search=$('muteSearch')
  const selected=()=>new Set([...f.querySelectorAll('[name=leagues]:checked')].map(el=>Number(el.value)))
  const values=()=>[...selected()].filter(id=>muted.has(id))
@@ -2341,7 +2347,7 @@ function bindLeagueMutes(f,b){
  }
  function draw(){
   const ids=selected(),q=search.value.trim().toLowerCase()
-  list.innerHTML=leagues.filter(l=>ids.has(l.id)&&(l.country+' '+l.name).toLowerCase().includes(q)).map(l=>'<label style="display:block;padding:8px 0"><input type="checkbox" value="'+Number(l.id)+'" '+(muted.has(l.id)?'checked':'')+'> '+esc(l.country+' · '+l.name)+'</label>').join('')||(ids.size?'Sin coincidencias.':'Primero selecciona las ligas del bot.')
+  list.innerHTML=catalog.filter(l=>ids.has(l.id)&&(l.country+' '+l.name).toLowerCase().includes(q)).map(l=>'<label style="display:block;padding:8px 0"><input type="checkbox" value="'+Number(l.id)+'" '+(muted.has(l.id)?'checked':'')+'> '+esc(l.country+' · '+l.name)+'</label>').join('')||(ids.size?'Sin coincidencias.':'Primero selecciona las ligas del bot.')
   summary()
  }
  list.onchange=e=>{const id=Number(e.target.value);if(e.target.checked)muted.add(id);else muted.delete(id);summary()}
@@ -2438,12 +2444,30 @@ function frequencyEvidence(x,rules){
  })
  return '<small>'+parts.join(' · ')+'</small>'
 }
-function edit(b,allowMultiple=false,allowConsensus=false,allowMute=false,access={}){
+function leagueGroupRows(catalog,group){
+ const ready=catalog.filter(l=>l.active!==false)
+ if(group==='original')return ready.filter(l=>l.league_cohort==='original')
+ if(group==='expansion')return ready.filter(l=>l.league_cohort==='expansion')
+ if(group==='europe')return ready.filter(l=>l.is_european===true)
+ if(group==='europeOriginal')return ready.filter(l=>l.is_european===true&&l.league_cohort==='original')
+ if(group==='europeExpansion')return ready.filter(l=>l.is_european===true&&l.league_cohort==='expansion')
+ return ready
+}
+async function edit(b,allowMultiple=false,allowConsensus=false,allowMute=false,access={}){
 const allowFrequency=access.frequency===true,allowYield=access.yield_filter===true,allowLeagueMute=access.league_mutes===true
-tab='edit';let checks=(k,arr)=>'<div class=grid>'+arr.map(([id,n])=>'<label><input type=checkbox name='+k+' value="'+id+'" '+(b[k]?.includes(id)?'checked':'')+'>'+esc(n)+'</label>').join('')+'</div>'
+tab='edit';const editVersion=version
+const currentLeagues=[...leagues],currentIds=new Set(currentLeagues.map(l=>Number(l.id))),missing=[...new Set((b.leagues||[]).map(Number))].filter(id=>!currentIds.has(id))
+let savedLeagues=[]
+if(missing.length)try{savedLeagues=await rowsByIds('leagues',missing,'id,name,country,rank,loaded,active,league_cohort,is_european')}catch{}
+if(tab!=='edit'||version!==editVersion)return
+const savedIds=new Set(savedLeagues.map(l=>Number(l.id)))
+const editorLeagues=[...currentLeagues,...savedLeagues.map(l=>({...l,active:false})),...missing.filter(id=>!savedIds.has(id)).map(id=>({id,country:'Histórica',name:'Liga '+id,active:false}))]
+const leagueGroups=[['original','Primeras 100'],['expansion','Nuevas 100'],['all','Todas'],['europe','Europeas'],['europeOriginal','Europeas · primeras'],['europeExpansion','Europeas · nuevas']]
+const leagueGroupButtons=leagueGroups.map(([key,label])=>{const n=leagueGroupRows(editorLeagues,key).length;return '<button type=button data-league-group="'+key+'" aria-pressed="false" '+(n?'':'disabled')+'>'+label+' · '+n+(key==='expansion'?'/100':'')+'</button>'}).join('')
+let checks=(k,arr)=>'<div class=grid>'+arr.map(([id,n])=>'<label><input type=checkbox name='+k+' value="'+id+'" '+(b[k]?.includes(id)?'checked':'')+'>'+esc(n)+'</label>').join('')+'</div>'
 app.innerHTML='<form id=editor><section><h2>'+(b.id?'Editar':'Crear')+' bot</h2><label>Nombre<input required name=name maxlength=70 value="'+esc(b.name)+'"></label><label>Método de análisis<select name=model><optgroup label="Modelos Poisson">'+availableModels(allowConsensus)+'</optgroup><optgroup label="Frecuencias"><option value="frequency_pure_v1" '+(allowFrequency?'':'disabled')+'>'+(!allowFrequency?'🔒 ':'')+'Frecuencia pura · sin Poisson</option><option value="frequency_bayes_v1" '+(allowFrequency?'':'disabled')+'>'+(!allowFrequency?'🔒 ':'')+'Frecuencia bayesiana</option></optgroup></select></label><small id=modelHelp></small><label style="margin-top:18px"><input type=checkbox name=telegram_muted '+(b.telegram_muted?'checked':'')+'> Silenciar Telegram</label><small>El bot activo guarda señales, Profit y CLV sin enviar avisos. Al quitar el silencio solo recibirás señales nuevas.</small><label style="margin-top:18px">Casa de apuestas<select name=bookmaker id=botHouse><option value="">Mejor cuota de todas las casas</option></select></label><small id=botHouseHelp>Consultando casas disponibles…</small>'+selectionControls(b,allowMultiple)+
 [['p','Probabilidad (%)',55,100],['o','Cuota decimal',1.01,100],['e','EV (%)',0,1000]].map(([k,n,l,h])=>'<div '+(k==='o'?'':'data-predictive')+'><p>'+n+'</p><div class=row>'+['min','max'].map((x,i)=>'<label>'+(i?'Máximo':'Mínimo')+'<input required type=number step=any name='+k+x+' value="'+(b[k+x]??(i?h:l))+'"></label>').join('')+'</div></div>').join('')+
-'<label>Posición de cuota en cada mercado<select name=mode><option value=all>Todas, incluido el empate intermedio</option><option value=both>Ambas (menor y mayor)</option><option value=min>Solo la menor</option><option value=max>Solo la mayor</option></select></label><small>Se compara la cuota de cada resultado dentro del mismo mercado, según la casa elegida.</small></section>'+(allowFrequency?frequencyPanel():'<section><h3>🔒 Frecuencias históricas</h3><small>Solicita este permiso al administrador para usar las frecuencias.</small></section>')+timingControls(b,checks)+'<section><div class=row><h2>Ligas</h2><button type=button id=toggle>Todas / ninguna</button></div>'+checks('leagues',leagues.map(l=>[l.id,l.country+' · '+l.name+(l.loaded?'':' (pendiente)')]))+'</section>'+yieldPanel(b,allowYield)+leagueMutePanel(allowLeagueMute)+'<div class=row><button type=button id=cancel>Cancelar</button><button class=on>Guardar bot</button></div><p id=err></p></form>'
+'<label>Posición de cuota en cada mercado<select name=mode><option value=all>Todas, incluido el empate intermedio</option><option value=both>Ambas (menor y mayor)</option><option value=min>Solo la menor</option><option value=max>Solo la mayor</option></select></label><small>Se compara la cuota de cada resultado dentro del mismo mercado, según la casa elegida.</small></section>'+(allowFrequency?frequencyPanel():'<section><h3>🔒 Frecuencias históricas</h3><small>Solicita este permiso al administrador para usar las frecuencias.</small></section>')+timingControls(b,checks)+'<section id=leagueSelector><div class=row><h2>Ligas</h2><button type=button id=toggle>Todas / ninguna</button></div><div class=leagueGroups>'+leagueGroupButtons+'</div><small>Europeas: países y federaciones UEFA. Elegir un grupo reemplaza la selección; el historial no cambia.</small><p id=leagueSelectionCount role=status></p><input type=search id=leagueFilter placeholder="Buscar liga o país" aria-label="Buscar liga o país"><details open><summary>Selección individual</summary><div id=leagueChoices>'+checks('leagues',editorLeagues.map(l=>[Number(l.id),l.country+' · '+l.name+(l.active===false?' (histórica/inactiva)':l.loaded?'':' (pendiente)')]))+'</div></details></section>'+yieldPanel(b,allowYield)+leagueMutePanel(allowLeagueMute)+'<div class=row><button type=button id=cancel>Cancelar</button><button class=on>Guardar bot</button></div><p id=err></p></form>'
 let f=$('editor');bindTiming(f,b)
 const houseField=f.elements.bookmaker,houseHint=$('botHouseHelp')
 const updateHouseHint=()=>{houseHint.textContent=houseField.value?'Solo se usan cuotas vigentes de '+houseField.value+'. Si no están disponibles, el bot espera.':'Se usa la cuota más alta disponible para cada selección.'}
@@ -2464,9 +2488,31 @@ $('modelHelp').textContent=rule+(b.id&&modelField.value!==(b.model||geoModel)?' 
 }
 modelField.onchange()
 f.elements.mode.value=b.mode||'all';$('cancel').onclick=()=>render('bots')
-$('toggle').onclick=()=>{let a=[...f.querySelectorAll('[name=leagues]')],on=a.some(x=>!x.checked);a.forEach(x=>x.checked=on)}
+const leagueInputs=[...f.querySelectorAll('[name=leagues]')]
+const activeLeagueIds=new Set(currentLeagues.map(l=>Number(l.id)))
+const groupButtons=[...f.querySelectorAll('[data-league-group]')]
+function updateLeagueSelection(){
+ const checked=new Set(leagueInputs.filter(x=>x.checked).map(x=>Number(x.value)))
+ const inactive=[...checked].filter(id=>!activeLeagueIds.has(id)).length
+ $('leagueSelectionCount').textContent=checked.size+' ligas seleccionadas'+(inactive?' · '+inactive+' históricas/inactivas conservadas':'')
+ for(const btn of groupButtons){
+  const ids=leagueGroupRows(editorLeagues,btn.dataset.leagueGroup).map(l=>Number(l.id))
+  const equal=ids.length>0&&ids.length===checked.size&&ids.every(id=>checked.has(id))
+  btn.setAttribute('aria-pressed',String(equal));btn.classList.toggle('on',equal)
+ }
+}
+function selectLeagueGroup(ids){
+ const set=new Set(ids.map(Number));leagueInputs.forEach(x=>{x.checked=set.has(Number(x.value))})
+ updateLeagueSelection()
+ if(leagueInputs.length)leagueInputs[0].dispatchEvent(new Event('change',{bubbles:true}))
+}
+groupButtons.forEach(btn=>btn.onclick=()=>selectLeagueGroup(leagueGroupRows(editorLeagues,btn.dataset.leagueGroup).map(l=>l.id)))
+$('toggle').onclick=()=>{const a=leagueInputs.filter(x=>activeLeagueIds.has(Number(x.value)));selectLeagueGroup(a.some(x=>!x.checked)?a.map(x=>Number(x.value)):[])}
+f.addEventListener('change',e=>{if(e.target.name==='leagues')updateLeagueSelection()})
+$('leagueFilter').oninput=e=>{const q=e.target.value.trim().toLocaleLowerCase();leagueInputs.forEach(x=>{const label=x.closest('label');label.style.display=label.textContent.toLocaleLowerCase().includes(q)?'':'none'})}
+updateLeagueSelection()
 const readYield=allowYield?bindYield(b):null
-const savedMutes=allowLeagueMute?bindLeagueMutes(f,b):null
+const savedMutes=allowLeagueMute?bindLeagueMutes(f,b,editorLeagues):null
 f.onsubmit=async e=>{e.preventDefault();let d=new FormData(f),o=Object.fromEntries(d);if(savedMutes)o.muted_leagues=savedMutes();else o.muted_leagues=[];if(readYield)Object.assign(o,readYield());else Object.assign(o,{auto_mute:false,mute_sample:50,mute_yield:3,mute_wait:true});o.telegram_muted=d.has('telegram_muted');o.bookmaker=o.bookmaker||null;o.leagues=d.getAll('leagues').map(Number);o.markets=d.getAll('markets')
 o.scan_hours=o.scan_mode==='hours'?d.getAll('scan_hours').map(Number):[]
 try{if(o.scan_mode==='hours'&&!o.scan_hours.length)throw Error('Elige al menos una hora de revisión.')
