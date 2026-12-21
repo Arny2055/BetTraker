@@ -1406,7 +1406,17 @@ const mean=priced.length?signed(priced.reduce((s,x)=>s+Number(x.clv_pct),0)/pric
 return 'CLV promedio '+mean+' · '+priced.length+' de '+eligible.length+' señales evaluables'
 }
 function clvSummary(ps){
-return '<p>'+clvLine(ps)+'</p><small>Cuota de entrada frente al cierre de la misma casa, capturado en los últimos 5 minutos. Sin cierre comparable, la señal se excluye del promedio.</small>'
+ const grouped=new Map()
+ for(const p of ps){
+  if(['rescheduled','postponed'].includes(p.eval_state)||!p.book)continue
+  const g=grouped.get(p.book)||{n:0,valid:0,sum:0}
+  g.n++
+  if(validClose(p)){g.valid++;g.sum+=Number(p.clv_pct)}
+  grouped.set(p.book,g)
+ }
+ const books=[...grouped].sort((a,b)=>b[1].n-a[1].n||a[0].localeCompare(b[0]))
+ const rows=books.map(([book,g])=>'<tr><td>'+esc(book)+'</td><td>'+(g.valid?signed(g.sum/g.valid)+'%':'—')+'</td><td>'+g.valid+' / '+g.n+'</td></tr>').join('')
+ return '<p>'+clvLine(ps)+'</p><small>Entrada frente a la última cuota disponible de la misma casa consultada en los últimos 5 minutos. No equivale necesariamente al cierre real. Sin referencia comparable, no se calcula CLV.</small>'+(rows?'<details style="margin-top:10px"><summary>CLV por casa de apuestas</summary><table><tr><th>Casa</th><th>CLV medio</th><th>Comparables</th></tr>'+rows+'</table><small>Las nuevas capturas requieren una fecha de proveedor válida y vigente; los registros antiguos conservan su referencia original.</small></details>':'')
 }
 let reviewing=null
 function stats(ps,stake){
