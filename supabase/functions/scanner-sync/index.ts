@@ -11,24 +11,32 @@ function parse(path:string,j:any){
  let rows=j.response;if(path.startsWith("fixtures"))rows=Array.from(new Map(rows.map((x:any)=>[x.fixture.id,x])).values());
  if(path.startsWith("leagues")){
  let list=rows.map((x:any)=>({...x,s:x.seasons.find((s:any)=>s.current)})).filter((x:any)=>x.s?.coverage?.odds && (x.league.type==="League"));
- const score=(x:any)=>ids.includes(x.league.id)?ids.indexOf(x.league.id):1000-Number(x.s.coverage.predictions)-Number(x.s.coverage.fixtures.statistics_fixtures);
+ const priorityCountries=["England","Spain","Germany","Italy","France","Portugal","Netherlands","Belgium","Scotland","Turkey","Austria","Switzerland","Denmark","Norway","Sweden","Poland","Czech-Republic","Greece","Croatia","Serbia","Romania","Ukraine","Finland","Ireland","Hungary","Slovakia","Slovenia","Israel","Cyprus","Mexico","Argentina","Brazil","USA","Colombia","Chile","Japan","South-Korea","Saudi-Arabia","Australia","Uruguay","Ecuador","Peru"];
+ const score=(x:any)=>{if(ids.includes(x.league.id))return ids.indexOf(x.league.id);const i=priorityCountries.indexOf(x.country.name);return 1000+(i<0?priorityCountries.length:i)*5-2*Number(x.s.coverage.predictions===true)-Number(x.s.coverage.fixtures?.statistics_fixtures===true);};
  list.sort((a:any,b:any)=>score(a)-score(b)||a.league.id-b.league.id);
- return {rows:list.filter((x:any,i:number)=>list.findIndex((y:any)=>+y.league.id===+x.league.id)===i).slice(0,100).map((x:any,i:number)=>({id:x.league.id,name:x.league.name,country:x.country.name,season:x.s.year,rank:i+1}))}
+ return {catalog_version:2,rows:list.filter((x:any,i:number)=>list.findIndex((y:any)=>+y.league.id===+x.league.id)===i).slice(0,500).map((x:any,i:number)=>({id:x.league.id,name:x.league.name,country:x.country.name,season:x.s.year,rank:i+1}))}
  }
  if(path.startsWith("fixtures"))return {rows:rows.map((x:any)=>({id:x.fixture.id,lid:x.league.id,season:x.league.season??(Number(path.split('season=')[1])||null),kick:x.fixture.date,status:x.fixture.status.short,...liveClock(x.fixture.status),h:x.teams.home.id,a:x.teams.away.id,home:x.teams.home.name,away:x.teams.away.name,hg:x.score?.fulltime?.home??(["AET","PEN"].includes(x.fixture.status.short)?null:x.goals.home),ag:x.score?.fulltime?.away??(["AET","PEN"].includes(x.fixture.status.short)?null:x.goals.away)}))};
- const best=new Map(),books=new Map<string,Record<string,number>>();
+ const best=new Map(),books=new Map<string,Record<string,number>>(),sources=new Map<any,number|null>();
  const fixture=Number(path.match(/^odds\?fixture=(\d+)/)?.[1]);
  for(const x of rows)for(const b of x.bookmakers)for(const m of b.bets)for(const v of m.values){
  let market=({"1:Home":"1","1:Draw":"X","1:Away":"2","5:Over 2.5":"O","5:Under 2.5":"U","8:Yes":"Y","8:No":"N"} as Record<string,string>)[m.id+":"+v.value];
  let fid=x.fixture.id,k=fid+":"+market,price=Number(v.odd);
- if(!market||!Number.isFinite(price)||price<=1||typeof b.name!=="string"||!b.name.trim())continue;
+ if(!market||!Number.isFinite(price)||price<=1||typeof b.name!=="string"||!b.name.trim()|| (Number.isFinite(fixture)&&Number(fid)!==fixture))continue;
  if(Number(fid)===fixture){
+ if(!sources.has(x)){
+ const raw=x.update;
+ const ms=typeof raw==="string"&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(raw)?Date.parse(raw):NaN;
+ sources.set(x,Number.isFinite(ms)?ms:null);
+ }
  const prices=books.get(b.name)??{};
  prices[market]=Math.max(prices[market]||0,price);books.set(b.name,prices);
  }
  if(price>(best.get(k)?.price||0))best.set(k,{fid,market,price,book:b.name})
  }
- return {rows:[...best.values()],books:Object.fromEntries(books),next:j.paging.current<j.paging.total?path.replace(/page=\d+$/,"page="+(j.paging.current+1)):null}
+ const stamps=[...sources.values()];
+ const provider_at=stamps.length&&stamps.every((v):v is number=>v!==null)?new Date(Math.min(...stamps as number[])).toISOString():null;
+ return {rows:[...best.values()],books:Object.fromEntries(books),provider_checked:Number.isFinite(fixture),provider_at,next:j.paging.current<j.paging.total?path.replace(/page=\d+$/,"page="+(j.paging.current+1)):null}
 }
 Deno.serve(async req=>{
  const token=req.headers.get("x-scanner");if(!token)return new Response("Denied",{status:403});
@@ -43,7 +51,7 @@ Deno.serve(async req=>{
  let res=await fetch("https://v3.football.api-sports.io/"+path,{headers:{"x-apisports-key":key},signal:AbortSignal.timeout(16000)});
  if(!res.ok)throw Error("http "+res.status);
  let j=await res.json();if(Object.keys(j.errors||{}).length)throw Error("provider "+Object.keys(j.errors).join(","));
- let d=parse(path,j);if(path.startsWith("fixtures?league") && (!d.rows.length || !path.includes("league="+d.rows[0].lid+"&season="+d.rows[0].season)))throw Error("counts "+j.results+" "+d.rows.length+" "+d.rows[0]?.lid+" "+d.rows[0]?.season);if(path.startsWith("leagues")&&d.rows.length<100)throw Error("eligible "+d.rows.length);
+ let d=parse(path,j);if(path.startsWith("fixtures?league") && (!d.rows.length || !path.includes("league="+d.rows[0].lid+"&season="+d.rows[0].season)))throw Error("counts "+j.results+" "+d.rows.length+" "+d.rows[0]?.lid+" "+d.rows[0]?.season);if(path.startsWith("leagues")&&d.rows.length<200)throw Error("eligible "+d.rows.length);
  const saved=await sync(path,d);
  if(saved?.match_push_ready===true){
    const dispatch=(async()=>{
