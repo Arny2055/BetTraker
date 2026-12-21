@@ -186,6 +186,7 @@ body:has(#scores) header{margin:8px 0 14px}
 .matchStatsBar i{display:block;background:#59f3c2;border-radius:6px;height:100%}
 .matchStatsBar>span:last-child i{background:#91afd0}
 .matchStatsMessage{padding:12px 4px;color:#a9bbcd;text-align:center;font-size:13px;line-height:1.5}
+.statsRetryNote{display:block;color:#8ca9b8;font-size:11px;margin-top:5px}
 #scores .matchStatsMessage button{display:block;margin:8px auto 0;border:1px solid #478c80;border-radius:8px;padding:8px 14px;color:#72ffda}
 #scores .matchWatchDetails{margin:0 8px 12px;padding:0;background:#0a2532;border:1px solid #29414c;border-radius:11px}
 #scores .matchWatchDetails>summary{padding:12px;color:#f4ce59;font-size:13px}
@@ -1022,8 +1023,11 @@ function metricData(data,g,period){
 }
 function statsContent(g,period,data,failed=false){
  if(!data?.payload){
- const msg=failed?'No se pudieron actualizar las estadísticas. Se reintentará automáticamente.':data?.state==='unavailable'?'El proveedor todavía no envía estas estadísticas para el encuentro.':data?.state==='retry'?'Consulta temporalmente interrumpida. Se reintentará automáticamente.':'Consultando estadísticas del encuentro…'
- return '<div class=matchStatsMessage>'+esc(msg)+'</div>'
+ const due=Date.parse(data?.next_at)
+ const missing=data?.state==='unavailable',checking=data?.state==='checking_alternative'
+ const msg=failed?'No se pudieron actualizar las estadísticas. Se reintentará automáticamente.':checking?'Comprobando las estadísticas por la vía alternativa…':missing?'API-Football no dispone de estadísticas utilizables en la última consulta.':data?.state==='retry'?'Consulta temporalmente interrumpida. Se reintentará automáticamente.':'Consultando estadísticas del encuentro…'
+ const note=missing?(Number.isFinite(due)&&due>Date.now()?'Nueva consulta a partir de '+time(data.next_at)+' mientras esta ficha esté abierta.':'Se seguirá consultando automáticamente mientras esta ficha esté abierta.'):''
+ return '<div class=matchStatsMessage>'+esc(msg)+(note?'<small class=statsRetryNote>'+esc(note)+'</small>':'')+'</div>'
  }
  const metrics=metricData(data,g,period)
  const old=!data.final&&Date.now()-Date.parse(data.fetched_at)>120000
@@ -1048,9 +1052,33 @@ function statsCard(g,l,period,data,authenticated,failed=false){
 // Fast polling reads Supabase only, and stops when data arrives or after 20s.
 function statsNeedsQuickPoll(data,since,now=Date.now()){
  if(data?.payload||data?.final||now-since>=20000)return false
- if(!data||data.state==='waiting')return true
+ if(!data||data.state==='waiting'||data.state==='checking_alternative')return true
  const next=Date.parse(data.next_at)
  return Number.isFinite(next)&&next<=now
+}
+// A failed batch lookup can use the existing per-fixture statistics endpoint.
+// Keep one requested kind per fixture and share the server budget/cache.
+function statsReadKind(g,period,full,half,now=Date.now()){
+ if(period!=='all')return 'half'
+ if(half?.payload&&metricData(half,g,'all').length&&(!full?.payload||!metricData(full,g,'all').length||Date.parse(half.fetched_at)>Date.parse(full.fetched_at)))return 'half'
+ if(full?.state==='unavailable'&&!full.payload){
+  if(!half||half.state==='waiting')return 'half'
+  // Alternate at the next eligible retry only if the dedicated route was tried
+  // before the newest empty batch response. Neither route bypasses leases.
+  const hf=Date.parse(half.next_at),ff=Date.parse(full.next_at)
+  if(half.state==='unavailable'&&!half.payload&&Number.isFinite(hf)&&Number.isFinite(ff)&&hf<=now&&hf<ff)return 'half'
+ }
+ return 'full'
+}
+function statsDisplayData(g,period,full,half,kind){
+ if(period!=='all')return half
+ const hasFull=full?.payload&&metricData(full,g,'all').length
+ const hasHalf=half?.payload&&metricData(half,g,'all').length
+ if(hasHalf&&(!hasFull||Date.parse(half.fetched_at)>Date.parse(full.fetched_at)))return half
+ if(hasFull)return full
+ if(kind==='half'&&full?.state==='unavailable'&&(!half||half.state==='waiting'))return {...full,state:'checking_alternative'}
+ if(full?.state==='unavailable'&&half?.state==='unavailable'&&kind==='half')return half
+ return full||half
 }
 function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  const following=watch.matches||{}
@@ -1076,13 +1104,11 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  const view=$('scoreView')
  const statsCache=new Map(),statsSelection=new Map(),openWatchSettings=new Set(),statsPendingSince=new Map()
  let statsReading=false,statsFailed=false
- const statsKind=period=>period==='all'?'full':'half'
  const cacheKey=(fid,kind)=>fid+':'+kind
+ const cachedStats=(g,kind)=>statsCache.get(cacheKey(g.id,kind))
+ const statsKind=(g,period)=>statsReadKind(g,period,cachedStats(g,'full'),cachedStats(g,'half'))
  function latestStats(g,period){
- const d=statsCache.get(cacheKey(g.id,statsKind(period)))
- if(period!=='all')return d
- const half=statsCache.get(cacheKey(g.id,'half'))
- return half?.payload&&(!d?.payload||Date.parse(half.fetched_at)>Date.parse(d.fetched_at))?half:d
+ return statsDisplayData(g,period,cachedStats(g,'full'),cachedStats(g,'half'),statsKind(g,period))
  }
  function showStatsPanel(el,g){
  const period=statsSelection.get(g.id)||'all'
@@ -1092,20 +1118,20 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  async function refreshStats(fastOnly=false){
  if(!active()||!session||document.hidden||!navigator.onLine||statsReading)return
  const opened=[...view.querySelectorAll('.fixture[open]')].map(el=>({el,g:rows.find(g=>String(g.id)===el.dataset.game)})).filter(x=>x.g&&statsEligible(x.g)&&x.el.querySelector('.matchStatsCard'))
- const pending=opened.filter(({g})=>!latestStats(g,statsSelection.get(g.id)||'all')?.final).slice(0,8)
- const keys=new Set(pending.map(({g})=>cacheKey(g.id,statsKind(statsSelection.get(g.id)||'all'))))
+ const pending=opened.map(({g})=>{const period=statsSelection.get(g.id)||'all';return {g,period,kind:statsKind(g,period)}}).filter(({g,period})=>!latestStats(g,period)?.final).slice(0,8)
+ const keys=new Set(pending.map(({g,kind})=>cacheKey(g.id,kind)))
  for(const key of statsPendingSince.keys())if(!keys.has(key))statsPendingSince.delete(key)
  if(!pending.length)return
  const now=Date.now()
  let cold=false
- for(const {g} of pending){
- const period=statsSelection.get(g.id)||'all',key=cacheKey(g.id,statsKind(period)),data=latestStats(g,period)
+ for(const {g,period,kind} of pending){
+ const key=cacheKey(g.id,kind),data=cachedStats(g,kind)
  if(data?.payload){statsPendingSince.delete(key);continue}
  if(!statsPendingSince.has(key))statsPendingSince.set(key,now)
  if(statsNeedsQuickPoll(data,statsPendingSince.get(key),now))cold=true
  }
  if(fastOnly===true&&!cold)return
- const p_requests=pending.map(({g})=>({fid:g.id,kind:statsKind(statsSelection.get(g.id)||'all')}))
+ const p_requests=pending.map(({g,kind})=>({fid:g.id,kind}))
  statsReading=true
  try{
  const result=await request('rest/v1/rpc/sc_match_stats',{p_requests})
