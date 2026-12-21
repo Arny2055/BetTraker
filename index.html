@@ -840,7 +840,7 @@ window.onunhandledrejection=e=>error(e.reason)
 async function request(path,data,method=data?'POST':'GET',retry=true){
 const initialOwner=session?.email
 let headers={apikey:key,'Content-Type':'application/json'}
-const privateData=(!!session&&path.startsWith('rest/v1/sc_board?'))||path.startsWith('rest/v1/rpc/')||/^rest\/v1\/sc_(bots|picks)/.test(path)
+const privateData=(!!session&&path.startsWith('rest/v1/sc_board?'))||path.startsWith('rest/v1/rpc/')||path==='functions/v1/betags-r2-history'||/^rest\/v1\/sc_(bots|picks)/.test(path)
 if(privateData){
 const owner=session?.email
 if(!await ensureSession()||session?.email!==owner){if(!session)accountPage();throw Error('Entra a tu cuenta para consultar tus bots.')}
@@ -853,6 +853,24 @@ if(privateData&&res.status===401&&retry&&await ensureSession(headers.Authorizati
 if(!res.ok)throw Error(r?.msg||r?.message||r?.error_description||'No se pudo conectar')
 return r}
 const api=(path,...a)=>request('rest/v1/sc_'+path,...a)
+async function prepareHistoricalRange(target,range,progress=()=>{},alive=()=>true){
+ const args={target,first_day:range.first_day,last_day:range.last_day}
+ let state=await request('rest/v1/rpc/sc_archive_plan',args)
+ if(!alive())return false
+ let pending=Number(state.pending||0)
+ const maxBatches=Math.ceil(pending/8)+3
+ for(let i=0;pending>0&&i<maxBatches;i++){
+  progress('Recuperando histórico de Cloudflare… '+pending+' bloques pendientes')
+  const result=await request('functions/v1/betags-r2-history',args)
+  if(!alive())return false
+  const remaining=Number(result.pending)
+  if(result.ready===true&&remaining===0){pending=0;break}
+  if(!Number.isInteger(remaining)||remaining<0||remaining>=pending)throw Error('No se pudo completar la recuperación del histórico. Intenta nuevamente o reduce las fechas.')
+  pending=remaining
+ }
+ if(pending>0)throw Error('Histórico todavía pendiente de recuperar. Intenta nuevamente.')
+ return alive()
+}
 
 const geoModel='geo_poisson_v1',forceModel='force_poisson_v1',maherModel='maher_poisson_v1',dixonModel='dixon_coles_poisson_v1',cmpModel='cmp_poisson_v1',consensusModel='consensus_v1'
 const pureFrequency='frequency_pure_v1',bayesFrequency='frequency_bayes_v1'
@@ -1846,6 +1864,8 @@ function bindExperiments(r,b,range){
  if(fc)fc.onclick=async()=>{
   fc.disabled=true;fo.textContent='Buscando capturas comunes…'
   try{
+   if(!await prepareHistoricalRange(b.id,range,msg=>{if(fo.isConnected)fo.textContent=msg},()=>fo.isConnected))return
+   fo.textContent='Buscando capturas comunes…'
    const d=await request('rest/v1/rpc/sc_compare_frequency',{target:b.id,...range})
    if(!fo.isConnected)return
    const names=[modelName(d.base_model),'Frecuencia pura','Frecuencia bayesiana',modelName(d.base_model)+' + frecuencias']
@@ -1859,6 +1879,8 @@ function bindExperiments(r,b,range){
  compare.onclick=async()=>{
   compare.disabled=true;view.textContent='Buscando capturas comunes…'
   try{
+   if(!await prepareHistoricalRange(b.id,range,msg=>{if(view.isConnected)view.textContent=msg},()=>view.isConnected))return
+   view.textContent='Buscando capturas comunes…'
    const data=await request('rest/v1/rpc/sc_compare_six',{target:b.id,...range})
    if(view.isConnected){view.innerHTML=sixReport(data);compare.hidden=true}
   }catch(e){view.textContent=e.message;compare.disabled=false}
@@ -2033,6 +2055,8 @@ const n=++seq
 if(range.first_day>range.last_day){out.textContent='La fecha inicial debe ser anterior o igual a la final.';return}
 out.textContent='Evaluando partidos…'
 try{
+if(!await prepareHistoricalRange(b.id,range,msg=>{if(n===seq&&out.isConnected)out.textContent=msg},()=>n===seq&&out.isConnected))return
+out.textContent='Evaluando partidos…'
 const result=await request('rest/v1/rpc/sc_backtest_prices',{target:b.id,...range,page_no:page})
 if(n!==seq||!out.isConnected)return
 const search=$('btSearch').checked&&result.allow_yield&&result.total>0
