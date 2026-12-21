@@ -2265,9 +2265,9 @@ function bindLeagueMutes(f,b){
  return values
 }
 
-const frequencyScopes=[['league','Liga · temporada'],['home_venue','Local · en casa'],['away_venue','Visitante · fuera'],['home_all','Local · general'],['away_all','Visitante · general']]
+const frequencyScopes=[['league','Liga · temporada'],['home_venue','Local · en casa'],['away_venue','Visitante · fuera'],['home_all','Local · general'],['away_all','Visitante · general'],['both_venue','Promedio de ambos · casa/fuera'],['both_all','Promedio de ambos · general']]
 function frequencyPanel(){
- return '<section id="frequencyPanel"><h3>Frecuencias históricas</h3><small id="frequencyHelp">Filtros opcionales por selección. Activa solo las fuentes que quieras exigir.</small><div id="frequencyRows"></div><small>Solo partidos finalizados de la temporada y conocidos al capturar la cuota. En 1X2, las estadísticas generales se orientan al encuentro actual: victoria del local o del visitante.</small></section>'
+ return '<section id="frequencyPanel"><h3>Frecuencias históricas</h3><small id="frequencyHelp">Filtros opcionales por selección. Activa solo las fuentes que quieras exigir.</small><div id="frequencyRows"></div><small>Solo partidos finalizados de la temporada y conocidos al capturar la cuota. En 1X2, las estadísticas generales se orientan al encuentro actual: victoria del local o del visitante. El promedio de ambos da el mismo peso a cada equipo (50/50); la muestra mínima se exige a cada uno.</small></section>'
 }
 function bindFrequency(f,b){
  const values=structuredClone(b.frequency_rules||{}),host=$('frequencyRows'),model=f.elements.model
@@ -2276,6 +2276,7 @@ function bindFrequency(f,b){
  const enabledFor=(m,key)=>Object.keys(values[m]||{}).find(k=>baseKey(k)===key)
  const scopeTitle=(m,key)=>{
   if(key==='league')return 'Liga · temporada'
+  if(key.startsWith('both_'))return m==='1'?'Victorias del local y derrotas del visitante':m==='2'?'Derrotas del local y victorias del visitante':key==='both_venue'?'Local en casa y visitante fuera · peso igual':'Todos los partidos de cada equipo · peso igual'
   if(m==='1')return key.startsWith('home')?'Local · victorias':'Visitante · derrotas'
   if(m==='2')return key.startsWith('home')?'Local · derrotas':'Visitante · victorias'
   return frequencyScopes.find(x=>x[0]===key)[1]
@@ -2289,7 +2290,7 @@ function bindFrequency(f,b){
      const active=enabledFor(m,key),r=values[m]?.[active]||{min:0,max:100,n:4},period=active?.slice(key.length+1)||'0'
      return '<div style="border-top:1px solid #8196ab38;padding:12px 0" data-scope="'+key+'"><label><input type="checkbox" data-frequency-toggle '+(active?'checked':'')+'> '+esc(title)+'</label>'+(scopeTitle(m,key)!==title?'<small>'+esc(scopeTitle(m,key))+'</small>':'')+'<div data-fields '+(active?'':'hidden')+'>'+
       (key==='league'?'':'<label>Periodo<select data-frequency="period" '+(active?'':'disabled')+'>'+[['0','Temporada'],['5','Últimos 5'],['10','Últimos 10'],['15','Últimos 15']].map(([v,l])=>'<option value="'+v+'" '+(v===period?'selected':'')+'>'+l+'</option>').join('')+'</select></label>')+
-      '<div class="row"><label>Mínimo %<input type=number data-frequency="min" min=0 max=100 step=0.1 value="'+Number(r.min)+'" '+(active?'required':'disabled')+'></label><label>Máximo %<input type=number data-frequency="max" min=0 max=100 step=0.1 value="'+Number(r.max)+'" '+(active?'required':'disabled')+'></label></div><label>Mínimo de partidos<input type=number data-frequency="n" min=4 max="'+(period==='0'?100000:period)+'" step=1 value="'+Number(r.n)+'" '+(active?'required':'disabled')+'></label></div></div>'
+      '<div class="row"><label>Mínimo %<input type=number data-frequency="min" min=0 max=100 step=0.1 value="'+Number(r.min)+'" '+(active?'required':'disabled')+'></label><label>Máximo %<input type=number data-frequency="max" min=0 max=100 step=0.1 value="'+Number(r.max)+'" '+(active?'required':'disabled')+'></label></div><label>'+(key.startsWith('both_')?'Mínimo de partidos por equipo':'Mínimo de partidos')+'<input type=number data-frequency="n" min=4 max="'+(period==='0'?100000:period)+'" step=1 value="'+Number(r.n)+'" '+(active?'required':'disabled')+'></label></div></div>'
     }).join('')+'</details>'
   }).join('')||'<p>Elige primero una selección de mercado.</p>'
  }
@@ -2339,6 +2340,13 @@ function frequencyEvidence(x,rules){
   const row=s[k],n=Number(row?.n),value=Number(row?.counts?.[x.market])
   const title=frequencyScopes.find(a=>a[0]===k.replace(/_(5|10|15)$/,''))?.[1]||k
   const period=k.match(/_(5|10|15)$/)?.[1]
+  if(k.startsWith('both_')){
+   const h=s[k.replace(/^both_/,'home_')],a=s[k.replace(/^both_/,'away_')]
+   const hn=Number(h?.n),an=Number(a?.n),hc=h?.counts?.[x.market],ac=a?.counts?.[x.market]
+   const label=esc(title)+(period?' · '+period+' últimos':'')
+   if(!(hn>0&&an>0&&hc!=null&&ac!=null&&Number.isFinite(Number(hc))&&Number.isFinite(Number(ac))&&Number(hc)>=0&&Number(hc)<=hn&&Number(ac)>=0&&Number(ac)<=an))return label+': sin muestra de ambos equipos'
+   return label+': '+fmt((100*Number(hc)/hn+100*Number(ac)/an)/2)+'% (local '+Number(hc)+'/'+hn+' · visitante '+Number(ac)+'/'+an+')'
+  }
   return n>0&&Number.isFinite(value)?esc(title)+(period?' · '+period+' últimos':'')+': '+fmt(value*100/n)+'% ('+value+'/'+n+')':esc(title)+': sin muestra'
  })
  return '<small>'+parts.join(' · ')+'</small>'
