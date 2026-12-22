@@ -2277,8 +2277,8 @@ if(tab==='bots')$('msg').textContent='Bot eliminado. El historial se conservó e
 function liveResearchPanel(v){
  const panel=document.createElement('details')
  panel.className='league'
- panel.innerHTML='<summary><strong>Bots en vivo<small>Live Intelligence · Laboratorio privado</small></strong></summary><section><small>Simulación experimental · Todas las ligas activas · Sin dinero real ni Telegram</small><div data-livepush><small>Consultando avisos…</small></div><div data-bots><small>Cargando bots…</small></div><details><summary>Inteligencia en vivo y validación</summary><div data-research><small>Consultando…</small></div></details></section>'
- const area=panel.querySelector('[data-bots]'),research=panel.querySelector('[data-research]'),pushBox=panel.querySelector('[data-livepush]')
+ panel.innerHTML='<summary><strong>Bots en vivo<small>Live Intelligence · Laboratorio privado</small></strong></summary><section><small>Simulación experimental · Todas las ligas activas · Sin dinero real ni Telegram</small><div data-livepush><small>Consultando avisos…</small></div><div data-bots><small>Cargando bots…</small></div><div data-btts><small>Consultando piloto BTTS…</small></div><details><summary>Inteligencia en vivo y validación</summary><div data-research><small>Consultando…</small></div></details></section>'
+ const area=panel.querySelector('[data-bots]'),research=panel.querySelector('[data-research]'),pushBox=panel.querySelector('[data-livepush]'),bttsBox=panel.querySelector('[data-btts]')
  const f=(x,d=2)=>x!=null&&Number.isFinite(Number(x))?Number(x).toFixed(d):'—'
  const n=x=>x==null?'—':String(Number(x))
  const pct=x=>x==null?'—':f(x,2)+'%'
@@ -2343,15 +2343,28 @@ function liveResearchPanel(v){
    toggle.onclick=()=>config(!b.active,persisted)
   }
  }
+
+ function drawBtts(x){
+  if(!x){bttsBox.innerHTML='<article><h3>BTTS Sí · Live</h3><small>No se pudo consultar el piloto. Se reintentará.</small></article>';return}
+  const expanded=bttsBox.querySelector('details')?.open===true
+  const labels={dixon:'Dixon–Robinson',cox:'Poisson Cox dinámico',consensus:'Consensus Live'}
+  const counts=Object.keys(labels).map(k=>{
+   const m=x.paper?.[k]||{},profit=Number(m.profit||0)
+   return '<article><h3>'+esc(labels[k])+'</h3><small>Brier (muestra común) '+f(x.brier?.[k],4)+'</small><p><b>'+n(m.n||0)+'</b> señales simuladas · '+n(m.won||0)+' ganadas · '+n(m.lost||0)+' perdidas · '+n(m.pending||0)+' pendientes</p><small>Profit simulado: <b class="'+(profit<0?'neg':'pos')+'">'+f(profit)+' u</b> · '+n(m.void||0)+' anuladas</small></article>'
+  }).join('')
+  const rs={pending:'Pendiente',won:'Sí',lost:'No',void:'Anulado'}
+  const latest=(Array.isArray(x.recent)?x.recent:[]).map(p=>'<article><small>'+esc(day(p.captured_at))+' · '+n(p.minute)+'′</small><h3>'+esc(p.home||'Local')+' '+n(p.hg)+'–'+n(p.ag)+' '+esc(p.away||'Visitante')+'</h3><p>BTTS Sí · '+(p.price!=null?'Cuota '+f(p.price):'Sin cuota válida')+' · '+esc(rs[p.result_state]||'Pendiente')+'</p><small>Dixon '+pct(p.p_dixon!=null?Number(p.p_dixon)*100:null)+' · Cox '+pct(p.p_cox!=null?Number(p.p_cox)*100:null)+' · Consensus '+pct(p.p_consensus!=null?Number(p.p_consensus)*100:null)+'</small><p><small>'+(p.stats_minute!=null?'xG '+f(p.xg_h)+'–'+f(p.xg_a)+' · Estadística al '+n(p.stats_minute)+'′':'Sin estadística comparable para Cox y Consensus')+'</small></p></article>').join('')
+  bttsBox.innerHTML='<article><em>EN OBSERVACIÓN · SIN ALERTAS</em><h2>Ambos equipos anotan · BTTS Sí</h2><p>Modelo por equipo · Partido completo · Min. 70–80</p><small>Prueba privada con datos compartidos del radar. Umbrales de simulación: prob. ≥55%, EV ≥3%, cuota 1.50–100. Sin apuestas reales ni notificaciones. Modelos provisionales sin ventaja demostrada.</small><p><b>'+n(x.matches||0)+'</b> partidos · '+n(x.quoted||0)+' capturas con cuota · '+n(x.with_stats||0)+' con estadísticas comparables</p><small>'+n(x.common_matches||0)+' partidos liquidados en muestra común · Última revisión '+esc(day(x.last_tick))+(x.last_error?' · Error de revisión; se reintentará':'')+'</small>'+counts+'<details '+(expanded?'open':'')+'><summary>Últimas observaciones</summary>'+ (latest||'<small>Esperando nuevos encuentros elegibles. Los datos de prueba no cuentan.</small>')+'</details></article>'
+ }
  async function refresh(force=false){
   clearTimeout(timer)
   if(busy||!panel.isConnected||!panel.open||v!==version)return
   if(!force&&(configuring||area.contains(document.activeElement)&&document.activeElement?.matches('[data-field]'))){timer=setTimeout(()=>refresh(),15000);return}
   busy=true
   try{
-   const [bots,x,push]=await Promise.all([request('rest/v1/rpc/sc_live_paper_status_v3',{}),request('rest/v1/rpc/sc_live_research_status',{}),request('rest/v1/rpc/sc_live_paper_push_status',{}).catch(()=>null)])
+   const [bots,x,push,btts]=await Promise.all([request('rest/v1/rpc/sc_live_paper_status_v3',{}),request('rest/v1/rpc/sc_live_research_status',{}),request('rest/v1/rpc/sc_live_paper_push_status',{}).catch(()=>null),request('rest/v1/rpc/sc_live_btts_status',{}).catch(()=>null)])
    if(v!==version||!panel.isConnected||!panel.open||configuring&&!force)return
-   draw(bots);drawLivePush(push)
+   draw(bots);drawLivePush(push);drawBtts(btts)
    const metrics=['HT','FT'].map(k=>{const m=x.validation?.[k];return '<p><b>'+k+'</b> · Brier dinámico '+f(m?.p?.brier,4)+' · Solo tiempo '+f(m?.q?.brier,4)+'</p>'}).join('')
    const z=x.intelligence||{},pr=z.periods||{}
    const liveMetrics=['HT','FT'].map(k=>{const m=pr[k]||{};return '<p><b>'+k+'</b> · '+n(m.matches||0)+' partidos con estadísticas liquidados · '+n(m.evaluated||0)+' cuotas evaluadas<br><small>Brier actual '+f(m.brier_dynamic,4)+' · Solo tiempo '+f(m.brier_time_only,4)+'</small></p>'}).join('')
