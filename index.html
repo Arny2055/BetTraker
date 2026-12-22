@@ -334,6 +334,11 @@ body:has(#tabs #bots.on):not(:has(#scores)) header{margin:8px 0 14px}
 .preQuoteMeta>small>b{font-weight:600;color:inherit;text-align:right}
 .preQuoteCoverage{margin:12px 0;font-size:13px}
 @media(max-width:380px){#scores .preQuoteTable{font-size:12px}#scores .preQuoteTable td small{font-size:9.5px}#scores .preQuoteTable th,#scores .preQuoteTable td{padding-left:2px;padding-right:2px}}
+
+.btScopeFilters{align-items:flex-end;gap:8px}.btScopeFilters label{min-width:95px}
+.btScopeRows{padding:0 8px}.btScopeRow{display:flex;align-items:center;gap:9px;border-top:1px solid #294550;padding:10px 3px;margin:0}.btScopeRow input{flex:0 0 18px;margin:0}.btScopeRow>span:nth-child(2){flex:1;min-width:0}.btScopeRow>span:last-child{text-align:right;flex:0 0 auto}.btScopeRow strong,.btScopeRow small{display:block;overflow-wrap:anywhere}.btScopeRow strong{font-size:13px;color:#eaf4f8}.btScopeRow .pos strong{color:#59f3c2}.btScopeRow .neg strong{color:#ff9e92}.btScopeIneligible{opacity:.65}#btLeagueScope .btScopeMarket{padding:6px 8px;margin:8px 0}#btLeagueScope [data-scope-count]{font-size:13px}#btLeagueScope [data-scope-preview]{margin:10px 0 4px}.btScopeState{border-top:1px solid #294550;margin-top:12px;padding-top:12px}.btScopeState summary{cursor:pointer}
+@media(max-width:360px){.btScopeFilters label{min-width:100px}.btScopeRow{gap:6px}.btScopeRow strong{font-size:12px}}
+
 </style>
 <header><strong>BET<b>AGS</b>　<em>SCANNER</em></strong><button id=account>Entrar</button></header>
 <nav hidden id=tabs style="display:none"><button id=games>Partidos</button><button id=bots>Bots</button><button id=refresh>Actualizar</button></nav><p role=status id=msg></p><main id=app></main><footer>Hora de Aguascalientes · Simulación con stake fijo por bot · +18</footer>
@@ -2162,15 +2167,113 @@ function launchPremiumSearch(host,r,valid){
  setTimeout(tick,0)
 }
 
+
+function btScopePairs(r){
+ if(!Array.isArray(r.series)||r.series.length!==Number(r.total))return []
+ const grouped=new Map()
+ for(const x of r.series){
+  const [id,lid,market,raw]=x,net=Number(raw),leagueId=Number(lid)
+  if(!Number.isInteger(leagueId)||!markets.includes(market)||!Number.isFinite(net))continue
+  const key=leagueId+'|'+market
+  if(!grouped.has(key))grouped.set(key,{key,lid:leagueId,market,ids:new Set(),signals:0,net:0})
+  const g=grouped.get(key);g.ids.add(id);g.signals++;g.net+=net
+ }
+ return [...grouped.values()].map(g=>({...g,n:g.ids.size,profit:g.net*Number(r.stake),yield:100*g.net/g.signals}))
+}
+function btScopeName(lid){const l=leagues.find(x=>Number(x.id)===Number(lid));return l?l.country+' · '+l.name:'Liga '+lid}
+function btScopeKeys(selection){
+ return new Set(Object.entries(selection||{}).flatMap(([market,ids])=>Array.isArray(ids)?ids.map(lid=>Number(lid)+'|'+market):[]))
+}
+function btScopeFormat(selection){
+ const entries=Object.entries(selection||{}).filter(([,ids])=>Array.isArray(ids)&&ids.length)
+ return entries.map(([market,ids])=>esc(labels[market]||market)+' · '+ids.length+' '+(ids.length===1?'liga':'ligas')).join(' · ')
+}
+function btScopeSelector(root,r,b,range,draft,scope,getCurrent,onSaved){
+ const groups=btScopePairs(r),unit=esc(r.unit),existing=btScopeKeys(scope?.selection)
+ if(!groups.length){root.innerHTML='<h3>Ligas y mercados rentables</h3><p>No hay señales simuladas en este periodo para seleccionar.</p>';return}
+ const active=groups.filter(g=>existing.has(g.key))
+ root.innerHTML='<em>SELECCIÓN PARA EL BOT</em><h3>Ligas y mercados rentables</h3><small>Resultados de todas las páginas de esta prueba. Selecciona las combinaciones que utilizará el bot en nuevas señales.</small>'+
+ '<div class="row btScopeFilters"><label>Muestra mínima<input type=number data-scope-min min=1 max=5000 step=1 value="'+draft.min+'"></label><label>Yield mínimo (%)<input type=number data-scope-yield min=0 max=1000 step=0.5 value="'+draft.y+'"></label><label>Profit mínimo ('+unit+')<input type=number data-scope-profit min=0 step=0.1 value="'+draft.profit+'"></label></div>'+
+ '<div class=row><button type=button data-scope-all>Seleccionar rentables</button><button type=button data-scope-none>Limpiar</button></div><p data-scope-count role=status></p><div data-scope-list></div><div data-scope-preview></div><button type=button class=on data-scope-apply style="width:100%">Aplicar ligas seleccionadas al bot</button><p data-scope-msg role=status></p><small>El profit debe ser positivo. El resultado se calcula sobre la misma muestra utilizada para elegir, no es una validación independiente. No modifica reglas originales, apuestas registradas ni historial.</small>'
+ const min=root.querySelector('[data-scope-min]'),y=root.querySelector('[data-scope-yield]'),profit=root.querySelector('[data-scope-profit]'),list=root.querySelector('[data-scope-list]'),count=root.querySelector('[data-scope-count]'),preview=root.querySelector('[data-scope-preview]'),apply=root.querySelector('[data-scope-apply]'),msg=root.querySelector('[data-scope-msg]')
+ let busy=false
+ const eligible=g=>g.n>=draft.min&&g.net>0&&g.yield>=draft.y-1e-9&&g.profit>=draft.profit-1e-9
+ function readFilters(){
+  if(!min.checkValidity()||!y.checkValidity()||!profit.checkValidity()||!min.value||!y.value||!profit.value){apply.disabled=true;msg.textContent='Revisa los filtros.';return false}
+  draft.min=+min.value;draft.y=+y.value;draft.profit=+profit.value;msg.textContent='';return true
+ }
+ function refresh(){
+  const avail=groups.filter(eligible),allowed=new Set(avail.map(g=>g.key))
+  for(const k of [...draft.keys])if(!allowed.has(k))draft.keys.delete(k)
+  const visible=groups.slice().sort((a,c)=>markets.indexOf(a.market)-markets.indexOf(c.market)||c.yield-a.yield||c.n-a.n||a.lid-c.lid)
+  const sections=btGroups(visible,g=>g.market)
+  list.innerHTML=sections.map(([market,rows],i)=>'<details class="league btScopeMarket"'+(i===0?' open':'')+'><summary><strong>'+esc(labels[market]||market)+'<small>'+rows.filter(eligible).length+' de '+rows.length+' ligas cumplen el filtro</small></strong></summary><div class="btScopeRows">'+rows.map(g=>{
+   const ok=eligible(g),picked=draft.keys.has(g.key)
+   return '<label class="btScopeRow'+(ok?'':' btScopeIneligible')+'"><input type=checkbox data-scope-key="'+esc(g.key)+'" '+(picked?'checked ':'')+(ok?'':'disabled')+'><span><strong>'+esc(btScopeName(g.lid))+'</strong><small>'+g.n+' partidos · '+g.signals+' señales'+(existing.has(g.key)?' · Activa actualmente':'')+(!ok?' · No cumple los filtros':'')+'</small></span><span class="'+(g.net>0?'pos':'neg')+'"><strong>'+signed(g.profit)+' '+unit+'</strong><small>'+signed(g.yield)+'%</small></span></label>'
+  }).join('')+'</div></details>').join('')
+  for(const cb of list.querySelectorAll('[data-scope-key]'))cb.onchange=()=>{
+   if(cb.checked)draft.keys.add(cb.dataset.scopeKey);else draft.keys.delete(cb.dataset.scopeKey)
+   updatePreview()
+  }
+  updatePreview()
+ }
+ function updatePreview(){
+  const chosen=groups.filter(g=>draft.keys.has(g.key)),signals=chosen.reduce((a,g)=>a+g.signals,0),net=chosen.reduce((a,g)=>a+g.net,0),nLeagues=new Set(chosen.map(g=>g.lid)).size
+  count.textContent=chosen.length+' combinaciones seleccionadas · '+nLeagues+' ligas · '+groups.filter(eligible).length+' combinaciones elegibles'
+  preview.innerHTML=chosen.length?'<div class="selectionStats"><h4>Vista previa histórica de la selección</h4><p class=selectionNumbers><span>Profit '+signed(net*Number(r.stake))+' '+unit+'</span><span>Yield '+signed(100*net/signals)+'%</span></p><p>'+signals+' señales conservadas de '+r.total+'.</p>'+(draft.min<30?'<small>La muestra mínima es inferior a 30 partidos por combinación; interpreta los resultados con cautela.</small>':'')+'</div>':''
+  apply.disabled=busy||!chosen.length
+ }
+ for(const e of [min,y,profit])e.oninput=()=>{if(readFilters())refresh()}
+ root.querySelector('[data-scope-all]').onclick=()=>{if(readFilters()){draft.keys=new Set(groups.filter(eligible).map(g=>g.key));refresh()}}
+ root.querySelector('[data-scope-none]').onclick=()=>{draft.keys.clear();if(readFilters())refresh()}
+ apply.onclick=async()=>{
+  if(busy||!readFilters())return
+  const chosen=groups.filter(g=>draft.keys.has(g.key)&&eligible(g))
+  if(!chosen.length)return
+  const status=getCurrent()
+  if(!status||!r.league_snapshot||status.signature!==r.league_scope.signature){msg.textContent='Las reglas cambiaron. Ejecuta de nuevo la prueba.';return}
+  const houseChanged=(r.house||null)!==(b.bookmaker||null)
+  if(!confirm('¿Aplicar '+chosen.length+' combinaciones de liga y mercado a «'+b.name+'»?\n\nLa selección sustituirá cualquier filtro anterior. Solo se registrarán nuevas señales de estas combinaciones. Se conservarán el historial y las ligas originales. '+(houseChanged?'La casa de la simulación difiere de la del bot. No se cambiará su casa de apuestas. ':'' )+'La rentabilidad histórica no garantiza resultados futuros.'))return
+  busy=true;apply.disabled=true;msg.textContent='Verificando el backtesting y guardando…'
+  try{
+   const saved=await request('rest/v1/rpc/sc_bt_league_scope',{target:b.id,operation:'apply',first_day:range.first_day,last_day:range.last_day,house:range.house??'',snapshot:r.league_snapshot,signature:r.league_scope.signature,expected_revision:status.revision,selected:chosen.map(g=>({lid:g.lid,market:g.market})),min_sample:draft.min,min_yield:draft.y})
+   if(!root.isConnected)return
+   onSaved(saved);msg.textContent='Selección aplicada. '+(saved.expired_unsent? saved.expired_unsent+' alertas no enviadas excluidas. ':'')+'Solo se filtrarán señales nuevas.'
+   const nowActive=btScopeKeys(saved.selection)
+   existing.clear();for(const k of nowActive)existing.add(k)
+   refresh()
+  }catch(e){if(root.isConnected)msg.textContent=e.message||'No se pudo confirmar el cambio. Actualiza y vuelve a ejecutar la prueba.'}
+  finally{busy=false;if(root.isConnected)updatePreview()}
+ }
+ refresh()
+}
+
 function backtestPanel(b){
 const today=date(Date.now()),initial=date(Date.now()-29*86400000)
-$('detail').innerHTML='<section><em>BACKTESTING</em><p>Prueba las reglas actuales del bot con los partidos finalizados de las ligas elegidas, incluso si se jugaron antes de crearlo.</p><small>'+methodName(b)+' · '+timing(b)+' · Stake '+fmt(b.stake)+' '+esc(b.stake_unit)+'</small><form id=btForm><label>Casa de apuestas<select name=house id=btHouse><option value="">Mejor cuota disponible</option></select></label><small id=houseNote>Se usará la casa configurada en tu bot. Puedes seleccionar otra para comparar.</small><div class=btDates><label>Desde<input type=date name=first_day required max="'+today+'" value="'+initial+'"></label><label>Hasta<input type=date name=last_day required max="'+today+'" value="'+today+'"></label></div><label style="margin:16px 0 4px;color:#efc671"><input type=checkbox id=btSearch '+(b.canYield?'':'disabled')+'> '+(b.canYield?'':'🔒 ')+'Filtro rentable premium</label><small>Prueba hasta 4,100 combinaciones de muestra y yield por liga. Solo simulación, sin cambios en el bot.</small><button class=on>Ejecutar backtesting</button></form><p><small>Fechas de inicio del partido en Aguascalientes. Se cuenta la primera señal válida por partido y selección. No envía alertas ni modifica el historial.</small></p></section><div id=btReport aria-live=polite></div>'
+$('detail').innerHTML='<section><em>BACKTESTING</em><p>Prueba las reglas actuales del bot con los partidos finalizados de las ligas elegidas, incluso si se jugaron antes de crearlo.</p><small>'+methodName(b)+' · '+timing(b)+' · Stake '+fmt(b.stake)+' '+esc(b.stake_unit)+'</small><form id=btForm><label>Casa de apuestas<select name=house id=btHouse><option value="">Mejor cuota disponible</option></select></label><small id=houseNote>Se usará la casa configurada en tu bot. Puedes seleccionar otra para comparar.</small><div class=btDates><label>Desde<input type=date name=first_day required max="'+today+'" value="'+initial+'"></label><label>Hasta<input type=date name=last_day required max="'+today+'" value="'+today+'"></label></div><label style="margin:16px 0 4px;color:#efc671"><input type=checkbox id=btSearch '+(b.canYield?'':'disabled')+'> '+(b.canYield?'':'🔒 ')+'Filtro rentable premium</label><small>Prueba hasta 4,100 combinaciones de muestra y yield por liga. Solo simulación, sin cambios en el bot.</small><button class=on>Ejecutar backtesting</button></form><p><small>Fechas de inicio del partido en Aguascalientes. Se cuenta la primera señal válida por partido y selección. No envía alertas ni modifica el historial.</small></p><div id=btScopeState></div></section><div id=btReport aria-live=polite></div>'
 const form=$('btForm'),out=$('btReport'),houses=$('btHouse'),hint=$('houseNote')
 loadBookmakers(houses,b.bookmaker,items=>{
  if(!houses.isConnected)return
  hint.textContent='La selección inicial es '+bookmakerName(b)+'. Cambiar de casa aquí solo afecta esta simulación. El EV y el CLV se calculan con las cuotas de la casa elegida.'+(items===null?' No se pudo cargar la lista de otras casas.':'')
 })
-let seq=0
+let seq=0,scopeStatus=null,draft=null
+const scopeState=$('btScopeState')
+function drawScope(){
+ if(!scopeState.isConnected||!scopeStatus)return
+ const keys=btScopeKeys(scopeStatus.selection)
+ if(!scopeStatus.permitted&&!keys.size){scopeState.innerHTML='';return}
+ scopeState.innerHTML=keys.size?'<div class="btScopeState"><strong class=pos>Selección de ligas activa</strong><p>'+keys.size+' combinaciones · '+btScopeFormat(scopeStatus.selection)+'</p><small>La prueba base incluye todas las ligas originales, para que puedas volver a evaluarlas. La aplicación del filtro afecta solo las nuevas señales.</small><details><summary>Ver ligas activas</summary>'+Object.entries(scopeStatus.selection).map(([m,ids])=>'<p><b>'+esc(labels[m]||m)+'</b><br>'+ids.map(id=>esc(btScopeName(id))).join(' · ')+'</p>').join('')+'</details>'+(scopeStatus.source?'<small>Periodo de origen: '+esc(scopeStatus.source.first_day)+' — '+esc(scopeStatus.source.last_day)+' · Muestra mínima '+scopeStatus.source.min_sample+' · Yield mínimo '+fmt(scopeStatus.source.min_yield)+'%</small>':'')+'<button type=button data-scope-reset style="width:100%;margin:8px 0">Restaurar todas las ligas originales</button><small data-scope-status role=status></small></div>':'<small>Tras ejecutar la prueba podrás seleccionar las ligas y mercados rentables. No se cambia el bot automáticamente.</small>'
+ const reset=scopeState.querySelector('[data-scope-reset]')
+ if(reset)reset.onclick=async()=>{
+  if(reset.disabled||!confirm('¿Restaurar todas las ligas y mercados originales de este bot? El historial se conservará.'))return
+  reset.disabled=true;const note=scopeState.querySelector('[data-scope-status]')
+  try{const saved=await request('rest/v1/rpc/sc_bt_league_scope',{target:b.id,operation:'reset',expected_revision:scopeStatus.revision})
+   if(!scopeState.isConnected)return
+   scopeStatus=saved;draft=null;seq++;out.textContent='Ligas originales restauradas. Ejecuta de nuevo el backtesting para seleccionar otras combinaciones.';drawScope()
+  }catch(e){note.textContent=e.message;reset.disabled=false}
+ }
+}
+request('rest/v1/rpc/sc_bt_league_scope',{target:b.id,operation:'get'}).then(s=>{if(scopeState.isConnected&&(!scopeStatus||Number(s.revision)>Number(scopeStatus.revision))){scopeStatus=s;drawScope()}}).catch(()=>{if(scopeState.isConnected&&b.access?.league_profit&&b.access?.league_mutes)scopeState.textContent='No se pudo consultar la selección de ligas.'})
 const settings={period:'day',n:b.mute_sample??50,y:b.mute_yield??3,wait:b.mute_wait??true}
 async function run(page,range){
 const n=++seq
@@ -2182,7 +2285,13 @@ out.textContent='Evaluando partidos…'
 const result=await request('rest/v1/rpc/sc_backtest_prices',{target:b.id,...range,page_no:page})
 if(n!==seq||!out.isConnected)return
 const search=$('btSearch').checked&&result.allow_yield&&result.total>0
-out.innerHTML=(search?'<section id="btSearchReport" role="status">Iniciando búsqueda…</section>':'')+backtestResults(result,page)
+if(result.league_scope){scopeStatus=result.league_scope;drawScope()}
+out.innerHTML=(result.league_scope?.permitted?'<section id=btLeagueScope></section>':'')+(search?'<section id="btSearchReport" role="status">Iniciando búsqueda…</section>':'')+backtestResults(result,page)
+if(result.league_scope?.permitted){
+ const key=[range.first_day,range.last_day,range.house,result.league_snapshot].join('|')
+ if(!draft||draft.key!==key)draft={key,min:Number(scopeStatus.source?.min_sample??10),y:Number(scopeStatus.source?.min_yield??0),profit:0,keys:btScopeKeys(scopeStatus.selection)}
+ btScopeSelector($('btLeagueScope'),result,b,range,draft,scopeStatus,()=>scopeStatus,s=>{scopeStatus=s;drawScope()})
+}
 if(search)launchPremiumSearch($('btSearchReport'),result,()=>seq===n)
 try{btAnalytics(result,b,settings)}catch(err){if($('btAnalytics'))$('btAnalytics').textContent='No se pudo calcular el análisis ampliado.';console.error(err)}
 bindExperiments(result,b,range)
@@ -2191,7 +2300,7 @@ if($('btNext'))$('btNext').onclick=()=>run(page+1,range)
 out.scrollIntoView({block:'start'})
 }catch(e){if(n===seq)out.textContent=e.message}
 }
-form.oninput=()=>{seq++;out.textContent=''}
+form.oninput=()=>{seq++;draft=null;out.textContent=''}
 form.onsubmit=e=>{e.preventDefault();run(0,Object.fromEntries(new FormData(form)))}
 }
 function upcomingDays(rows,b,now=Date.now()){
