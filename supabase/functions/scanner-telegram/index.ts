@@ -11,7 +11,7 @@ function html(value:unknown){
 }
 function leagueProfitLines(p:any):string[]{
  const data=p.league_profit
- if(!data||!data.league||!data.market)return []
+ if(!data||!data.market)return []
  function line(title:string,s:any){
   const n=Number(s?.n),profit=Number(s?.profit),yieldPct=Number(s?.yield)
   if(!Number.isSafeInteger(n)||n<=0||s?.profit==null||s?.yield==null||!Number.isFinite(profit)||!Number.isFinite(yieldPct))return '📈 '+title+' · Sin muestra liquidada'
@@ -19,9 +19,7 @@ function leagueProfitLines(p:any):string[]{
   const emoji=profit>0?'🟢':profit<0?'🔴':'⚪'
   return emoji+' '+title+' · <b>'+fmt(profit)+' u</b> · Yield '+fmt(yieldPct)+'% · '+n+' '+(n===1?'señal':'señales')
  }
- const same=Number(data.league.n)===Number(data.market.n)
- return same?[line('Profit liga · '+html(labels[p.market]??p.market),data.market),'  Historial del bot/modelo · Stake fijo 1 u']:
- [line('Profit liga (bot/modelo)',data.league),line('Profit · '+html(labels[p.market]??p.market),data.market),'  Historial liquidado · Stake fijo 1 u']
+ return [line('Profit liga · '+html(labels[p.market]??p.market),data.market),'  Historial liquidado del bot/modelo · Stake fijo 1 u']
 }
 function message(p:any){
  const date=new Date(p.kick)
