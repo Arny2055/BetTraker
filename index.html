@@ -266,6 +266,8 @@ body:has(#tabs #bots.on):not(:has(#scores)) header{margin:8px 0 14px}
 :where(body:has(#tabs #bots.on):not(:has(#scores))) #app .league [data-bots]>article details>summary{background:#0c2936;padding:10px 12px;min-height:44px}
 :where(body:has(#tabs #bots.on):not(:has(#scores))) #app .league [data-bots]>article details>section{border:0;border-radius:0;padding:10px;margin:0}
 :where(body:has(#tabs #bots.on):not(:has(#scores))) #app .league [data-bots]>article details>article{border-radius:0;margin:0;border-top:1px solid #10303a}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #botSectionNav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:10px 0;padding:5px;background:#061d29;border:1px solid #234654;border-radius:10px}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #botSectionNav button{min-width:0;min-height:44px;padding:8px 5px;font-size:14px}
 :where(body:has(#tabs #bots.on):not(:has(#scores))) #app #returnBots{margin:0 0 9px}
 :where(body:has(#tabs #bots.on):not(:has(#scores))) #app #reviewNav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin:9px 0 12px;padding:6px;background:#061d29;border:1px solid #183845;border-radius:10px}
 :where(body:has(#tabs #bots.on):not(:has(#scores))) #app #reviewNav:has(button[data-view=leagueProfit]){grid-template-columns:repeat(5,minmax(0,1fr))}
@@ -447,7 +449,7 @@ sessionStorage.removeItem(sessionKey)
 function syncAccount(){
 const next=readSession()
 if(next?.email!==session?.email){
-session=next
+session=next;botSection='pre'
 $('account').textContent=session?'Mi cuenta':'Entrar'
 accountPage()
 return false
@@ -462,7 +464,7 @@ persistSession()
 $('account').textContent='Mi cuenta'
 }
 function clearAccount(){
-session=null;reviewing=null
+session=null;reviewing=null;botSection='pre'
 scoreMode='all';favoriteFilter='all';openedLeague=null
 persistSession()
 $('account').textContent='Entrar'
@@ -864,7 +866,7 @@ $('account').textContent=session?'Mi cuenta':'Entrar'
 $('account').onclick=accountPage
 const callback=new URLSearchParams(location.hash.slice(1))
 if(location.hash)history.replaceState(null,'',location.pathname+location.search)
-let leagues=[],day=date(Date.now()),tab='games',version=0
+let leagues=[],day=date(Date.now()),tab='games',version=0,botSection='pre'
 function error(e){$('msg').textContent=e.message||e}
 window.onunhandledrejection=e=>error(e.reason)
 async function request(path,data,method=data?'POST':'GET',retry=true){
@@ -2486,31 +2488,56 @@ function liveResearchPanel(v){
  panel.open=true
  return panel
 }
+function botSectionNav(capacity){
+ if(capacity.manage_accounts!==true)return ''
+ return '<div id=botSectionNav role=group aria-label="Tipo de bot">'+[['pre','Prepartido'],['live','En vivo']].map(([id,label])=>'<button type=button data-bot-section="'+id+'" aria-pressed="'+(botSection===id)+'" class="'+(botSection===id?'on':'')+'">'+label+'</button>').join('')+'</div>'
+}
+function bindBotSectionNav(){
+ const nav=$('botSectionNav')
+ if(!nav)return
+ for(const button of nav.querySelectorAll('[data-bot-section]'))button.onclick=()=>{
+  const next=button.dataset.botSection
+  if(next===botSection)return
+  botSection=next;reviewing=null;render('bots')
+ }
+}
 async function botList(v){
-if(!session)return accountPage()
-const [bs,capacity]=await Promise.all([api('bots?order=name'),request('rest/v1/rpc/sc_capacity',{})])
-const full=bs.length>=capacity.bot_limit,allowMultiple=capacity.allow_multi_selection===true,allowConsensus=capacity.allow_consensus===true
-let all=[]
-for(let i=0;;i+=500){let page=await api('picks?select=bot,fid,market,price,book,prob,ev,created,model:rules->>model,frequency_rules:rules->frequency_rules,frequency_snapshot:rules->frequency_snapshot,yield_decision:rules->>yield_decision,profit,entry_kick,eval_state,rescheduled_to,close_price,close_book,close_at,close_kick,clv_pct,sc_games(lid,home,away,kick,hg,ag,status)&order=created.desc,bot,fid,market,entry_kick&limit=500&offset='+i);all.push(...page);if(page.length<500)break}
-if(v!==version)return
-const access=capacity.permissions||{},activeCount=bs.filter(x=>x.active).length
-for(const bot of bs){bot.access=access;bot.canCompare=access.comparisons===true;bot.canYield=access.yield_filter===true}
-if(reviewing){
-const selected=bs.find(b=>b.id===reviewing.id)
-if(selected)return review(selected,all.filter(p=>p.bot===selected.id),reviewing.view)
-reviewing=null
-}
-app.innerHTML='<section><div class=row><h2>Mis bots</h2><button class=on id=add>+ Crear bot</button></div><small>Cuenta · '+esc(session.email)+'<br>'+(capacity.manage_accounts?'Administrador':access.vip?'BETAGS VIP':'BETAGS básico')+' · '+(allowMultiple?'Selecciones múltiples':'Una selección por bot')+'<br>Mis bots · '+bs.length+' de '+capacity.bot_limit+' lugares ocupados.<br>'+(full?'Elimina un bot para crear otro. Los pausados y silenciados también cuentan.':'Cada bot usa su horario de revisión y las cuotas disponibles.')+'</small></section>'
-$('add').disabled=full
-if(full)$('add').textContent='Límite alcanzado'
-else $('add').onclick=()=>edit({},allowMultiple,allowConsensus,capacity.manage_accounts===true,access)
-const cards=[]
-const researchCard=capacity.manage_accounts===true?liveResearchPanel(v):null
-function sortCards(){
-const rank=b=>!b.active?2:b.telegram_muted?1:0
-for(const card of [...cards].sort((a,b)=>rank(a.bot)-rank(b.bot)))app.append(card.node)
-if(researchCard)app.append(researchCard)
-}
+ if(!session)return accountPage()
+ const [capacity,preBots]=await Promise.all([request('rest/v1/rpc/sc_capacity',{}),botSection==='pre'?api('bots?order=name'):null])
+ if(v!==version)return
+ if(capacity.manage_accounts===true&&botSection==='live'){
+  reviewing=null
+  app.innerHTML='<section><h2>Mis bots</h2>'+botSectionNav(capacity)+'</section>'
+  bindBotSectionNav()
+  app.append(liveResearchPanel(v))
+  return
+ }
+ botSection='pre'
+ const bs=preBots??await api('bots?order=name')
+ if(v!==version)return
+ const full=bs.length>=capacity.bot_limit,allowMultiple=capacity.allow_multi_selection===true,allowConsensus=capacity.allow_consensus===true
+ const access=capacity.permissions||{},activeCount=bs.filter(x=>x.active).length
+ app.innerHTML='<section><div class=row><h2>Mis bots</h2><button class=on id=add disabled>+ Crear bot</button></div>'+botSectionNav(capacity)+'<small>Cuenta · '+esc(session.email)+'<br>'+(capacity.manage_accounts?'Administrador':access.vip?'BETAGS VIP':'BETAGS básico')+' · '+(allowMultiple?'Selecciones múltiples':'Una selección por bot')+'<br>Mis bots · '+bs.length+' de '+capacity.bot_limit+' lugares ocupados.<br>'+(full?'Elimina un bot para crear otro. Los pausados y silenciados también cuentan.':'Cada bot usa su horario de revisión y las cuotas disponibles.')+'</small></section><p role=status id=botListStatus>Consultando historial…</p>'
+ bindBotSectionNav()
+ let all=[]
+ for(let i=0;bs.length;i+=500){let page=await api('picks?select=bot,fid,market,price,book,prob,ev,created,model:rules->>model,frequency_rules:rules->frequency_rules,frequency_snapshot:rules->frequency_snapshot,yield_decision:rules->>yield_decision,profit,entry_kick,eval_state,rescheduled_to,close_price,close_book,close_at,close_kick,clv_pct,sc_games(lid,home,away,kick,hg,ag,status)&order=created.desc,bot,fid,market,entry_kick&limit=500&offset='+i);if(v!==version)return;all.push(...page);if(page.length<500)break}
+ if(v!==version)return
+ for(const bot of bs){bot.access=access;bot.canCompare=access.comparisons===true;bot.canYield=access.yield_filter===true}
+ if(reviewing){
+ const selected=bs.find(b=>b.id===reviewing.id)
+ if(selected)return review(selected,all.filter(p=>p.bot===selected.id),reviewing.view)
+ reviewing=null
+ }
+ if(bs.length)$('botListStatus').remove()
+ else $('botListStatus').textContent='No tienes bots de prepartido.'
+ $('add').disabled=full
+ if(full)$('add').textContent='Límite alcanzado'
+ else $('add').onclick=()=>edit({},allowMultiple,allowConsensus,capacity.manage_accounts===true,access)
+ const cards=[]
+ function sortCards(){
+ const rank=b=>!b.active?2:b.telegram_muted?1:0
+ for(const card of [...cards].sort((a,b)=>rank(a.bot)-rank(b.bot)))app.append(card.node)
+ }
 for(let b of bs){
 let ps=all.filter(x=>x.bot===b.id),el=document.createElement('article'),needsSelection=!allowMultiple&&b.markets.length!==1,needsPermission=botNeedsPermission(b,access),activeLimit=!b.active&&activeCount>=capacity.bot_limit
 el.innerHTML='<em>'+(b.active?'ACTIVO':'EN PAUSA')+' · '+b.leagues.length+' LIGAS</em><h2>'+esc(b.name)+'</h2><p>'+methodName(b)+' · '+timing(b)+'</p><small>Cuotas · '+esc(bookmakerName(b))+' · Stake '+fmt(b.stake)+' '+esc(b.stake_unit)+'</small>'+marketBreakdown(b,ps,b.stake,b.stake_unit,false)+(b.auto_mute?'<p>Filtro Premium · '+b.mute_sample+' picks · Yield mínimo '+b.mute_yield+'%</p>':'')+(b.muted_leagues?.length?'<p>🔕 Telegram · '+b.muted_leagues.length+' ligas silenciadas</p>':'')+(needsSelection?'<p class=neg>Elige una sola selección en Editar para poder activar este bot. Tu historial se conserva.</p>':'')+(needsPermission?'<p class=neg>Permiso retirado · Edita la estrategia antes de activar. Tu historial se conserva.</p>':'')+(activeLimit?'<small>Límite de bots activos alcanzado. Pausa otro bot para activarlo.</small>':'')+'<button class="reviewButton on">Revisar bot</button><div class=row><button>Editar</button><button>'+(b.active?'Pausar':'Activar')+'</button></div>'+muteControl()+'<button type=button class=removeBot>Eliminar bot</button>'
