@@ -213,6 +213,16 @@ body:has(#scores) header{margin:8px 0 14px}
 .botStatus.isPaused{color:#ffb4af;background:#401b21;border-color:#e65b61}
 .botStatus.isActive{color:#85e6b5;background:#103828;border-color:#2a9c6b}
 .botPauseNotice{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0 14px}
+.apiUsageTop{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.apiUsageTop h3{margin:5px 0 4px}
+.apiUsageNumbers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:14px 0}
+.apiUsageNumber{background:#0b2430;border:1px solid #214655;border-radius:10px;padding:12px}
+.apiUsageNumber strong{display:block;font-size:clamp(20px,5vw,28px);font-weight:800;font-variant-numeric:tabular-nums;color:#e9f6fb}
+.apiUsageBar{height:10px;overflow:hidden;border-radius:8px;background:#203845;margin:10px 0}
+.apiUsageBar span{display:block;height:100%;border-radius:8px;background:#59e6af}
+.apiUsageBar.warning span{background:#f3b748}.apiUsageBar.danger span{background:#f07178}
+.apiUsageStatus{font-weight:700;color:#7ee9bc}.apiUsageStatus.warning{color:#f3c16a}.apiUsageStatus.danger{color:#ff9e92}
+.apiUsageFooter{display:block;margin-top:12px}
 /* BOT VISUAL THEME — same palette as Partidos. No script or data changes. */
 body:has(#tabs #bots.on):not(:has(#scores)){background:#03121b;padding-top:6px}
 body:has(#tabs #bots.on):not(:has(#scores)) header{margin:8px 0 14px}
@@ -771,6 +781,33 @@ if(selected===user.id){card.open=true;note.textContent=notice}
 $('findOwner').oninput=e=>{for(const [c,email] of cards)c.hidden=!String(email).toLowerCase().includes(e.target.value.trim().toLowerCase())}
 if(selected)app.querySelector('.ledger[open]')?.scrollIntoView({block:'start'})
 }
+function apiFootballUsagePanel(anchor){
+const panel=document.createElement('section')
+panel.id='apiFootballUsage'
+panel.innerHTML='<div class=apiUsageTop><div><em>API-FOOTBALL</em><h3>Consumo diario</h3><small>Cuota oficial de la suscripción</small></div><button type=button id=apiUsageRefresh>Actualizar</button></div><div role=status id=apiUsageBody><p>Consultando consumo…</p></div>'
+anchor.after(panel)
+const body=panel.querySelector('#apiUsageBody'),button=panel.querySelector('#apiUsageRefresh'),account=session?.email
+const alive=()=>panel.isConnected&&tab==='account'&&session?.email===account
+let timer,busy=false,last=null
+const nf=new Intl.NumberFormat('es-MX')
+function draw(u){
+ if(!u||!Number.isInteger(u.used)||u.used<0||!Number.isInteger(u.daily_limit)||u.daily_limit<=0||!Number.isFinite(Date.parse(u.checked_at))){body.textContent='Aún no hay una lectura del proveedor. Intenta en unos minutos.';return}
+ const percent=u.used/u.daily_limit*100,remaining=Math.max(0,u.daily_limit-u.used),stale=Date.now()-Date.parse(u.checked_at)>8*60000
+ const tone=percent>=90?'danger':percent>=75?'warning':''
+ const label=percent>=100?'Cuota agotada':percent>=90?'Consumo crítico':percent>=75?'Consumo elevado':'Cuota disponible'
+ const time=new Date(u.checked_at).toLocaleString('es-MX',{timeZone:'America/Mexico_City',dateStyle:'short',timeStyle:'medium'})
+ body.innerHTML='<div class=apiUsageNumbers><div class=apiUsageNumber><small>Llamadas usadas</small><strong>'+nf.format(u.used)+'</strong></div><div class=apiUsageNumber><small>Llamadas restantes</small><strong>'+nf.format(remaining)+'</strong></div></div><div class=row><small>Límite diario: '+nf.format(u.daily_limit)+'</small><strong>'+percent.toFixed(1)+'%</strong></div><div class="apiUsageBar '+tone+'" role=progressbar aria-label="Consumo de cuota" aria-valuemin=0 aria-valuemax=100 aria-valuenow="'+Math.min(100,Math.round(percent))+'"><span style="width:'+Math.min(100,Math.max(0,percent))+'%"></span></div><small class="apiUsageStatus '+(stale?'warning':tone)+'">'+(stale?'Lectura no reciente · último dato disponible':label)+'</small><small class=apiUsageFooter>'+(u.plan?'Plan: '+esc(u.plan)+' · ':'')+'Proveedor actualizado: '+esc(time)+' (hora de Aguascalientes). Lectura automática cada 5 min.</small>'
+}
+async function refresh(){
+ if(!alive()||busy)return;
+ clearTimeout(timer);busy=true;button.disabled=true
+ try{const u=await request('rest/v1/rpc/sc_api_football_usage',{});if(alive()){last=u;draw(u)}}
+ catch{if(alive()){if(last){draw(last);body.insertAdjacentHTML('beforeend','<small class="apiUsageStatus warning">No se pudo actualizar la lectura.</small>')}else body.textContent='No se pudo consultar la cuota. Intenta de nuevo.'}}
+ finally{busy=false;if(alive()){button.disabled=false;timer=setTimeout(refresh,60000)}}
+}
+button.onclick=refresh
+refresh()
+}
 function accountPage(){
 version++;tab='account';reviewing=null
 $('games').className=$('bots').className='';$('msg').textContent=''
@@ -782,6 +819,7 @@ if(manage.isConnected)$('accountAccess').textContent=(c.manage_accounts?'Adminis
 if(manage.isConnected&&c.manage_accounts===true){
 manage.hidden=false
 manage.onclick=()=>ownerPage()
+ if(!$('apiFootballUsage'))apiFootballUsagePanel(manage.closest('section'))
 }
 }).catch(()=>{})
 bindPassword()
