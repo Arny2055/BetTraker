@@ -9,6 +9,20 @@ const labels:Record<string,string>={'1':'Victoria local','X':'Empate','2':'Victo
 function html(value:unknown){
  return String(value??'').replace(/[\r\n\t]+/g,' ').trim().replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
 }
+function leagueProfitLines(p:any):string[]{
+ const data=p.league_profit
+ if(!data||!data.league||!data.market)return []
+ function line(title:string,s:any){
+  const n=Number(s?.n),profit=Number(s?.profit),yieldPct=Number(s?.yield)
+  if(!Number.isSafeInteger(n)||n<=0||s?.profit==null||s?.yield==null||!Number.isFinite(profit)||!Number.isFinite(yieldPct))return '📈 '+title+' · Sin muestra liquidada'
+  const fmt=(v:number)=>(v>0?'+':'')+v.toFixed(2)
+  const emoji=profit>0?'🟢':profit<0?'🔴':'⚪'
+  return emoji+' '+title+' · <b>'+fmt(profit)+' u</b> · Yield '+fmt(yieldPct)+'% · '+n+' '+(n===1?'señal':'señales')
+ }
+ const same=Number(data.league.n)===Number(data.market.n)
+ return same?[line('Profit liga · '+html(labels[p.market]??p.market),data.market),'  Historial del bot/modelo · Stake fijo 1 u']:
+ [line('Profit liga (bot/modelo)',data.league),line('Profit · '+html(labels[p.market]??p.market),data.market),'  Historial liquidado · Stake fijo 1 u']
+}
 function message(p:any){
  const date=new Date(p.kick)
  const zone='America/Mexico_City'
@@ -33,6 +47,7 @@ function message(p:any){
   ...(pure?[]:[indicator+' Valor esperado (EV) · <b>'+value+'</b>']),
   '',
   '📐 Modelo · '+(p.model==='frequency_pure_v1'?'Frecuencia pura':p.model==='frequency_bayes_v1'?'Frecuencia bayesiana':p.model==='consensus_v1'?'Consensus adaptativo':p.model==='cmp_poisson_v1'?'Poisson Conway-Maxwell':p.model==='dixon_coles_poisson_v1'?'Poisson Dixon-Coles':p.model==='maher_poisson_v1'?'Poisson Maher':p.model==='force_poisson_v1'?'Poisson de fuerzas':'Poisson geométrico'),
+  ...(p.league_profit?['',...leagueProfitLines(p)]:[]),
   '🤖 <b>BETAGS</b> · '+html(p.bot)
  ].join('\n')
 }
