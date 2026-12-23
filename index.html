@@ -872,7 +872,7 @@ window.onunhandledrejection=e=>error(e.reason)
 async function request(path,data,method=data?'POST':'GET',retry=true){
 const initialOwner=session?.email
 let headers={apikey:key,'Content-Type':'application/json'}
-const privateData=(!!session&&path.startsWith('rest/v1/sc_board?'))||path.startsWith('rest/v1/rpc/')||path==='functions/v1/betags-r2-history'||/^rest\/v1\/sc_(bots|picks)/.test(path)
+const privateData=(!!session&&path.startsWith('rest/v1/sc_board?'))||path.startsWith('rest/v1/rpc/')||path==='functions/v1/betags-r2-history'||/^rest\/v1\/sc_(bots|picks|copilot_decisions)/.test(path)
 if(privateData){
 const owner=session?.email
 if(!await ensureSession()||session?.email!==owner){if(!session)accountPage();throw Error('Entra a tu cuenta para consultar tus bots.')}
@@ -2501,6 +2501,32 @@ function bindBotSectionNav(){
   botSection=next;reviewing=null;render('bots')
  }
 }
+
+function copilotShadowPanel(v){
+ const panel=document.createElement('details');panel.className='league'
+ panel.innerHTML='<summary><strong>BETAGS Copilot<small>Supervisor privado · Modo sombra</small></strong></summary><section><small>Observa tus señales de prepartido y One More Goal sin bloquear Telegram. Evalúa cada bot, liga, selección y modelo por separado.</small><p>Condición experimental: 30 señales liquidadas · Yield mínimo 3% · Límite inferior aproximado al 97.5% superior a cero. Ninguna candidatura equivale a una validación fuera de muestra.</p><button type=button data-copilot-refresh>Actualizar decisiones</button><div role=status data-copilot-status></div></section>'
+ const status=panel.querySelector('[data-copilot-status]'),refresh=panel.querySelector('[data-copilot-refresh]')
+ const alive=()=>panel.isConnected&&v===version
+ let busy=false,loaded=false
+ const signed=x=>x==null?'—':(Number(x)>0?'+':'')+Number(x).toFixed(2)
+ async function load(){
+  if(busy||!alive())return
+  busy=true;refresh.disabled=true;status.textContent='Consultando decisiones…'
+  try{
+   const rows=await api('copilot_decisions?select=modality,bot_label,league,selection,model,sample,history_profit,history_yield,lower_yield,decision,reason,observed_at&order=observed_at.desc&limit=50')
+   if(!alive())return
+   loaded=true
+   if(!rows.length){status.innerHTML='<p>Copilot está observando. La bitácora se llenará cuando el radar registre nuevas señales.</p>';return}
+   const reason={sample_insufficient:'Muestra insuficiente',yield_below_threshold:'Yield inferior al umbral',candidate_requires_validation:'Candidata · requiere validación',uncertainty:'Incertidumbre estadística'}
+   status.innerHTML='<p>Últimas '+rows.length+' decisiones prospectivas · '+rows.filter(x=>x.decision==='candidate').length+' candidatas · '+rows.filter(x=>x.decision==='negative').length+' no rentables según umbral · '+rows.filter(x=>x.decision==='watch').length+' en observación</p>'+rows.map(x=>'<article><em>'+esc(x.modality==='live'?'LIVE':'PREMATCH')+' · '+esc(x.bot_label)+'</em><h3>'+esc(x.league)+' · '+esc(labels[x.selection]||x.selection)+'</h3><small>'+esc(x.modality==='prematch'?modelName(x.model):x.model)+' · '+Number(x.sample)+' señales liquidadas</small><p class="'+(x.decision==='candidate'?'pos':x.decision==='negative'?'neg':'')+'">'+esc(reason[x.reason]||x.decision)+'</p><small>Profit '+signed(x.history_profit)+' u · Yield '+signed(x.history_yield)+'% · Límite inferior '+signed(x.lower_yield)+'%</small></article>').join('')
+  }catch(e){if(alive())status.textContent='No se pudo consultar Copilot. Vuelve a intentar.'}
+  finally{busy=false;refresh.disabled=false}
+ }
+ panel.ontoggle=()=>{if(panel.open&&!loaded)load()}
+ refresh.onclick=load
+ return panel
+}
+
 async function botList(v){
  if(!session)return accountPage()
  const [capacity,preBots]=await Promise.all([request('rest/v1/rpc/sc_capacity',{}),botSection==='pre'?api('bots?order=name'):null])
@@ -2509,7 +2535,7 @@ async function botList(v){
   reviewing=null
   app.innerHTML='<section><h2>Mis bots</h2>'+botSectionNav(capacity)+'</section>'
   bindBotSectionNav()
-  app.append(liveResearchPanel(v))
+  app.append(copilotShadowPanel(v),liveResearchPanel(v))
   return
  }
  botSection='pre'
@@ -2519,6 +2545,7 @@ async function botList(v){
  const access=capacity.permissions||{},activeCount=bs.filter(x=>x.active).length
  app.innerHTML='<section><div class=row><h2>Mis bots</h2><button class=on id=add disabled>+ Crear bot</button></div>'+botSectionNav(capacity)+'<small>Cuenta · '+esc(session.email)+'<br>'+(capacity.manage_accounts?'Administrador':access.vip?'BETAGS VIP':'BETAGS básico')+' · '+(allowMultiple?'Selecciones múltiples':'Una selección por bot')+'<br>Mis bots · '+bs.length+' de '+capacity.bot_limit+' lugares ocupados.<br>'+(full?'Elimina un bot para crear otro. Los pausados y silenciados también cuentan.':'Cada bot usa su horario de revisión y las cuotas disponibles.')+'</small></section><p role=status id=botListStatus>Consultando historial…</p>'
  bindBotSectionNav()
+ if(capacity.manage_accounts===true)app.append(copilotShadowPanel(v))
  let all=[]
  for(let i=0;bs.length;i+=500){let page=await api('picks?select=bot,fid,market,price,book,prob,ev,created,model:rules->>model,frequency_rules:rules->frequency_rules,frequency_snapshot:rules->frequency_snapshot,yield_decision:rules->>yield_decision,profit,entry_kick,eval_state,rescheduled_to,close_price,close_book,close_at,close_kick,clv_pct,sc_games(lid,home,away,kick,hg,ag,status)&order=created.desc,bot,fid,market,entry_kick&limit=500&offset='+i);if(v!==version)return;all.push(...page);if(page.length<500)break}
  if(v!==version)return
