@@ -223,6 +223,14 @@ body:has(#scores) header{margin:8px 0 14px}
 .apiUsageBar.warning span{background:#f3b748}.apiUsageBar.danger span{background:#f07178}
 .apiUsageStatus{font-weight:700;color:#7ee9bc}.apiUsageStatus.warning{color:#f3c16a}.apiUsageStatus.danger{color:#ff9e92}
 .apiUsageFooter{display:block;margin-top:12px}
+.cpHealthGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}
+.cpHealthMetric{padding:10px;background:#0c2936;border:1px solid #214655;border-radius:9px}
+.cpHealthMetric b{display:block;font-size:22px;color:#eaf4f8;font-variant-numeric:tabular-nums}
+.cpHealthFlag{font-size:12px;font-weight:800;display:inline-block;padding:4px 8px;border-radius:6px;background:#153743;color:#c2d7e3}
+.cpHealthFlag.warn{background:#48371b;color:#ffcf83}.cpHealthFlag.bad{background:#481f24;color:#ffb4af}.cpHealthFlag.good{background:#12382a;color:#8ae7bf}
+.cpSupervisorRow{padding:10px 0;border-bottom:1px solid #214655}.cpSupervisorRow:last-child{border-bottom:0}
+.cpHealthNav{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.cpHealthNav button{width:auto;flex:1;min-width:85px}
+.cpSupervisorDetails{margin:10px 0}
 /* BOT VISUAL THEME — same palette as Partidos. No script or data changes. */
 body:has(#tabs #bots.on):not(:has(#scores)){background:#03121b;padding-top:6px}
 body:has(#tabs #bots.on):not(:has(#scores)) header{margin:8px 0 14px}
@@ -2588,14 +2596,69 @@ function bindBotSectionNav(){
 }
 
 
+function copilotSupervisorUI(root,data,modality,displayModel){
+ if(!root?.isConnected)return
+ const num=x=>Number(x||0).toLocaleString('es-MX')
+ const pct=x=>x==null?'—':(Number(x)>0?'+':'')+Number(x).toFixed(2)+'%'
+ const fixed=x=>x==null?'—':Number(x).toFixed(2)
+ const signed=x=>x==null?'—':(Number(x)>0?'+':'')+Number(x).toFixed(2)
+ const flag=(state)=>({deteriorated:['bad','Deterioro confirmado'],warning:['warn','Alerta temprana'],monitoring:['good','En seguimiento'],insufficient:['','Muestra insuficiente'],paper_candidate:['good','Candidata a prueba prospectiva'],not_confirmed:['bad','No confirmó en validación'],one_model:['','Falta comparador']}[state]||['','En observación'])
+ const stat=(n,label)=>'<div class=cpHealthMetric><small>'+esc(label)+'</small><b>'+num(n)+'</b></div>'
+ const badge=s=>{const [tone,label]=flag(s);return '<span class="cpHealthFlag '+tone+'">'+esc(label)+'</span>'}
+ const time=x=>x?new Date(x).toLocaleString('es-MX',{timeZone:'America/Mexico_City',dateStyle:'short',timeStyle:'short'}):'—'
+ if(!data){root.innerHTML='<h3>Supervisión avanzada</h3><small>Esperando la primera lectura automática.</small>';return}
+ const stats=data.modality_stats?.[modality]||{},all=(data.groups||[]).filter(x=>x.modality===modality),lab=data.historical_lab||{},obs=(data.lab||[]).filter(x=>x.modality===modality)
+ const more=Number(stats.groups||0)>all.length
+ root.innerHTML='<h3>Supervisión avanzada</h3><small>Lectura '+esc(time(data.checked_at))+' · Actualización automática cada 15 min. '+(Date.now()-Date.parse(data.checked_at)>30*60000?'Lectura no reciente. ':'')+'Solo estrategias con reglas compatibles; datos operativos confirmados.</small><div class=cpHealthGrid>'+stat(stats.groups,'Grupos de mercado')+stat(stats.signals,'Señales liquidadas')+stat(stats.warning,'Alertas tempranas')+stat(stats.deteriorated,'Deterioros')+'</div>'+
+ '<div class=cpHealthNav><button type=button data-supervisortab=health class=on>Salud y modelos</button><button type=button data-supervisortab=lab>Laboratorio</button><button type=button data-supervisortab=risk>Riesgo</button><button type=button data-supervisortab=api>API</button></div><div data-supervisorbody></div>'
+ const view=root.querySelector('[data-supervisorbody]')
+ const name=x=>esc(displayModel(x)),market=x=>esc(labels[x.selection]||x.selection)
+ const row=x=>'<div class=cpSupervisorRow><strong>'+esc(x.league)+' · '+market(x)+'</strong><small>'+esc(x.bot_label)+' · '+name(x)+'</small>'+badge(x.health?.state)+'<p>Yield <b class="'+(Number(x.yield_pct)<0?'neg':'pos')+'">'+pct(x.yield_pct)+'</b> · '+num(x.n)+' confirmadas · Profit '+signed(x.profit)+' u</p><small>Últimas '+num(x.health?.recent_n)+' · '+pct(x.health?.recent_yield)+' | Previas '+num(x.health?.prior_n)+' · '+pct(x.health?.prior_yield)+' | Drawdown '+fixed(x.health?.drawdown)+' u</small><small>Prob. media '+pct(x.predicted_pct)+' · Aciertos '+pct(x.actual_pct)+' · Brier '+fixed(x.brier)+' · CLV '+pct(x.clv_avg)+' ('+num(x.clv_n)+')</small></div>'
+ function health(){
+  view.innerHTML='<p><b>Salud por bot, liga, selección y modelo</b></p><small>El deterioro necesita 20 señales reales recientes y al menos 30 anteriores. El bloqueo adicional exige un límite superior aproximado del rendimiento reciente por debajo de cero; solo aplica a bots con filtro Telegram activado. No cuenta simulaciones.</small><label>Buscar liga, mercado, bot o modelo<input type=search data-healthfilter placeholder="Ej. Over 2.5, Premier League"></label><label>Estado<select data-healthstate><option value=all>Todos</option><option value=deteriorated>Deteriorados</option><option value=warning>Alerta temprana</option><option value=monitoring>En seguimiento</option><option value=insufficient>Muestra insuficiente</option></select></label><div data-healthrows></div><button type=button data-healthmore>Ver más</button>'
+  const input=view.querySelector('[data-healthfilter]'),state=view.querySelector('[data-healthstate]'),results=view.querySelector('[data-healthrows]'),moreButton=view.querySelector('[data-healthmore]')
+  let limit=12;
+  function draw(reset=false){
+   if(reset)limit=12
+   const q=input.value.trim().toLocaleLowerCase(),rows=all.filter(x=>(state.value==='all'||x.health?.state===state.value)&&(!q||[x.league,x.bot_label,labels[x.selection]||x.selection,displayModel(x)].join(' ').toLocaleLowerCase().includes(q)))
+   results.innerHTML='<small>'+num(rows.length)+' grupos encontrados'+(more?' · Muestra de grupos con mayor historial':'')+'</small>'+(rows.length?rows.slice(0,limit).map(row).join(''):'<p>No hay grupos que coincidan con el filtro.</p>')
+   moreButton.hidden=rows.length<=limit
+  }
+  input.oninput=()=>draw(true);state.onchange=()=>draw(true);moreButton.onclick=()=>{limit+=12;draw()};draw()
+ }
+ function laboratory(){
+  const findings=(lab.findings||[]).map(x=>({...x,modality:'prematch',bot_label:x.name}))
+  view.innerHTML='<h3>Laboratorio de modelos</h3><small>Simula las reglas actuales del bot y sus modelos alternativos con capturas históricas verificadas. Una prueba por hora, ventana de 7 días completos: primer 70% del tiempo para seleccionar, último 30% para validar. No usa datos futuros en las señales, no modifica reglas ni envía alertas.</small>'+
+   (modality==='prematch'?'<div class=cpHealthGrid>'+stat(lab.ready,'Pruebas listas')+stat(lab.group_count,'Grupos simulados')+stat(lab.archive_required,'Archivo pendiente')+stat(lab.failed,'Pruebas fallidas')+'</div><small>Última prueba: '+esc(time(lab.latest_at))+'</small>'+
+    (findings.length?findings.slice(0,20).map(x=>'<div class=cpSupervisorRow><b>'+esc(x.league)+' · '+market(x)+'</b><small>'+esc(x.name)+' · '+name(x)+' · '+num(x.tested_models)+' modelos probados</small>'+badge(x.verdict)+'<small>Entrenamiento '+num(x.train_n)+' · '+pct(x.train_yield)+' | Validación '+num(x.test_n)+' · '+pct(x.test_yield)+'</small></div>').join(''):'<p>No hay candidatas con suficiente historial y rendimiento de entrenamiento. No se recomendará un modelo antes de contar con evidencia.</p>')+
+    ((lab.latest_runs||[]).length?'<details class=cpSupervisorDetails><summary>Últimas pruebas</summary>'+lab.latest_runs.map(x=>'<div class=cpSupervisorRow><b>'+esc(x.name)+' · '+esc(displayModel({...x,modality:'prematch'}))+'</b><small>'+esc(x.first_day)+' — '+esc(x.last_day)+' · '+num(x.groups)+' grupos · '+esc({ready:'Completa',archive_required:'Histórico pendiente de recuperar',failed:'No completada'}[x.status]||x.status)+'</small></div>').join('')+'</details>':''):'<p>El backtesting automático de cuotas históricas se ejecuta en prepartido. Live se evalúa con señales observadas y confirmadas; no se inventan cuotas en vivo pasadas.</p>')+
+   '<h3>Comparación temporal operativa</h3><small>Entrenamiento y tramo final separados por fecha de partido. Se evalúan estrategias ya registradas y se selecciona por entrenamiento, no por la validación. Toda candidata requiere una nueva prueba prospectiva.</small>'+
+   (obs.length?obs.slice(0,15).map(x=>'<div class=cpSupervisorRow><b>'+esc(x.league)+' · '+market(x)+'</b><small>'+esc(x.bot_label)+' · '+name(x)+'</small>'+badge(x.verdict)+'<small>Entrenamiento '+num(x.train_n)+' · '+pct(x.train_yield)+' | Validación '+num(x.test_n)+' · '+pct(x.test_yield)+'</small></div>').join(''):'<p>Todavía no hay estrategia operativa que cumpla 30 señales y el rendimiento mínimo del entrenamiento.</p>')
+ }
+ function risk(){
+  view.innerHTML='<h3>Concentración de señales prepartido</h3><small>Advertencia informativa; no calcula exposición monetaria ni modifica el stake. No equivale a apuestas realizadas.</small><div class=cpHealthGrid>'+stat(data.match_overlap_count,'Partidos con concentración')+stat(data.overlap_count,'Selecciones repetidas')+'</div>'+
+  ((data.match_overlap||[]).length?data.match_overlap.map(x=>'<div class=cpSupervisorRow><b>'+esc(x.home)+' – '+esc(x.away)+'</b><small>'+num(x.signals)+' señales · '+num(x.bots)+' bots · '+num(x.selections)+' selecciones · '+num(x.models)+' modelos</small></div>').join(''):'<p>Sin concentración pendiente en la última lectura.</p>')+
+  ((data.overlap||[]).length?'<details><summary>Duplicidad y divergencia de probabilidad</summary>'+data.overlap.map(x=>'<div class=cpSupervisorRow><b>'+esc(x.home)+' – '+esc(x.away)+' · '+market(x)+'</b><small>'+num(x.overlapping_bots)+' bots · '+num(x.models)+' modelos · diferencia de estimación '+fixed(x.probability_spread)+' puntos porcentuales (capturas posiblemente distintas)</small></div>').join('')+'</details>':'')+
+  '<h3>Mayor drawdown por grupo</h3>'+([...all].sort((a,b)=>Number(b.health?.drawdown||0)-Number(a.health?.drawdown||0)).slice(0,5).map(x=>'<div class=cpSupervisorRow><b>'+esc(x.bot_label)+' · '+esc(x.league)+' · '+market(x)+'</b><small>'+fixed(x.health?.drawdown)+' u desde el máximo de la secuencia de hasta 100 señales reales.</small></div>').join('')||'<p>Sin historial suficiente.</p>')
+ }
+ function apiUsage(){
+  const q=data.quota;view.innerHTML='<h3>Uso de API-Football</h3><small>Cuota oficial vs. consultas internas registradas en las últimas 24 horas; son ventanas distintas y los registros incluyen intentos, no necesariamente consumo facturado.</small>'+
+   (q?'<div class=cpHealthGrid>'+stat(q.used,'Usadas (cuota oficial)')+stat(Math.max(0,Number(q.daily_limit)-Number(q.used)),'Disponibles')+'</div><small>Lectura del proveedor: '+esc(time(q.checked_at))+'</small>':'<p>Sin lectura reciente de cuota.</p>')+
+   '<div class=cpSupervisorRow><b>'+num(data.rapid_repeats)+' posibles consultas repetidas</b><small>Misma ruta de partido o cuota con menos de 10 s entre intentos (últimas 24 h). Requieren revisión; no se reducen automáticamente las consultas.</small></div>'+
+   (data.api||[]).map(x=>'<div class=cpSupervisorRow><div class=row><strong>'+esc(x.category)+'</strong><b>'+num(x.n)+'</b></div></div>').join('')
+ }
+ const tabs={health,lab:laboratory,risk,api:apiUsage}
+ root.querySelectorAll('[data-supervisortab]').forEach(btn=>btn.onclick=()=>{root.querySelectorAll('[data-supervisortab]').forEach(x=>x.classList.toggle('on',x===btn));tabs[btn.dataset.supervisortab]()})
+ health()
+}
 function copilotShadowPanel(v,modality='prematch'){
  const panel=document.createElement('details');panel.className='league'
- panel.innerHTML='<summary><strong>BETAGS Copilot<small>Supervisor privado · Telegram</small></strong></summary><section><small>Copilot solo controla Telegram. Todas las señales siguen en el historial y se liquidan normalmente, incluso las que no se envían.</small><p>Filtro experimental · 30 señales liquidadas · Yield mínimo 3% · Límite inferior aproximado al 97.5% mayor a cero. La candidatura requiere validación fuera de muestra.</p><div data-copilot-config></div><button type=button data-copilot-refresh>Actualizar decisiones</button><div role=status data-copilot-status></div><div data-copilot-impact></div><div data-copilot-recent></div></section>'
- const status=panel.querySelector('[data-copilot-status]'),refresh=panel.querySelector('[data-copilot-refresh]'),controls=panel.querySelector('[data-copilot-config]'),impact=panel.querySelector('[data-copilot-impact]'),recent=panel.querySelector('[data-copilot-recent]')
+ panel.innerHTML='<summary><strong>BETAGS Copilot<small>Supervisor privado · Telegram</small></strong></summary><section><small>Copilot solo controla Telegram. Todas las señales siguen en el historial y se liquidan normalmente, incluso las que no se envían.</small><p>Filtro experimental · 30 señales liquidadas · Yield mínimo 3% · Límite inferior aproximado al 97.5% mayor a cero. La candidatura requiere validación fuera de muestra.</p><div data-copilot-config></div><button type=button data-copilot-refresh>Actualizar decisiones</button><div role=status data-copilot-status></div><div data-copilot-impact></div><div data-copilot-supervisor></div><div data-copilot-recent></div></section>'
+ const status=panel.querySelector('[data-copilot-status]'),refresh=panel.querySelector('[data-copilot-refresh]'),controls=panel.querySelector('[data-copilot-config]'),impact=panel.querySelector('[data-copilot-impact]'),recent=panel.querySelector('[data-copilot-recent]'),supervisor=panel.querySelector('[data-copilot-supervisor]')
  const alive=()=>panel.isConnected&&v===version
  let busy=false,loaded=false,state=null
  const signed=x=>x==null?'—':(Number(x)>0?'+':'')+Number(x).toFixed(2)
- const reason={sample_insufficient:'Muestra insuficiente',yield_below_threshold:'Yield inferior al umbral',candidate_requires_validation:'Candidata · requiere validación',uncertainty:'Incertidumbre estadística',snapshot_missing:'Sin evaluación disponible'}
+ const reason={sample_insufficient:'Muestra insuficiente',yield_below_threshold:'Yield inferior al umbral',candidate_requires_validation:'Candidata · requiere validación',uncertainty:'Incertidumbre estadística',snapshot_missing:'Sin evaluación disponible',operational_deterioration:'Deterioro operativo confirmado',invalid_quote:'Cuota o probabilidad inválida',stale_quote:'Cuota desactualizada'}
  const liveNames={dixon_robinson_minute_v1:'Dixon–Robinson',cox_live_pilot_v1:'Poisson Cox dinámico',consensus_live_pilot_v1:'Consensus Live'}
  const displayModel=x=>x.modality==='prematch'?modelName(x.model):(liveNames[x.model]||x.model)
  function drawConfig(data){
@@ -2624,15 +2687,15 @@ function copilotShadowPanel(v,modality='prematch'){
   if(log.length)impact.innerHTML+='<details><summary>Últimas decisiones de Telegram</summary>'+log.map(x=>'<p><b>'+esc((data.bots||[]).find(b=>b.bot_key===x.bot_key)?.label||x.bot_key)+'</b> · '+esc(labels[x.selection]||x.selection)+'<br><small>'+esc({blocked:'No enviada por Copilot',authorized:'Autorizada',shadow:'Observación'}[x.action]||x.action)+' · '+esc(reason[x.reason]||x.reason)+'</small></p>').join('')+'</details>'
  }
  function drawRecent(rows){
-  recent.innerHTML='<h3>Bitácora de señales</h3>'+(!rows.length?'<p>La bitácora se llenará cuando el radar registre nuevas señales.</p>':'<small>Últimas '+rows.length+' decisiones · '+rows.filter(x=>x.decision==='candidate').length+' candidatas · '+rows.filter(x=>x.decision==='negative').length+' bajo el umbral · '+rows.filter(x=>x.decision==='watch').length+' en observación</small>'+rows.map(x=>'<article><em>'+esc(x.bot_label)+'</em><h3>'+esc(x.league)+' · '+esc(labels[x.selection]||x.selection)+'</h3><small>'+esc(displayModel(x))+' · '+Number(x.sample)+' señales liquidadas</small>'+(x.backtest_sample==null?'':'<small>'+Number(x.backtest_sample)+' simuladas · '+Number(x.operational_sample)+' reales · Profit simulado '+signed(x.backtest_profit)+' u · Profit real '+signed(x.operational_profit)+' u</small>')+'<p class="'+(x.decision==='candidate'?'pos':x.decision==='negative'?'neg':'')+'">'+esc(reason[x.reason]||x.decision)+'</p><small>Profit '+signed(x.history_profit)+' u · Yield '+signed(x.history_yield)+'% · Límite inferior '+signed(x.lower_yield)+'%</small></article>').join(''))
+  recent.innerHTML='<h3>Bitácora de señales</h3>'+(!rows.length?'<p>La bitácora se llenará cuando el radar registre nuevas señales.</p>':'<small>Últimas '+rows.length+' decisiones · '+rows.filter(x=>x.decision==='candidate').length+' candidatas · '+rows.filter(x=>x.decision==='negative').length+' bajo el umbral · '+rows.filter(x=>x.decision==='watch').length+' en observación</small>'+rows.map(x=>'<article><em>'+esc(x.bot_label)+'</em><h3>'+esc(x.league)+' · '+esc(labels[x.selection]||x.selection)+'</h3><small>'+esc(displayModel(x))+' · '+Number(x.sample)+' señales liquidadas</small>'+(x.backtest_sample==null?'':'<small>'+Number(x.backtest_sample)+' simuladas · '+Number(x.operational_sample)+' reales · Profit simulado '+signed(x.backtest_profit)+' u · Profit real '+signed(x.operational_profit)+' u</small>')+'<p class="'+(x.decision==='candidate'?'pos':x.decision==='negative'?'neg':'')+'">'+esc(reason[x.reason]||x.decision)+'</p><small>Profit '+signed(x.history_profit)+' u · Yield '+signed(x.history_yield)+'% · Límite inferior '+signed(x.lower_yield)+'%</small>'+(x.supervisor?'<small>Supervisor: '+esc({checked:'Cuota revisada',invalid_quote:'Cuota/probabilidad inválida',stale_quote:'Cuota desactualizada',assessment_unavailable:'Revisión no disponible'}[x.supervisor.quality]||x.supervisor.quality)+' · '+esc({deteriorated:'Deterioro confirmado',warning:'Alerta temprana',monitoring:'En seguimiento',insufficient:'Muestra operativa insuficiente'}[x.supervisor.health?.state]||'Sin diagnóstico')+(x.supervisor.quote_age_seconds!=null?' · Captura '+Math.round(Number(x.supervisor.quote_age_seconds))+' s':'')+'</small>':'')+'</article>').join(''))
  }
  async function load(){
   if(busy||!alive())return
   busy=true;refresh.disabled=true;controls.querySelectorAll('select').forEach(s=>s.disabled=true);status.textContent='Consultando Copilot…'
   try{
-   const [data,rows]=await Promise.all([request('rest/v1/rpc/sc_copilot_control',{}),api('copilot_decisions?select=modality,bot_label,league,selection,model,sample,history_profit,history_yield,lower_yield,decision,reason,observed_at,backtest_sample,operational_sample,backtest_profit,operational_profit,seed_at&modality=eq.'+modality+'&order=observed_at.desc&limit=50')])
+   const [data,rows,advanced]=await Promise.all([request('rest/v1/rpc/sc_copilot_control',{}),api('copilot_decisions?select=modality,bot_label,league,selection,model,sample,history_profit,history_yield,lower_yield,decision,reason,observed_at,backtest_sample,operational_sample,backtest_profit,operational_profit,seed_at,supervisor&modality=eq.'+modality+'&order=observed_at.desc&limit=50'),request('rest/v1/rpc/sc_copilot_supervisor',{}).catch(()=>null)])
    if(!alive())return
-   loaded=true;state=data;status.textContent='';drawImpact(data);drawRecent(rows)
+   loaded=true;state=data;status.textContent='';drawImpact(data);drawRecent(rows);copilotSupervisorUI(supervisor,advanced,modality,displayModel)
   }catch(e){if(alive())status.textContent='No se pudo consultar Copilot. Vuelve a intentar.'}
   finally{busy=false;refresh.disabled=false;if(alive()&&state)drawConfig(state)}
  }
