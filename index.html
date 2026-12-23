@@ -2250,6 +2250,37 @@ function btScopeSelector(root,r,b,range,draft,scope,getCurrent,onSaved){
  refresh()
 }
 
+
+function copilotSeedBacktestStatus(root,b,data){
+ if(!root?.isConnected)return
+ if(!data?.seed){root.innerHTML='<h3>Historial de BETAGS Copilot</h3><small>Aún no hay una muestra inicial. Ejecuta el backtesting con la casa configurada en el bot y guárdalo como historial de Copilot.</small>';return}
+ const s=data.seed,groups=data.groups||[]
+ const signed=x=>x==null?'—':(Number(x)>0?'+':'')+Number(x).toFixed(2)
+ root.innerHTML='<h3>Historial de BETAGS Copilot</h3><p class="'+(s.compatible?'pos':'neg')+'"><b>'+(s.compatible?'Muestra inicial guardada':'Muestra anterior incompatible con las reglas actuales')+'</b></p><small>Periodo: '+esc(s.first_day)+' — '+esc(s.last_day)+' · '+Number(s.saved)+' señales simuladas verificadas. Casa: '+esc(s.house||'Mejor cuota disponible')+'</small>'+
+ (s.compatible?'<p><b>'+Number(data.backtest_count||0)+'</b> simuladas sin duplicados · <b>'+Number(data.operational_count||0)+'</b> reales confirmadas · <b>'+Number(data.combined_count||0)+'</b> combinadas en las ligas y selecciones importadas.</p><small>'+Number(data.eligible_groups||0)+' combinaciones candidatas al filtro experimental. La muestra simulada no se añade al profit operativo ni garantiza rentabilidad futura.</small>':'<p>Ejecuta y guarda un backtesting compatible para que se utilice en nuevas decisiones. No se modificó el historial operativo.</p>')+
+ (groups.length?'<details><summary>Ver muestra y rentabilidad por liga y selección</summary>'+groups.map(g=>'<article><strong>'+esc(g.league)+' · '+esc(labels[g.selection]||g.selection)+'</strong><small>'+Number(g.backtest_n)+' simuladas · '+Number(g.operational_n)+' reales · '+Number(g.n)+' total</small><p>Yield combinado '+signed(g.yield_pct)+'% · Profit simulado '+signed(g.backtest_profit)+' u · Profit real '+signed(g.operational_profit)+' u</p><small class="'+(g.decision==='candidate'?'pos':g.decision==='negative'?'neg':'')+'">'+(g.decision==='candidate'?'Candidata experimental':g.decision==='negative'?'Yield por debajo del umbral':'En observación')+'</small></article>').join('')+'</details>':'')
+}
+function copilotSeedBacktestAction(root,b,result,range,update){
+ if(!root?.isConnected)return
+ const sameHouse=(result.house||null)===(b.bookmaker||null),hasSample=(result.series||[]).some(v=>v[7]!=null&&v[9]?.[0]!=null)
+ const eligible=sameHouse&&hasSample&&Boolean(result.league_snapshot&&result.league_scope?.signature)
+ root.innerHTML='<h3>Iniciar Copilot con este backtesting</h3><small>Guarda toda la muestra confirmada de este periodo. Copilot combinará sus señales simuladas con las reales del mismo bot, sin duplicar partidos. No modifica las ligas que generan señales, el historial operativo ni el modo de Telegram.</small>'+
+ (!sameHouse?'<p class=neg>Para usar este informe, selecciona la casa configurada en el bot.</p>':!hasSample?'<p>Este backtesting aún no contiene señales con cuota y hora de resultado verificables.</p>':'')+
+ '<button class=on type=button data-seed-apply '+(eligible?'':'disabled')+'>Usar como historial de Copilot</button><p role=status data-seed-note></p>'
+ const btn=root.querySelector('[data-seed-apply]'),note=root.querySelector('[data-seed-note]')
+ btn.onclick=async()=>{
+  if(btn.disabled||!confirm('¿Guardar este periodo como muestra de Copilot?\n\nSustituye únicamente la muestra simulada anterior. Conservará todas tus señales reales y no cambiará el modo de Telegram.'))return
+  btn.disabled=true;note.textContent='Verificando y guardando señales confirmadas…'
+  try{
+   const s=await request('rest/v1/rpc/sc_copilot_seed',{target:b.id,operation:'apply',first_day:range.first_day,last_day:range.last_day,snapshot:result.league_snapshot,signature:result.league_scope.signature})
+   if(!root.isConnected)return
+   update(s)
+   note.textContent=Number(s.imported)+' señales simuladas guardadas; '+Number(s.backtest_count)+' utilizables sin duplicar las reales. '+Number(s.eligible_groups)+' combinaciones candidatas.'
+  }catch(e){if(root.isConnected)note.textContent=e.message||'No se pudo confirmar la importación; actualiza la muestra.'
+  }finally{if(root.isConnected)btn.disabled=false}
+ }
+}
+
 function backtestPanel(b){
 const today=date(Date.now()),initial=date(Date.now()-29*86400000)
 $('detail').innerHTML='<section><em>BACKTESTING</em><p>Prueba las reglas actuales del bot con los partidos finalizados de las ligas elegidas, incluso si se jugaron antes de crearlo.</p><small>'+methodName(b)+' · '+timing(b)+' · Stake '+fmt(b.stake)+' '+esc(b.stake_unit)+'</small><form id=btForm><label>Casa de apuestas<select name=house id=btHouse><option value="">Mejor cuota disponible</option></select></label><small id=houseNote>Se usará la casa configurada en tu bot. Puedes seleccionar otra para comparar.</small><div class=btDates><label>Desde<input type=date name=first_day required max="'+today+'" value="'+initial+'"></label><label>Hasta<input type=date name=last_day required max="'+today+'" value="'+today+'"></label></div><label style="margin:16px 0 4px;color:#efc671"><input type=checkbox id=btSearch '+(b.canYield?'':'disabled')+'> '+(b.canYield?'':'🔒 ')+'Filtro rentable premium</label><small>Prueba hasta 4,100 combinaciones de muestra y yield por liga. Solo simulación, sin cambios en el bot.</small><button class=on>Ejecutar backtesting</button></form><p><small>Fechas de inicio del partido en Aguascalientes. Se cuenta la primera señal válida por partido y selección. No envía alertas ni modifica el historial.</small></p><div id=btScopeState></div></section><div id=btReport aria-live=polite></div>'
@@ -2260,6 +2291,15 @@ loadBookmakers(houses,b.bookmaker,items=>{
 })
 let seq=0,scopeStatus=null,draft=null
 const scopeState=$('btScopeState')
+let copilotSeedState=null,copilotSeedRevision=0
+if(b.canCopilot){
+ copilotSeedState=document.createElement('section')
+ copilotSeedState.innerHTML='<h3>Historial de BETAGS Copilot</h3><small>Consultando muestra…</small>'
+ out.before(copilotSeedState)
+ const revision=++copilotSeedRevision
+ request('rest/v1/rpc/sc_copilot_seed',{target:b.id,operation:'get'}).then(s=>{if(copilotSeedRevision===revision)copilotSeedBacktestStatus(copilotSeedState,b,s)}).catch(()=>{if(copilotSeedState.isConnected&&copilotSeedRevision===revision)copilotSeedState.textContent='No se pudo consultar el historial de Copilot.'})
+}
+function updateCopilotSeed(s){copilotSeedRevision++;copilotSeedBacktestStatus(copilotSeedState,b,s)}
 function drawScope(){
  if(!scopeState.isConnected||!scopeStatus)return
  const keys=btScopeKeys(scopeStatus.selection)
@@ -2288,7 +2328,8 @@ const result=await request('rest/v1/rpc/sc_backtest_prices',{target:b.id,...rang
 if(n!==seq||!out.isConnected)return
 const search=$('btSearch').checked&&result.allow_yield&&result.total>0
 if(result.league_scope){scopeStatus=result.league_scope;drawScope()}
-out.innerHTML=(result.league_scope?.permitted?'<section id=btLeagueScope></section>':'')+(search?'<section id="btSearchReport" role="status">Iniciando búsqueda…</section>':'')+backtestResults(result,page)
+out.innerHTML=(b.canCopilot?'<section id=btCopilotSeed></section>':'')+(result.league_scope?.permitted?'<section id=btLeagueScope></section>':'')+(search?'<section id="btSearchReport" role="status">Iniciando búsqueda…</section>':'')+backtestResults(result,page)
+if(b.canCopilot)copilotSeedBacktestAction($('btCopilotSeed'),b,result,range,updateCopilotSeed)
 if(result.league_scope?.permitted){
  const key=[range.first_day,range.last_day,range.house,result.league_snapshot].join('|')
  if(!draft||draft.key!==key)draft={key,min:Number(scopeStatus.source?.min_sample??10),y:Number(scopeStatus.source?.min_yield??0),profit:0,keys:btScopeKeys(scopeStatus.selection)}
@@ -2539,13 +2580,13 @@ function copilotShadowPanel(v,modality='prematch'){
   if(log.length)impact.innerHTML+='<details><summary>Últimas decisiones de Telegram</summary>'+log.map(x=>'<p><b>'+esc((data.bots||[]).find(b=>b.bot_key===x.bot_key)?.label||x.bot_key)+'</b> · '+esc(labels[x.selection]||x.selection)+'<br><small>'+esc({blocked:'No enviada por Copilot',authorized:'Autorizada',shadow:'Observación'}[x.action]||x.action)+' · '+esc(reason[x.reason]||x.reason)+'</small></p>').join('')+'</details>'
  }
  function drawRecent(rows){
-  recent.innerHTML='<h3>Bitácora de señales</h3>'+(!rows.length?'<p>La bitácora se llenará cuando el radar registre nuevas señales.</p>':'<small>Últimas '+rows.length+' decisiones · '+rows.filter(x=>x.decision==='candidate').length+' candidatas · '+rows.filter(x=>x.decision==='negative').length+' bajo el umbral · '+rows.filter(x=>x.decision==='watch').length+' en observación</small>'+rows.map(x=>'<article><em>'+esc(x.bot_label)+'</em><h3>'+esc(x.league)+' · '+esc(labels[x.selection]||x.selection)+'</h3><small>'+esc(displayModel(x))+' · '+Number(x.sample)+' señales liquidadas</small><p class="'+(x.decision==='candidate'?'pos':x.decision==='negative'?'neg':'')+'">'+esc(reason[x.reason]||x.decision)+'</p><small>Profit '+signed(x.history_profit)+' u · Yield '+signed(x.history_yield)+'% · Límite inferior '+signed(x.lower_yield)+'%</small></article>').join(''))
+  recent.innerHTML='<h3>Bitácora de señales</h3>'+(!rows.length?'<p>La bitácora se llenará cuando el radar registre nuevas señales.</p>':'<small>Últimas '+rows.length+' decisiones · '+rows.filter(x=>x.decision==='candidate').length+' candidatas · '+rows.filter(x=>x.decision==='negative').length+' bajo el umbral · '+rows.filter(x=>x.decision==='watch').length+' en observación</small>'+rows.map(x=>'<article><em>'+esc(x.bot_label)+'</em><h3>'+esc(x.league)+' · '+esc(labels[x.selection]||x.selection)+'</h3><small>'+esc(displayModel(x))+' · '+Number(x.sample)+' señales liquidadas</small>'+(x.backtest_sample==null?'':'<small>'+Number(x.backtest_sample)+' simuladas · '+Number(x.operational_sample)+' reales · Profit simulado '+signed(x.backtest_profit)+' u · Profit real '+signed(x.operational_profit)+' u</small>')+'<p class="'+(x.decision==='candidate'?'pos':x.decision==='negative'?'neg':'')+'">'+esc(reason[x.reason]||x.decision)+'</p><small>Profit '+signed(x.history_profit)+' u · Yield '+signed(x.history_yield)+'% · Límite inferior '+signed(x.lower_yield)+'%</small></article>').join(''))
  }
  async function load(){
   if(busy||!alive())return
   busy=true;refresh.disabled=true;controls.querySelectorAll('select').forEach(s=>s.disabled=true);status.textContent='Consultando Copilot…'
   try{
-   const [data,rows]=await Promise.all([request('rest/v1/rpc/sc_copilot_control',{}),api('copilot_decisions?select=modality,bot_label,league,selection,model,sample,history_profit,history_yield,lower_yield,decision,reason,observed_at&modality=eq.'+modality+'&order=observed_at.desc&limit=50')])
+   const [data,rows]=await Promise.all([request('rest/v1/rpc/sc_copilot_control',{}),api('copilot_decisions?select=modality,bot_label,league,selection,model,sample,history_profit,history_yield,lower_yield,decision,reason,observed_at,backtest_sample,operational_sample,backtest_profit,operational_profit,seed_at&modality=eq.'+modality+'&order=observed_at.desc&limit=50')])
    if(!alive())return
    loaded=true;state=data;status.textContent='';drawImpact(data);drawRecent(rows)
   }catch(e){if(alive())status.textContent='No se pudo consultar Copilot. Vuelve a intentar.'}
@@ -2578,7 +2619,7 @@ async function botList(v){
  let all=[]
  for(let i=0;bs.length;i+=500){let page=await api('picks?select=bot,fid,market,price,book,prob,ev,created,model:rules->>model,frequency_rules:rules->frequency_rules,frequency_snapshot:rules->frequency_snapshot,yield_decision:rules->>yield_decision,profit,entry_kick,eval_state,rescheduled_to,close_price,close_book,close_at,close_kick,clv_pct,sc_games(lid,home,away,kick,hg,ag,status)&order=created.desc,bot,fid,market,entry_kick&limit=500&offset='+i);if(v!==version)return;all.push(...page);if(page.length<500)break}
  if(v!==version)return
- for(const bot of bs){bot.access=access;bot.canCompare=access.comparisons===true;bot.canYield=access.yield_filter===true}
+ for(const bot of bs){bot.access=access;bot.canCompare=access.comparisons===true;bot.canYield=access.yield_filter===true;bot.canCopilot=capacity.manage_accounts===true}
  if(reviewing){
  const selected=bs.find(b=>b.id===reviewing.id)
  if(selected)return review(selected,all.filter(p=>p.bot===selected.id),reviewing.view)
