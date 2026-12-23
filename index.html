@@ -2502,25 +2502,54 @@ function bindBotSectionNav(){
  }
 }
 
-function copilotShadowPanel(v){
+
+function copilotShadowPanel(v,modality='prematch'){
  const panel=document.createElement('details');panel.className='league'
- panel.innerHTML='<summary><strong>BETAGS Copilot<small>Supervisor privado · Modo sombra</small></strong></summary><section><small>Observa tus señales de prepartido y One More Goal sin bloquear Telegram. Evalúa cada bot, liga, selección y modelo por separado.</small><p>Condición experimental: 30 señales liquidadas · Yield mínimo 3% · Límite inferior aproximado al 97.5% superior a cero. Ninguna candidatura equivale a una validación fuera de muestra.</p><button type=button data-copilot-refresh>Actualizar decisiones</button><div role=status data-copilot-status></div></section>'
- const status=panel.querySelector('[data-copilot-status]'),refresh=panel.querySelector('[data-copilot-refresh]')
+ panel.innerHTML='<summary><strong>BETAGS Copilot<small>Supervisor privado · Telegram</small></strong></summary><section><small>Copilot solo controla Telegram. Todas las señales siguen en el historial y se liquidan normalmente, incluso las que no se envían.</small><p>Filtro experimental · 30 señales liquidadas · Yield mínimo 3% · Límite inferior aproximado al 97.5% mayor a cero. La candidatura requiere validación fuera de muestra.</p><div data-copilot-config></div><button type=button data-copilot-refresh>Actualizar decisiones</button><div role=status data-copilot-status></div><div data-copilot-impact></div><div data-copilot-recent></div></section>'
+ const status=panel.querySelector('[data-copilot-status]'),refresh=panel.querySelector('[data-copilot-refresh]'),controls=panel.querySelector('[data-copilot-config]'),impact=panel.querySelector('[data-copilot-impact]'),recent=panel.querySelector('[data-copilot-recent]')
  const alive=()=>panel.isConnected&&v===version
- let busy=false,loaded=false
+ let busy=false,loaded=false,state=null
  const signed=x=>x==null?'—':(Number(x)>0?'+':'')+Number(x).toFixed(2)
+ const reason={sample_insufficient:'Muestra insuficiente',yield_below_threshold:'Yield inferior al umbral',candidate_requires_validation:'Candidata · requiere validación',uncertainty:'Incertidumbre estadística',snapshot_missing:'Sin evaluación disponible'}
+ const liveNames={dixon_robinson_minute_v1:'Dixon–Robinson',cox_live_pilot_v1:'Poisson Cox dinámico',consensus_live_pilot_v1:'Consensus Live'}
+ const displayModel=x=>x.modality==='prematch'?modelName(x.model):(liveNames[x.model]||x.model)
+ function drawConfig(data){
+  const bots=(data.bots||[]).filter(b=>b.modality===modality)
+  controls.innerHTML='<h3>Control por bot</h3><small>'+bots.filter(b=>b.mode==='filter').length+' con filtro de Telegram · '+bots.filter(b=>b.mode==='shadow').length+' en observación</small>'+(!bots.length?'<p>Sin bots disponibles.</p>':bots.map((b,i)=>'<article><strong>'+esc(b.label)+'</strong><small>'+esc(displayModel(b))+' · '+(b.active?(b.muted?'Silenciado manualmente':'Activo'):'Pausado')+'</small><label>Modo de Copilot<select data-copilot-index="'+i+'" '+(busy?'disabled':'')+'><option value="shadow" '+(b.mode==='shadow'?'selected':'')+'>Observación · no bloquea Telegram</option><option value="filter" '+(b.mode==='filter'?'selected':'')+'>Filtrar Telegram · experimental</option></select></label></article>').join(''))
+  controls.querySelectorAll('[data-copilot-index]').forEach(el=>el.onchange=async()=>{
+   const b=bots[Number(el.dataset.copilotIndex)],mode=el.value
+   if(busy||mode===b.mode)return
+   if(mode==='filter'&&!confirm('Activar filtro experimental en '+b.label+'?\n\nLas señales sin suficiente historial o rentabilidad se conservarán, pero no se enviarán a Telegram. Puede que no recibas ninguna alerta hasta reunir la muestra. Las alertas ya enviadas o en curso no cambian.')){el.value=b.mode;return}
+   busy=true;refresh.disabled=true;controls.querySelectorAll('select').forEach(s=>s.disabled=true);status.textContent='Guardando configuración…'
+   try{
+    const updated=await request('rest/v1/rpc/sc_copilot_control',{p_modality:b.modality,p_bot_key:b.bot_key,p_mode:mode})
+    if(!alive())return
+    state=updated;status.textContent=mode==='filter'?'Filtro de Telegram activado para este bot. Su historial continúa completo.':'Modo observación restablecido. No se reenviarán señales bloqueadas antiguas.'
+    drawImpact(updated)
+   }catch(e){if(alive())status.textContent='No se pudo confirmar el cambio. Actualiza para verificar la configuración guardada.'}
+   finally{busy=false;refresh.disabled=false;if(alive()&&state)drawConfig(state)}
+  })
+ }
+ function drawImpact(data){
+  const a=data.impact?.[modality],g=data.dispatch?.[modality]||{}
+  impact.innerHTML='<h3>Impacto prospectivo</h3><small>Stake fijo 1 u · Solo señales observadas por Copilot desde su instalación · Comparación teórica, no rentabilidad garantizada.</small>'+
+  (a&&Number(a.settled)>0?'<p>Bot original: <b>'+signed(a.original_profit)+' u</b> · '+Number(a.settled)+' liquidadas<br>Copilot simulado: <b>'+signed(a.candidate_profit)+' u</b> · '+Number(a.candidate_settled)+' candidatas liquidadas</p><small>Beneficio relativo '+signed(Number(a.candidate_profit)-Number(a.original_profit))+' u · Pérdidas evitadas '+signed(a.losses_avoided)+' u · Ganancias omitidas '+signed(a.wins_foregone)+' u</small>':'<p>Aún no hay resultados liquidados prospectivos para comparar.</p>')+
+  '<h3>Decisiones reales de envío</h3><small>'+Number(g.blocked||0)+' bloqueadas · '+Number(g.authorized||0)+' autorizadas por filtro · '+Number(g.shadow||0)+' revisadas en observación. Autorizada no significa entregada.</small>'
+  const log=(data.recent_gate||[]).filter(x=>x.modality===modality).slice(0,10)
+  if(log.length)impact.innerHTML+='<details><summary>Últimas decisiones de Telegram</summary>'+log.map(x=>'<p><b>'+esc((data.bots||[]).find(b=>b.bot_key===x.bot_key)?.label||x.bot_key)+'</b> · '+esc(labels[x.selection]||x.selection)+'<br><small>'+esc({blocked:'No enviada por Copilot',authorized:'Autorizada',shadow:'Observación'}[x.action]||x.action)+' · '+esc(reason[x.reason]||x.reason)+'</small></p>').join('')+'</details>'
+ }
+ function drawRecent(rows){
+  recent.innerHTML='<h3>Bitácora de señales</h3>'+(!rows.length?'<p>La bitácora se llenará cuando el radar registre nuevas señales.</p>':'<small>Últimas '+rows.length+' decisiones · '+rows.filter(x=>x.decision==='candidate').length+' candidatas · '+rows.filter(x=>x.decision==='negative').length+' bajo el umbral · '+rows.filter(x=>x.decision==='watch').length+' en observación</small>'+rows.map(x=>'<article><em>'+esc(x.bot_label)+'</em><h3>'+esc(x.league)+' · '+esc(labels[x.selection]||x.selection)+'</h3><small>'+esc(displayModel(x))+' · '+Number(x.sample)+' señales liquidadas</small><p class="'+(x.decision==='candidate'?'pos':x.decision==='negative'?'neg':'')+'">'+esc(reason[x.reason]||x.decision)+'</p><small>Profit '+signed(x.history_profit)+' u · Yield '+signed(x.history_yield)+'% · Límite inferior '+signed(x.lower_yield)+'%</small></article>').join(''))
+ }
  async function load(){
   if(busy||!alive())return
-  busy=true;refresh.disabled=true;status.textContent='Consultando decisiones…'
+  busy=true;refresh.disabled=true;controls.querySelectorAll('select').forEach(s=>s.disabled=true);status.textContent='Consultando Copilot…'
   try{
-   const rows=await api('copilot_decisions?select=modality,bot_label,league,selection,model,sample,history_profit,history_yield,lower_yield,decision,reason,observed_at&order=observed_at.desc&limit=50')
+   const [data,rows]=await Promise.all([request('rest/v1/rpc/sc_copilot_control',{}),api('copilot_decisions?select=modality,bot_label,league,selection,model,sample,history_profit,history_yield,lower_yield,decision,reason,observed_at&modality=eq.'+modality+'&order=observed_at.desc&limit=50')])
    if(!alive())return
-   loaded=true
-   if(!rows.length){status.innerHTML='<p>Copilot está observando. La bitácora se llenará cuando el radar registre nuevas señales.</p>';return}
-   const reason={sample_insufficient:'Muestra insuficiente',yield_below_threshold:'Yield inferior al umbral',candidate_requires_validation:'Candidata · requiere validación',uncertainty:'Incertidumbre estadística'}
-   status.innerHTML='<p>Últimas '+rows.length+' decisiones prospectivas · '+rows.filter(x=>x.decision==='candidate').length+' candidatas · '+rows.filter(x=>x.decision==='negative').length+' no rentables según umbral · '+rows.filter(x=>x.decision==='watch').length+' en observación</p>'+rows.map(x=>'<article><em>'+esc(x.modality==='live'?'LIVE':'PREMATCH')+' · '+esc(x.bot_label)+'</em><h3>'+esc(x.league)+' · '+esc(labels[x.selection]||x.selection)+'</h3><small>'+esc(x.modality==='prematch'?modelName(x.model):x.model)+' · '+Number(x.sample)+' señales liquidadas</small><p class="'+(x.decision==='candidate'?'pos':x.decision==='negative'?'neg':'')+'">'+esc(reason[x.reason]||x.decision)+'</p><small>Profit '+signed(x.history_profit)+' u · Yield '+signed(x.history_yield)+'% · Límite inferior '+signed(x.lower_yield)+'%</small></article>').join('')
+   loaded=true;state=data;status.textContent='';drawImpact(data);drawRecent(rows)
   }catch(e){if(alive())status.textContent='No se pudo consultar Copilot. Vuelve a intentar.'}
-  finally{busy=false;refresh.disabled=false}
+  finally{busy=false;refresh.disabled=false;if(alive()&&state)drawConfig(state)}
  }
  panel.ontoggle=()=>{if(panel.open&&!loaded)load()}
  refresh.onclick=load
@@ -2535,7 +2564,7 @@ async function botList(v){
   reviewing=null
   app.innerHTML='<section><h2>Mis bots</h2>'+botSectionNav(capacity)+'</section>'
   bindBotSectionNav()
-  app.append(copilotShadowPanel(v),liveResearchPanel(v))
+  app.append(copilotShadowPanel(v,'live'),liveResearchPanel(v))
   return
  }
  botSection='pre'
