@@ -231,6 +231,17 @@ body:has(#scores) header{margin:8px 0 14px}
 .cpSupervisorRow{padding:10px 0;border-bottom:1px solid #214655}.cpSupervisorRow:last-child{border-bottom:0}
 .cpHealthNav{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.cpHealthNav button{width:auto;flex:1;min-width:85px}
 .cpSupervisorDetails{margin:10px 0}
+.cpV2Head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin:12px 0}
+.cpV2Head h3{margin:2px 0 4px}.cpV2Head button{width:auto}
+.cpV2Badge{display:inline-flex;align-items:center;background:#173746;border:1px solid #396171;color:#b8e8f4;border-radius:8px;font-size:11px;font-weight:800;padding:4px 9px}
+.cpV2Score{font-size:30px;line-height:1;font-weight:800;color:#e9f8fa;font-variant-numeric:tabular-nums}
+.cpV2ScoreTrack{height:7px;border-radius:6px;overflow:hidden;background:#1d3d49;margin:8px 0 12px}
+.cpV2ScoreTrack span{display:block;height:100%;background:#59e6af;border-radius:6px}
+.cpV2ScoreTrack.medium span{background:#f3c16a}.cpV2ScoreTrack.low span{background:#f07178}
+.cpV2Compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}
+.cpV2Compare>div{padding:10px;border-radius:8px;border:1px solid #214655;background:#0b2430;overflow-wrap:anywhere}
+.cpV2Compare>div b{display:block;margin:4px 0;font-size:15px;color:#eaf4f8}
+.cpV2Mini{font-size:12px;line-height:1.4}.cpV2Notice{padding:9px;border:1px solid #214655;border-radius:8px;margin:8px 0;color:#afc5d1}
 /* BOT VISUAL THEME — same palette as Partidos. No script or data changes. */
 body:has(#tabs #bots.on):not(:has(#scores)){background:#03121b;padding-top:6px}
 body:has(#tabs #bots.on):not(:has(#scores)) header{margin:8px 0 14px}
@@ -2596,6 +2607,81 @@ function bindBotSectionNav(){
 }
 
 
+function copilotV2UI(root,modality,displayModel){
+ if(!root?.isConnected)return;
+ root.innerHTML='<div class=cpV2Head><div><em>BETAGS COPILOT V2</em><h3>Inteligencia adaptativa</h3><span class=cpV2Badge>Observación · sin cambios en Telegram</span></div><button type=button data-v2refresh>Actualizar</button></div><div role=status data-v2status>Consultando V2…</div><div data-v2content></div>'
+ const refresh=root.querySelector('[data-v2refresh]'),status=root.querySelector('[data-v2status]'),content=root.querySelector('[data-v2content]'),alive=()=>root.isConnected
+ let busy=false,active='health',data=null
+ const num=x=>Number(x||0).toLocaleString('es-MX'),pct=x=>x==null?'—':(Number(x)>0?'+':'')+Number(x).toFixed(2)+'%',val=x=>x==null?'—':Number(x).toFixed(1),signed=x=>x==null?'—':(Number(x)>0?'+':'')+Number(x).toFixed(2),time=x=>x?new Date(x).toLocaleString('es-MX',{timeZone:'America/Mexico_City',dateStyle:'short',timeStyle:'short'}):'—'
+ const model=x=>esc(displayModel(x)),market=x=>esc(labels[x.selection]||x.selection)
+ const stateName={experimental:'Experimental',prospective:'Validación prospectiva',validated:'Validada en papel',deteriorated:'Deteriorada',research:'Investigación'}
+ const stateTone={experimental:'warn',prospective:'',validated:'good',deteriorated:'bad',research:''}
+ const badge=s=>'<span class="cpHealthFlag '+(stateTone[s]||'')+'">'+esc(stateName[s]||s)+'</span>'
+ const variant=v=>({baseline:'Configuración actual',probability_min:'Probabilidad mínima reforzada',probability_max:'Probabilidad máxima limitada',ev_min:'EV mínimo +2 puntos',ev_max:'EV máximo acotado',odds_range:'Rango de cuotas acotado',timing_3h:'Ventana 3 h',frequency_55:'Frecuencia combinada ≥55%'})[v]||(String(v).startsWith('model:')?'Modelo alternativo':v)
+ const stat=(n,label)=>'<div class=cpHealthMetric><small>'+esc(label)+'</small><b>'+num(n)+'</b></div>'
+ const scorebar=(n,label)=>'<div class=cpV2Mini><div class=row><small>'+esc(label)+'</small><b>'+val(n)+'</b></div><div class="cpV2ScoreTrack '+(Number(n)<50?'low':Number(n)<75?'medium':'')+'"><span style="width:'+Math.max(0,Math.min(100,Number(n)||0))+'%"></span></div></div>'
+ function drawHealth(view){
+  const rows=(data.health||[]).filter(x=>x.modality===modality)
+  view.innerHTML='<h3>Índice de salud por bot</h3><small>Índice descriptivo de 0 a 100: estabilidad 25%, rendimiento histórico 25%, calibración 20%, calidad de captura 15% y muestra 15%. Disponible con 30 partidos distintos y al menos 20 observaciones de probabilidad y cuota. No es probabilidad de ganar ni una autorización de envío.</small>'+
+  (!rows.length?'<p>No hay historial operativo compatible para esta modalidad.</p>':rows.map(x=>'<article><div class=cpV2Head><div><strong>'+esc(x.bot_label)+'</strong><small>'+model(x)+'</small><small>'+num(x.fixtures)+' partidos distintos · '+num(x.signals)+' señales</small></div><div>'+(x.score==null?badge('research'):'<div class=cpV2Score>'+num(x.score)+'<small> /100</small></div>')+'</div></div>'+
+  (x.score==null?'<small>Puntuación pendiente de muestra o cobertura de cuotas suficientes.</small>':'<div class="cpV2ScoreTrack '+(x.score<50?'low':x.score<75?'medium':'')+'"><span style="width:'+Math.max(0,Math.min(100,Number(x.score)))+'%"></span></div>')+
+  '<small>Yield '+pct(x.yield_pct)+' · Drawdown '+val(x.drawdown)+' u · Brier '+(x.brier==null?'—':Number(x.brier).toFixed(3))+'</small><details><summary>Componentes y evidencia</summary>'+scorebar(x.stability,'Estabilidad')+scorebar(x.profitability,'Rendimiento')+scorebar(x.calibration,'Calibración')+scorebar(x.quote_quality,'Capturas verificadas')+scorebar(x.sample_score,'Muestra')+'<small>'+num(x.verified_n)+' capturas verificadas · '+num(x.quality_n)+' comprobables · '+num(x.calibration_n)+' probabilidades evaluadas.</small></details></article>').join(''))
+ }
+ function drawChampion(view){
+  if(modality==='live'){view.innerHTML='<h3>Champion–Challenger</h3><p>La versión inicial compara y congela estrategias de prepartido. En vivo se mantiene la supervisión de salud operativa V1 y V2; no se reconstruyen cuotas live que no existían.</p>';return}
+  const candidates=data.candidates||[],comp=data.comparisons||[]
+  const candidateCard=x=>{
+   const c=x.forward?.challenger||{},b=x.forward?.champion||{},pair=x.forward?.paired||{}
+   const superior=x.stage==='validated'&&Number(pair.n)>=30&&Number(pair.lower_pct)>0
+   return '<article><strong>'+esc(x.league)+' · '+market(x)+'</strong><small>'+esc(x.name)+' · '+esc(variant(x.variant))+'</small>'+badge(x.stage)+'<small>Reglas congeladas '+esc(time(x.frozen_at))+' · Última comprobación '+esc(time(x.last_checked_at))+'</small>'+
+    '<div class=cpV2Compare><div><small>Champion actual</small><b>'+esc(displayModel({modality:'prematch',model:x.champion_model}))+'</b>'+pct(b.yield_pct)+' · '+num(b.n)+' confirmadas</div><div><small>Challenger en papel</small><b>'+esc(displayModel({modality:'prematch',model:x.model}))+'</b>'+pct(c.yield_pct)+' · '+num(c.n)+' confirmadas</div></div>'+
+    '<small>Comparación en '+num(pair.n)+' partidos comunes · Diferencia '+pct(pair.delta_pct)+' · Límite inferior '+pct(pair.lower_pct)+'</small><p class="'+(superior?'pos':'')+'">'+(superior?'Superioridad prospectiva preliminar; revisar manualmente.':'Sin superioridad prospectiva demostrada.')+'</p><small>Entrenamiento '+num(x.training?.train_n)+' · '+pct(x.training?.train_yield)+' | Tramo final histórico '+num(x.training?.test_n)+' · '+pct(x.training?.test_yield)+'</small>'+
+    (x.check_error?'<p class=neg>'+esc(x.check_error==='archive_required'?'Histórico pendiente de recuperación; no se contabiliza como pérdida.':'Evaluación pendiente de repetir.')+'</p>':'')+
+    '<details><summary>Reglas congeladas</summary><small>Probabilidad '+val(x.rules?.pmin)+'–'+val(x.rules?.pmax)+'% · EV '+val(x.rules?.emin)+'–'+val(x.rules?.emax)+'% · Cuota '+val(x.rules?.omin)+'–'+val(x.rules?.omax)+' · '+(x.rules?.scan_mode==='hours'?esc((x.rules.scan_hours||[]).join(', '))+' h':esc(x.rules?.scan_mode||''))+'</small></details></article>'
+  }
+  view.innerHTML='<h3>Champion–Challenger</h3><small>Champion es la configuración actual, no una declaración de superioridad. Los competidores se prueban manteniendo la misma liga, mercado y periodo. Se elige por entrenamiento; la prueba prospectiva usa solo capturas posteriores al registro.</small>'+
+   (candidates.length?candidates.map(candidateCard).join(''):'<div class=cpV2Notice>No hay candidatas congeladas. Se requiere completar todas las pruebas previstas del bot y reunir 30 señales de entrenamiento con yield mínimo 3%. Hasta entonces, las comparaciones son investigación.</div>')+
+   '<h3>Comparaciones históricas en investigación</h3><label>Buscar liga, selección, bot o modelo<input type=search data-v2query placeholder="Ej. Over 2.5"></label><div data-v2comparisons></div><button type=button data-v2more>Ver más</button>'
+  const input=view.querySelector('[data-v2query]'),target=view.querySelector('[data-v2comparisons]'),more=view.querySelector('[data-v2more]');let limit=12
+  function compare(reset=false){
+   if(reset)limit=12
+   const q=input.value.trim().toLocaleLowerCase(),rows=comp.filter(x=>!q||[x.league,x.name,labels[x.selection]||x.selection,displayModel({modality:'prematch',model:x.model}),variant(x.variant)].join(' ').toLocaleLowerCase().includes(q))
+   target.innerHTML='<small>'+num(rows.length)+' comparaciones disponibles · Mismo periodo histórico</small>'+(rows.length?rows.slice(0,limit).map(x=>'<div class=cpSupervisorRow><strong>'+esc(x.league)+' · '+market(x)+'</strong><small>'+esc(x.name)+' · '+esc(variant(x.variant))+' · '+num(x.alternatives)+' alternativas observadas</small>'+badge('research')+
+    '<div class=cpV2Compare><div><small>Configuración actual</small><b>'+esc(displayModel({modality:'prematch',model:x.base_model}))+'</b><small>Ajuste '+num(x.base_train_n)+' · '+pct(x.base_train_yield)+'</small><small>Validación '+num(x.base_test_n)+' · '+pct(x.base_test_yield)+'</small></div><div><small>Competidor</small><b>'+esc(displayModel({modality:'prematch',model:x.model}))+'</b><small>Ajuste '+num(x.train_n)+' · '+pct(x.train_yield)+'</small><small>Validación '+num(x.test_n)+' · '+pct(x.test_yield)+'</small></div></div></div>').join(''):'<p>Aún no hay comparaciones con esas condiciones.</p>')
+   more.hidden=rows.length<=limit
+  }
+  input.oninput=()=>compare(true);more.onclick=()=>{limit+=12;compare()};compare()
+ }
+ function drawOptimizer(view){
+  const p=data.period||{},n=Number(data.planned||0),r=Number(data.ready_this_cohort||0)
+  view.innerHTML='<h3>Optimizador de reglas</h3><small>Pruebas de configuraciones delimitadas, una cada hora. Cohorte semanal: hasta 28 días de datos disponibles; ajuste en el primer 70% del tiempo y validación en el 30% restante. Sin llamadas adicionales a API-Football ni cambios en bots.</small>'+
+   '<div class=cpHealthGrid>'+stat(n,'Pruebas previstas')+stat(r,'Pruebas completas')+'</div><div class=cpV2ScoreTrack><span style="width:'+Math.min(100,n?100*r/n:0)+'%"></span></div><small>Ventana '+esc(p.first_day||'—')+' — '+esc(p.last_day||'—')+' · Última prueba '+esc(time(p.last_checked_at))+'</small>'+
+   '<h3>Variables que investiga</h3>'+[['Probabilidades','Mínimo reforzado y máximo acotado'],['EV','Mínimo +2 puntos y máximo acotado'],['Cuotas','Rango experimental más estrecho'],['Horario','Comparación de ventana de 3 h'],['Frecuencias','Promedio local/local y visita/visita ≥55%'],['Modelos','Alternativas Poisson compatibles']].map(([k,v])=>'<div class=cpSupervisorRow><b>'+esc(k)+'</b><small>'+esc(v)+'</small></div>').join('')+
+   '<h3>Últimas pruebas</h3>'+((data.trial_history||[]).length?data.trial_history.slice(0,12).map(x=>'<div class=cpSupervisorRow><strong>'+esc(x.name)+' · '+esc(variant(x.variant))+'</strong><small>'+esc(displayModel({modality:'prematch',model:x.model}))+' · '+num(x.group_count)+' grupos · '+esc(x.first_day)+' — '+esc(x.last_day)+'</small><small>'+esc({ready:'Prueba completa',archive_required:'Histórico pendiente',failed:'Sin completar'}[x.status]||x.status)+'</small></div>').join(''):'<p>Esperando pruebas programadas.</p>')
+ }
+ function drawMemory(view){
+  const m=data.memory||{},s=data.lifecycle||{}
+  view.innerHTML='<h3>Memoria de investigación</h3><small>Conserva resultados de pruebas y registros congelados, incluso con rendimiento insuficiente. Una configuración congelada no se repite en la misma liga y selección. Si se deteriora, solo se estudiará una alternativa diferente en una cohorte posterior. Un error de datos no equivale a perder.</small><div class=cpHealthGrid>'+stat(m.completed,'Pruebas completadas')+stat(m.groups,'Grupos históricos')+stat(m.archive_required,'Archivo pendiente')+stat(m.failed,'Pruebas sin completar')+'</div>'+
+   '<h3>Estados de candidatas actuales</h3>'+Object.entries(stateName).filter(([k])=>k!=='research').map(([k,label])=>'<div class=cpSupervisorRow><div class=row>'+badge(k)+'<b>'+num(s[k])+'</b></div></div>').join('')+
+   '<small>'+num(data.historical_registrations)+' registros congelados históricos · '+num(data.historical_transitions)+' transiciones guardadas · '+num(data.retired_candidates)+' competidores retirados.</small><h3>Historial de pruebas (reglas actuales)</h3>'+
+   ((data.trial_history||[]).length?data.trial_history.map(x=>'<div class=cpSupervisorRow><b>'+esc(x.name)+' · '+esc(variant(x.variant))+'</b><small>'+esc(x.first_day)+' — '+esc(x.last_day)+' · '+num(x.group_count)+' grupos</small><small>'+num(x.experimental)+' con muestra ≥30 y yield ≥3% · '+num(x.below_threshold)+' con muestra ≥30 y por debajo de 3%</small><small>'+esc({ready:'Completa',archive_required:'Archivo pendiente',failed:'Prueba incompleta'}[x.status]||x.status)+'</small></div>').join(''):'<p>La memoria empezará a llenarse con las pruebas automáticas.</p>')
+ }
+ function draw(){
+  if(!alive()||!data)return;
+  content.innerHTML='<div class=cpHealthNav><button type=button data-v2tab=health>Índice de salud</button><button type=button data-v2tab=champion>Champion</button><button type=button data-v2tab=optimizer>Optimizador</button><button type=button data-v2tab=memory>Memoria</button></div><div data-v2view></div>'
+  const view=content.querySelector('[data-v2view]'),tabs={health:drawHealth,champion:drawChampion,optimizer:drawOptimizer,memory:drawMemory};
+  function switchTo(k){active=k;content.querySelectorAll('[data-v2tab]').forEach(b=>b.classList.toggle('on',b.dataset.v2tab===k));tabs[k](view)}
+  content.querySelectorAll('[data-v2tab]').forEach(b=>b.onclick=()=>switchTo(b.dataset.v2tab));switchTo(active)
+ }
+ async function load(){
+  if(busy||!alive())return;
+  busy=true;refresh.disabled=true;status.textContent='Consultando investigación…'
+  try{const r=await request('rest/v1/rpc/sc_copilot_v2',{});if(!alive())return;data=r;status.textContent='';draw()}
+  catch{if(alive())status.textContent='No se pudo consultar V2. Intenta actualizar.'}
+  finally{busy=false;if(alive())refresh.disabled=false}
+ }
+ refresh.onclick=load;load()
+}
 function copilotSupervisorUI(root,data,modality,displayModel){
  if(!root?.isConnected)return
  const num=x=>Number(x||0).toLocaleString('es-MX')
@@ -2610,7 +2696,7 @@ function copilotSupervisorUI(root,data,modality,displayModel){
  const stats=data.modality_stats?.[modality]||{},all=(data.groups||[]).filter(x=>x.modality===modality),lab=data.historical_lab||{},obs=(data.lab||[]).filter(x=>x.modality===modality)
  const more=Number(stats.groups||0)>all.length
  root.innerHTML='<h3>Supervisión avanzada</h3><small>Lectura '+esc(time(data.checked_at))+' · Actualización automática cada 15 min. '+(Date.now()-Date.parse(data.checked_at)>30*60000?'Lectura no reciente. ':'')+'Solo estrategias con reglas compatibles; datos operativos confirmados.</small><div class=cpHealthGrid>'+stat(stats.groups,'Grupos de mercado')+stat(stats.signals,'Señales liquidadas')+stat(stats.warning,'Alertas tempranas')+stat(stats.deteriorated,'Deterioros')+'</div>'+
- '<div class=cpHealthNav><button type=button data-supervisortab=health class=on>Salud y modelos</button><button type=button data-supervisortab=lab>Laboratorio</button><button type=button data-supervisortab=risk>Riesgo</button><button type=button data-supervisortab=api>API</button></div><div data-supervisorbody></div>'
+ '<div class=cpHealthNav><button type=button data-supervisortab=health class=on>Salud y modelos</button><button type=button data-supervisortab=lab>Laboratorio</button><button type=button data-supervisortab=risk>Riesgo</button><button type=button data-supervisortab=api>API</button><button type=button data-supervisortab=v2>Copilot V2</button></div><div data-supervisorbody></div>'
  const view=root.querySelector('[data-supervisorbody]')
  const name=x=>esc(displayModel(x)),market=x=>esc(labels[x.selection]||x.selection)
  const row=x=>'<div class=cpSupervisorRow><strong>'+esc(x.league)+' · '+market(x)+'</strong><small>'+esc(x.bot_label)+' · '+name(x)+'</small>'+badge(x.health?.state)+'<p>Yield <b class="'+(Number(x.yield_pct)<0?'neg':'pos')+'">'+pct(x.yield_pct)+'</b> · '+num(x.n)+' confirmadas · Profit '+signed(x.profit)+' u</p><small>Últimas '+num(x.health?.recent_n)+' · '+pct(x.health?.recent_yield)+' | Previas '+num(x.health?.prior_n)+' · '+pct(x.health?.prior_yield)+' | Drawdown '+fixed(x.health?.drawdown)+' u</small><small>Prob. media '+pct(x.predicted_pct)+' · Aciertos '+pct(x.actual_pct)+' · Brier '+fixed(x.brier)+' · CLV '+pct(x.clv_avg)+' ('+num(x.clv_n)+')</small></div>'
@@ -2647,7 +2733,7 @@ function copilotSupervisorUI(root,data,modality,displayModel){
    '<div class=cpSupervisorRow><b>'+num(data.rapid_repeats)+' posibles consultas repetidas</b><small>Misma ruta de partido o cuota con menos de 10 s entre intentos (últimas 24 h). Requieren revisión; no se reducen automáticamente las consultas.</small></div>'+
    (data.api||[]).map(x=>'<div class=cpSupervisorRow><div class=row><strong>'+esc(x.category)+'</strong><b>'+num(x.n)+'</b></div></div>').join('')
  }
- const tabs={health,lab:laboratory,risk,api:apiUsage}
+ const tabs={health,lab:laboratory,risk,api:apiUsage,v2:()=>copilotV2UI(view,modality,displayModel)}
  root.querySelectorAll('[data-supervisortab]').forEach(btn=>btn.onclick=()=>{root.querySelectorAll('[data-supervisortab]').forEach(x=>x.classList.toggle('on',x===btn));tabs[btn.dataset.supervisortab]()})
  health()
 }
