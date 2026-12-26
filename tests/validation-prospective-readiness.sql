@@ -134,7 +134,7 @@ insert into validation_snapshots values
   ('snap_only', 5000, 'v1', 'snapshot-only', 360, 'mA', 'prospective', 'eligible',
    '2026-12-20T00:00:00Z', '2026-12-22T20:00:00Z', '2026-12-22T20:00:00Z', '2026-12-22T13:55:00Z', 0.65, null);
 
-do $
+do $readiness$
 declare
   u25 record;
   o25 record;
@@ -193,4 +193,4 @@ begin
   assert btts.operational_diagnosis = 'operations_consistent';
   assert btts.readiness_state = 'ready_for_private_contrast';
   assert btts.gates_enabled is false;
-end $$;
+end $readiness$;
