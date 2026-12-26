@@ -15,7 +15,7 @@ Deno.serve(async req => {
   let stage="claim";
   try{
     const data=await rpc();
-    const opts={TTL:60,urgency:"high",vapidDetails:{subject:"https://arny2055.github.io/BetTraker/",publicKey:data.publicKey,privateKey:data.privateKey}};
+    const opts={TTL:60,urgency:"high",vapidDetails:{subject:"https://betagspro.com/",publicKey:data.publicKey,privateKey:data.privateKey}};
     // Exercise signing and encryption locally without contacting a push service.
     if(!data.batch.length){
       stage="self-test";
