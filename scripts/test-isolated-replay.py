@@ -13,6 +13,7 @@ import re
 import subprocess
 import sys
 import urllib.parse
+import uuid
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MIGRATIONS = ROOT / "supabase" / "migrations"
@@ -43,7 +44,7 @@ def validate_target(dsn: str, env: dict[str, str]) -> None:
     p = urllib.parse.urlparse(dsn)
     if p.scheme not in {"postgres", "postgresql"} or p.hostname not in ALLOWED_HOSTS:
         raise ValueError(f"Refused: host {p.hostname!r} is not localhost")
-    if p.query or p.fragment or p.params or p.port is None or p.path not in {"/postgres", "/test"}:
+    if p.query or p.fragment or p.params or p.port is None or (p.path not in {"/postgres", "/test"} and not re.fullmatch(r"/ci_nonempty_sentinel_[0-9a-f]{8}", p.path)):
         raise ValueError("Refused: query/params/fragment forbidden; explicit port and /postgres or /test required")
 
 def psql(dsn: str, sql: str, single_tx: bool = False, tuples_only: bool = False) -> subprocess.CompletedProcess[str]:
@@ -175,17 +176,29 @@ def run_replay(dsn: str, seeded: bool) -> tuple[list[str], int, list[tuple[str, 
     return names, ok, fails
 
 def test_nonempty_rejection(dsn: str) -> None:
-    """Runs against a real ephemeral PG17 database containing a pre-existing table."""
-    # Ensure we only touch our ephemeral /test or /postgres DB.
-    r = psql(dsn, "create table public.ci_nonempty_sentinel(id integer);")
-    if r.returncode != 0:
-        raise RuntimeError(f"Failed creating sentinel table: {r.stderr}")
+    """Creates a dedicated disposable PG17 database, places a sentinel table inside it,
+    verifies assert_empty_ephemeral_db() rejects it, and drops the disposable DB cleanly.
+    NEVER mutates /postgres or any pre-existing database.
+    """
+    parsed = urllib.parse.urlparse(dsn)
+    temp_db = f"ci_nonempty_sentinel_{uuid.uuid4().hex[:8]}"
+    temp_dsn = urllib.parse.urlunparse(parsed._replace(path=f"/{temp_db}"))
+    validate_target(temp_dsn, dict(os.environ))
+    cr = psql(dsn, f"create database {temp_db};")
+    if cr.returncode != 0:
+        raise RuntimeError(f"Failed creating disposable sentinel DB: {cr.stderr}")
     try:
-        assert_empty_ephemeral_db(dsn)
-    except ValueError as e:
-        print(f"NON-EMPTY REJECT OK: {e}")
-        return
-    raise AssertionError("Expected assert_empty_ephemeral_db to reject non-empty database!")
+        r = psql(temp_dsn, "create table public.ci_nonempty_sentinel(id integer);")
+        if r.returncode != 0:
+            raise RuntimeError(f"Failed creating sentinel table in disposable DB: {r.stderr}")
+        try:
+            assert_empty_ephemeral_db(temp_dsn)
+        except ValueError as e:
+            print(f"NON-EMPTY REJECT OK (disposable DB {temp_db}): {e}")
+            return
+        raise AssertionError("Expected assert_empty_ephemeral_db to reject non-empty disposable database!")
+    finally:
+        psql(dsn, f"drop database if exists {temp_db} with (force);")
 
 def self_test() -> None:
     validate_target("postgresql://postgres:test@127.0.0.1:5432/postgres", {})
@@ -231,7 +244,16 @@ def self_test() -> None:
     # Added passing migration reconciles cleanly
     reg4, chg4, imp4 = compare_baseline(["a.sql", "b.sql", "c.sql"], 2, [("a.sql", "version_guard", "ERROR:  old")], sample)
     assert reg4 == [] and chg4 == [] and imp4 == []
-    print("SELF-TEST OK: isolated PG17 replay guards + empty-DB contract + full inventory comparator verified.")
+    # Verify every known failure in tests/isolated-replay-baseline.json carries root-cause evidence (0 silenced).
+    real_base = json.loads((ROOT / "tests" / "isolated-replay-baseline.json").read_text(encoding="utf-8"))
+    exp_idx = {name: i for i, name in enumerate(real_base["expected_migrations"])}
+    for name, info in real_base["known_failures"].items():
+        assert name in exp_idx, f"Known failure not in expected_migrations: {name}"
+        assert info.get("root_blocker") and isinstance(info.get("is_cascade"), bool) and info.get("remediation_track"), f"Missing evidence metadata on {name}"
+        rb = info["root_blocker"]
+        if info["is_cascade"] and not rb.startswith("untracked_base_ddl:"):
+            assert rb in exp_idx and exp_idx[rb] < exp_idx[name], f"Cascade root_blocker must precede {name}: {rb}"
+    print("SELF-TEST OK: isolated PG17 replay guards + disposable sentinel contract + full inventory & root-cause evidence verified.")
 
 def main() -> None:
     if "--self-test" in sys.argv:
