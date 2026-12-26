@@ -20,10 +20,10 @@ def main() -> None:
         sys.exit("Refused: invalid ephemeral TEST_DATABASE_URL")
 
     q = (ROOT / "docs" / "schedule-windows-expected.sql").read_text(encoding="utf-8").strip().rstrip(";")
-    needle = "select now() as as_of"
+    needle = "now() as as_of"
     if q.count(needle) != 1:
         sys.exit("Expected exactly one 'select now() as as_of' in docs/schedule-windows-expected.sql")
-    q_fixed = q.replace(needle, "select '2026-12-26T18:00:00Z'::timestamptz as as_of")
+    q_fixed = q.replace(needle, "'2026-12-26T18:00:00Z'::timestamptz as as_of").replace("(now() - interval '14 days')", "('2026-12-26T18:00:00Z'::timestamptz - interval '14 days')").replace("now() as cohort_end", "'2026-12-26T18:00:00Z'::timestamptz as cohort_end").replace("(now() - interval '15 days')", "('2026-12-26T18:00:00Z'::timestamptz - interval '15 days')")
     suite = (ROOT / "tests" / "schedule-windows-expected.sql").read_text(encoding="utf-8")
     if suite.count("__EXPECTED_SQL__") != 1:
         sys.exit("Expected exactly one __EXPECTED_SQL__ marker")
