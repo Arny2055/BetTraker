@@ -134,3 +134,28 @@ jobs:
         run: |
           PGPASSWORD=test createdb -h 127.0.0.1 -p 5432 -U postgres test
           python3 scripts/test-pg17-behavioral.py
+
+  match-stats-stage2-pg17:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install psql client
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+      - name: Verify #34 Stage 2 SQL proposal and rollback on ephemeral PG17
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:test@127.0.0.1:5432/test
+        run: |
+          PGPASSWORD=test createdb -h 127.0.0.1 -p 5432 -U postgres test
+          python3 scripts/test-match-stats-stage2.py
