@@ -64,6 +64,28 @@ jobs:
         env:
           TEST_DATABASE_URL: postgresql://postgres:test@127.0.0.1:5432/postgres
         run: python3 scripts/test-capacity-sql.py
+  schedule-windows-sql:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install psql client
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+      - name: Run schedule-windows SQL against synthetic fixtures
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:test@127.0.0.1:5432/postgres
+        run: python3 scripts/test-schedule-windows-sql.py
   deno-check:
     runs-on: ubuntu-latest
     steps:
@@ -74,3 +96,27 @@ jobs:
       - name: Type-check modified Edge Functions with Deno
         run: |
           deno check supabase/functions/scanner-register/index.ts supabase/functions/scanner-owner-reset/index.ts supabase/functions/scanner-match-stats/index.ts
+  pg17-replay:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install psql client
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+      - name: Verify replay isolation guards and baseline comparator
+        run: python3 scripts/test-isolated-replay.py --self-test
+      - name: Run isolated PG17 seeded replay against versioned failure baseline
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:test@127.0.0.1:5432/postgres
+        run: python3 scripts/test-isolated-replay.py --seeded --check-baseline tests/isolated-replay-baseline.json
