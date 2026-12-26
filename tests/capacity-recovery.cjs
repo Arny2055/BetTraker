@@ -131,9 +131,9 @@ function loadEdge(rel, { db, r2Store, fetchOverride }) {
 function classifyCapacity({ dbBytes, oldestEligibleEvictAgeH, hoursSinceMaintOk, maintErrorPresent }) {
   let band = 'healthy'
   if (dbBytes >= 450000000) band = 'guard_block_restore'
-  else if (dbBytes >= 430000000) band = 'emergency_compaction'
+  else if (dbBytes >= 430000000) band = 'emergency_trim_book_prices'
   else if (dbBytes >= 380000000) band = 'pressure_hot_8d'
-  else if (dbBytes >= 320000000) band = 'warn_monitor'
+  else if (dbBytes >= 320000000) band = 'warn_monitor_proposed'
   const alerts = []
   if (oldestEligibleEvictAgeH > 24) alerts.push('eviction_backlog_stale')
   if (hoursSinceMaintOk > 6 || maintErrorPresent) alerts.push('maintenance_unhealthy')
