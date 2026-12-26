@@ -52,3 +52,27 @@ jobs:
       - name: Type-check modified Edge Functions with Deno
         run: |
           deno check supabase/functions/scanner-register/index.ts supabase/functions/scanner-owner-reset/index.ts
+  pg17-replay:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install psql client
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+      - name: Verify replay isolation guards
+        run: python3 scripts/test-isolated-replay.py --self-test
+      - name: Run isolated PG17 seeded migration replay diagnostic
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:test@127.0.0.1:5432/postgres
+        run: python3 scripts/test-isolated-replay.py --seeded
