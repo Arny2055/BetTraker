@@ -14,6 +14,10 @@ const parseIso = v => {
   return Number.isFinite(t) ? t : NaN
 }
 const sKey = (...parts) => JSON.stringify(parts)
+const rowKey = (r, idx) => (r.id !== undefined && r.id !== null)
+  ? sKey('id', String(r.id))
+  : sKey('idx', idx, r.model, r.fid, r.calendar_version, r.market, r.horizon, r.observed_at)
+
 
 const validProb = p => typeof p === 'number' && Number.isFinite(p) && p >= 0 && p <= 1
 const validBinY = y => y === 0 || y === 1
@@ -81,12 +85,13 @@ function buildDiagnostic({
     missing_model_in_unit: 0,
   }
 
+  const indexedRecords = records.map((r, idx) => ({ ...r, _rk: rowKey(r, idx) }))
   const horizonEligible = []
-  const rowReasonByRecord = new Map()
+  const rowReasonById = new Map()
 
-  for (const r of records) {
+  for (const r of indexedRecords) {
     const reason = classifyCalibrationEligibility(r, { market, horizon, calendarVersion, maxAgeMinutes, evalStart })
-    rowReasonByRecord.set(r, reason)
+    rowReasonById.set(r._rk, reason)
     if (reason) {
       exclusions[reason]++
       continue
@@ -108,13 +113,13 @@ function buildDiagnostic({
     const ok = sKey(r.fid, r.calendar_version, r.market)
     const seen = unitSeenOutcomes.get(ok)
     const canonical = outcomesByKey.get(ok)
-    if (seen && seen.size > 1) { exclusions.outcome_conflict++; rowReasonByRecord.set(r, 'outcome_conflict'); continue }
+    if (seen && seen.size > 1) { exclusions.outcome_conflict++; rowReasonById.set(r._rk, 'outcome_conflict'); continue }
     if (!canonical || !TERMINAL.has(canonical.status) || !validBinY(canonical.outcome)) {
       exclusions.unconfirmed_result++
-      rowReasonByRecord.set(r, 'unconfirmed_result')
+      rowReasonById.set(r._rk, 'unconfirmed_result')
       continue
     }
-    if (seen && !seen.has(canonical.outcome)) { exclusions.outcome_conflict++; rowReasonByRecord.set(r, 'outcome_conflict'); continue }
+    if (seen && !seen.has(canonical.outcome)) { exclusions.outcome_conflict++; rowReasonById.set(r._rk, 'outcome_conflict'); continue }
     confirmed.push({ ...r, canonical_outcome: canonical.outcome })
   }
 
@@ -127,10 +132,10 @@ function buildDiagnostic({
     const curT = parseIso(r.observed_at), prevT = parseIso(prev.observed_at)
     exclusions.duplicate_superseded++
     if (curT > prevT || (curT === prevT && String(r.id) > String(prev.id))) {
-      rowReasonByRecord.set(prev, 'duplicate_superseded')
+      rowReasonById.set(prev._rk, 'duplicate_superseded')
       deduped.set(k, r)
     } else {
-      rowReasonByRecord.set(r, 'duplicate_superseded')
+      rowReasonById.set(r._rk, 'duplicate_superseded')
     }
   }
 
@@ -149,7 +154,7 @@ function buildDiagnostic({
       for (const rec of modelMap.values()) commonRecordsSet.add(rec.id)
     } else {
       exclusions.missing_model_in_unit++
-      for (const rec of modelMap.values()) rowReasonByRecord.set(rec, 'missing_model_in_unit')
+      for (const rec of modelMap.values()) rowReasonById.set(rec._rk, 'missing_model_in_unit')
     }
   }
 
@@ -162,7 +167,7 @@ function buildDiagnostic({
   const seenDeliveries = new Set()
   const deliveryStatStatus = new Map() // delivery_id -> 'in_common_cohort' | exclusion reason
   let simulations = 0
-  for (const r of records) {
+  for (const r of indexedRecords) {
     if (r.origin !== 'prospective') continue
     if (r.simulated === true) simulations++
     const dId = r.decision_id ?? sKey('dec', r.model, r.fid, r.calendar_version, r.market, r.horizon)
@@ -172,7 +177,7 @@ function buildDiagnostic({
     if (r.delivered === true) {
       const delId = r.delivery_id ?? dId
       seenDeliveries.add(delId)
-      const statReason = rowReasonByRecord.get(r) ?? 'in_common_cohort'
+      const statReason = rowReasonById.get(r._rk) ?? 'in_common_cohort'
       // Keep 'in_common_cohort' if at least one row for the delivery qualified.
       if (deliveryStatStatus.get(delId) !== 'in_common_cohort') {
         deliveryStatStatus.set(delId, statReason)
@@ -230,19 +235,48 @@ function buildDiagnostic({
   const trainN = trainUnits.size
   const frozenTrainPrevalence = trainN ? [...trainUnits.values()].reduce((a, b) => a + b, 0) / trainN : null
 
+  const binLogLoss = (p, y) => -(y * Math.log(clip(p)) + (1 - y) * Math.log(clip(1 - p)))
+  const makeBins = (pairs) => {
+    const bins = Array.from({ length: 5 }, (_, i) => ({ lo: i * 0.2, hi: (i + 1) * 0.2, n: 0, pSum: 0, ySum: 0 }))
+    for (const [p, y] of pairs) {
+      const idx = Math.min(4, Math.floor(p * 5))
+      bins[idx].n++
+      bins[idx].pSum += p
+      bins[idx].ySum += y
+    }
+    return bins.map(b => ({
+      range: `${b.lo.toFixed(1)}-${b.hi.toFixed(1)}`,
+      n: b.n,
+      mean_pred: b.n ? b.pSum / b.n : null,
+      observed_rate: b.n ? b.ySum / b.n : null,
+    }))
+  }
+
   const metrics = {}
   for (const m of models) {
     let brierSum = 0, llSum = 0
+    const pairs = []
     for (const u of commonUnits) {
       const rec = u.modelMap.get(m)
       brierSum += (rec.prob - rec.canonical_outcome) ** 2
-      llSum += -Math.log(clip(rec.prob))
+      llSum += binLogLoss(rec.prob, rec.canonical_outcome)
+      pairs.push([rec.prob, rec.canonical_outcome])
     }
     metrics[m] = {
       n: commonUnits.length,
       brier: commonUnits.length ? brierSum / commonUnits.length : null,
       logloss: commonUnits.length ? llSum / commonUnits.length : null,
+      calibration_bins: makeBins(pairs),
     }
+  }
+  const basePrev = frozenTrainPrevalence ?? 0.5
+  let prevBrierSum = 0, prevLlSum = 0, unifBrierSum = 0, unifLlSum = 0
+  for (const u of commonUnits) {
+    const y = u.modelMap.get(models[0]).canonical_outcome
+    prevBrierSum += (basePrev - y) ** 2
+    prevLlSum += binLogLoss(basePrev, y)
+    unifBrierSum += (0.5 - y) ** 2
+    unifLlSum += binLogLoss(0.5, y)
   }
 
   return {
@@ -260,6 +294,10 @@ function buildDiagnostic({
       frozen_train_n: trainN,
       frozen_train_prevalence: frozenTrainPrevalence,
       train_excluded_late_or_unconfirmed: trainExcluded,
+      prevalence_brier: commonUnits.length ? prevBrierSum / commonUnits.length : null,
+      prevalence_logloss: commonUnits.length ? prevLlSum / commonUnits.length : null,
+      uniform_brier: commonUnits.length ? unifBrierSum / commonUnits.length : null,
+      uniform_logloss: commonUnits.length ? unifLlSum / commonUnits.length : null,
     },
     exclusions,
     metrics,
@@ -489,4 +527,53 @@ close(full.metrics.mA.brier, 0.02)
 close(full.metrics.mB.brier, 0.58)
 assert.ok(Number.isFinite(full.metrics.mB.logloss))
 
-console.log('validation-calibration: ok (1X2 dedup/resched/cohort, independent ops audit funnel w/ exclusion reasons, known_at baseline)')
+
+// Counterexample 1 (Bernoulli log-loss exact values for y=0 & y=1, incl. extremes 0/1):
+const llCheckGood = buildDiagnostic({
+  records: [
+    { ...base, id: 'g1', fid: 2, model: 'mA', prob: 0.05, outcome: 0, decided: true, authorized: true, delivered: true },
+    { ...base, id: 'g2', fid: 2, model: 'mB', prob: 0.95, outcome: 0, decided: true, authorized: true, delivered: true },
+  ],
+  trainingRecords,
+  outcomesByKey: outcomes,
+  models: ['mA', 'mB'],
+  market: 'O',
+  horizon: 360,
+  evalStartIso: EVAL_START,
+  minSample: 1,
+})
+close(llCheckGood.metrics.mA.logloss, -Math.log(0.95), 1e-12) // ~0.051293 (strong hit!)
+close(llCheckGood.metrics.mB.logloss, -Math.log(0.05), 1e-12) // ~2.995732 (strong miss!)
+assert.ok(llCheckGood.metrics.mA.logloss < llCheckGood.metrics.mB.logloss)
+assert.equal(llCheckGood.metrics.mA.calibration_bins.filter(b => b.n === 0).every(b => b.observed_rate === null), true)
+
+// Exact extreme checks: y=0/p=0 -> ~0, y=0/p=1 -> -log(EPS), y=1/p=1 -> ~0, y=1/p=0 -> -log(EPS)
+close(full.metrics.mA.logloss, (-Math.log(0.8) + -Math.log(1 - EPS)) / 2, 1e-12)
+close(full.metrics.mB.logloss, (-Math.log(0.6) + -Math.log(EPS)) / 2, 1e-12)
+close(full.baseline.uniform_logloss, -Math.log(0.5), 1e-12)
+close(full.baseline.prevalence_brier, 0.25, 1e-12)
+
+// Counterexample 2 (missing_model_in_unit delivery MUST be reported as excluded from calibration!):
+const missingPartner = buildDiagnostic({
+  records: [
+    { ...base, id: 'mp1', decision_id: 'd_mp1', delivery_id: 'del_mp1', fid: 1, model: 'mA', prob: 0.7, outcome: 1, decided: true, authorized: true, delivered: true },
+    { ...base, id: 'mp1_dup', decision_id: 'd_mp1', delivery_id: 'del_mp1', fid: 1, model: 'mA', prob: 0.75, outcome: 1, observed_at: '2026-12-22T13:56:00Z', decided: true, authorized: true, delivered: true },
+    { ...base, id: 'cf1', decision_id: 'd_cf1', delivery_id: 'del_cf1', fid: 5, model: 'mA', prob: 0.7, outcome: 0, decided: true, authorized: true, delivered: true },
+  ],
+  trainingRecords,
+  outcomesByKey: outcomes,
+  models: ['mA', 'mB'],
+  market: 'O',
+  horizon: 360,
+  evalStartIso: EVAL_START,
+  minSample: 1,
+})
+assert.equal(missingPartner.phases.common_cohort, 0)
+assert.equal(missingPartner.exclusions.missing_model_in_unit, 1)
+assert.equal(missingPartner.exclusions.duplicate_superseded, 1)
+assert.equal(missingPartner.operations.deliveries, 2, 'missing partner and conflict deliveries stay visible and deduped')
+assert.equal(missingPartner.operations.deliveries_excluded_from_calibration, 2)
+assert.equal(missingPartner.operations.delivery_exclusions_by_reason.missing_model_in_unit, 1)
+assert.equal(missingPartner.operations.delivery_exclusions_by_reason.outcome_conflict, 1)
+
+console.log('validation-calibration: ok (Bernoulli log-loss exact y=0/1 & p=0/1, bins, baselines, stable row-id exclusions, 1X2 dedup/resched, ops audit funnel)')
