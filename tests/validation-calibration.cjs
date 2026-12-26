@@ -460,7 +460,25 @@ const full = buildDiagnostic({
   evalStartIso: EVAL_START,
   minSample: 2,
 })
-assert.equal(full.comparable, true)
+assert.equal(full.comparable, false, 'outcome conflict and zero authorizations must block comparability')
+assert.ok(full.blocking_reasons.includes('outcome_conflict_detected'))
+assert.ok(full.blocking_reasons.includes('zero_authorizations'))
+const happy = buildDiagnostic({
+  records: [
+    { ...base, id: 'ha1', decision_id: 'hd1', delivery_id: 'hdel1', fid: 1, model: 'mA', prob: 0.8, outcome: 1, decided: true, authorized: true, delivered: true },
+    { ...base, id: 'hb1', decision_id: 'hd1', delivery_id: 'hdel1', fid: 1, model: 'mB', prob: 0.6, outcome: 1, decided: true, authorized: true, delivered: true },
+    { ...base, id: 'ha2', decision_id: 'hd2', delivery_id: 'hdel2', fid: 2, model: 'mA', prob: 0.0, outcome: 0, decided: true, authorized: true, delivered: true },
+    { ...base, id: 'hb2', decision_id: 'hd2', delivery_id: 'hdel2', fid: 2, model: 'mB', prob: 1.0, outcome: 0, decided: true, authorized: true, delivered: true },
+  ],
+  trainingRecords,
+  outcomesByKey: outcomes,
+  models: ['mA', 'mB'],
+  market: 'O',
+  horizon: 360,
+  evalStartIso: EVAL_START,
+  minSample: 2,
+})
+assert.equal(happy.comparable, true)
 assert.equal(full.phases.common_cohort, 2)
 assert.equal(full.exclusions.outcome_conflict, 2)
 assert.equal(full.exclusions.invalid_probability, 1)
