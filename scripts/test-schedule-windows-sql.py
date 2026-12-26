@@ -28,6 +28,8 @@ def main() -> None:
     recon_fixed = recon.replace(needle, "select '2026-12-26T18:00:00Z'::timestamptz as as_of")
     # Remove outer ORDER BY inside subquery? PostgreSQL permits ORDER BY in subquery.
     suite = (ROOT / "tests" / "schedule-windows.sql").read_text(encoding="utf-8")
+    if suite.count("__RECON_SQL__") != 1:
+        sys.exit("Expected exactly one __RECON_SQL__ marker in tests/schedule-windows.sql")
     sql = suite.replace("__RECON_SQL__", recon_fixed)
 
     env = {k: v for k, v in os.environ.items() if k not in BLOCKED_ENV}

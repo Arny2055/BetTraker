@@ -78,7 +78,7 @@ insert into scanner.odds_checks (fid, kickoff, minutes_before, target, retry_at,
   -- 11. orphan_no_catalog_game (1)
   (999, '2026-12-26T20:00:00Z', 60, '2026-12-26T19:00:00Z', null, null, null, 0, null, null, false, null);
 
--- Verify counts by executing the exact production SQL (injected at marker __RECON_SQL__).
+-- Verify counts by executing the exact production SQL injected into the subquery below.
 do $$
 declare
   got jsonb;
