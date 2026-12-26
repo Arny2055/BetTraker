@@ -173,7 +173,8 @@ def main() -> None:
     if p.scheme not in {"postgres", "postgresql"} or p.hostname not in ALLOWED_HOSTS or p.query or p.fragment or p.port is None or p.path not in {"/postgres", "/test"}:
         sys.exit("Refused: invalid ephemeral TEST_DATABASE_URL")
 
-    postgrest_url = None
+    with_postgrest = "--with-postgrest" in sys.argv
+    postgrest_url = "http://127.0.0.1:3000" if with_postgrest else None
     jwt_secret = None
     if "--postgrest-url" in sys.argv:
         postgrest_url = sys.argv[sys.argv.index("--postgrest-url") + 1]
@@ -263,26 +264,48 @@ def main() -> None:
     assert psql(dsn, "select reactivation_count||'|'||fetch_frozen::text||'|'||state from scanner.match_stat_jobs where fid=8001;").stdout.strip() == "1|true|terminal_no_coverage"
     assert psql(dsn, "select count(*) from scanner.match_stat_due() where fid=8001;").stdout.strip() == "0"
 
-    if postgrest_url and jwt_secret:
-        run_postgrest_checks(dsn, postgrest_url, jwt_secret)
+    pgrst_name = "pgrst-ci-stage2"
+    if with_postgrest:
+        subprocess.run(["docker", "rm", "-f", pgrst_name], capture_output=True)
+        subprocess.run([
+            "docker", "run", "-d", "--rm", "--name", pgrst_name, "--network", "host",
+            "-e", f"PGRST_DB_URI=postgres://authenticator:authenticator_test@127.0.0.1:{p.port}{p.path}",
+            "-e", "PGRST_DB_SCHEMAS=public",
+            "-e", "PGRST_DB_ANON_ROLE=anon",
+            "-e", f"PGRST_JWT_SECRET={jwt_secret}",
+            "-e", "PGRST_DB_CHANNEL=pgrst",
+            "-e", "PGRST_SERVER_PORT=3000",
+            "postgrest/postgrest:v12.2.3",
+        ], check=True)
+    try:
+        if postgrest_url and jwt_secret:
+            run_postgrest_checks(dsn, postgrest_url, jwt_secret)
 
-    # Full transactional rollback + NOTIFY pgrst, 'reload schema'
-    psql(dsn, ROLLBACK.read_text(encoding="utf-8"))
-    assert psql(dsn, "select has_function_privilege('anon', 'public.sc_match_stats_finish(text,uuid,jsonb,text,integer)', 'execute');").stdout.strip() == "f"
-    assert psql(dsn, "select has_function_privilege('authenticated', 'public.sc_match_stats_finish(text,uuid,jsonb,text,integer)', 'execute');").stdout.strip() == "f"
-    assert psql(dsn, "select has_function_privilege('service_role', 'public.sc_match_stats_finish(text,uuid,jsonb,text,integer)', 'execute');").stdout.strip() == "t"
-    assert psql(dsn, "select has_function_privilege('authenticated', 'scanner.match_stat_due()', 'execute');").stdout.strip() == "f"
-    psql(dsn, "update scanner.match_stat_jobs set next_at=now()-interval '1 second', requested_at=now() where fid=8002;")
-    psql(dsn, "update scanner.match_stat_calls set finished_at=now()-interval '61 minutes';")
-    rb_c = json.loads(psql(dsn, f"select public.sc_match_stats_claim('{TOK}')::text;").stdout.strip())
-    assert psql(dsn, f"select public.sc_match_stats_finish('{TOK}', '{rb_c['claim']}'::uuid, '[]'::jsonb, null, 4000);").stdout.strip() == "0"
-    assert psql(dsn, "select count(*) from information_schema.columns where table_schema='scanner' and table_name='match_stat_calls' and column_name='unclassified_count';").stdout.strip() == "0"
+        # Full transactional rollback + NOTIFY pgrst, 'reload schema'
+        psql(dsn, ROLLBACK.read_text(encoding="utf-8"))
+        assert psql(dsn, "select has_function_privilege('anon', 'public.sc_match_stats_finish(text,uuid,jsonb,text,integer)', 'execute');").stdout.strip() == "f"
+        assert psql(dsn, "select has_function_privilege('authenticated', 'public.sc_match_stats_finish(text,uuid,jsonb,text,integer)', 'execute');").stdout.strip() == "f"
+        assert psql(dsn, "select has_function_privilege('service_role', 'public.sc_match_stats_finish(text,uuid,jsonb,text,integer)', 'execute');").stdout.strip() == "t"
+        assert psql(dsn, "select has_function_privilege('authenticated', 'scanner.match_stat_due()', 'execute');").stdout.strip() == "f"
+        psql(dsn, "update scanner.match_stat_jobs set next_at=now()-interval '1 second', requested_at=now() where fid=8002;")
+        psql(dsn, "update scanner.match_stat_calls set finished_at=now()-interval '61 minutes';")
+        rb_c = json.loads(psql(dsn, f"select public.sc_match_stats_claim('{TOK}')::text;").stdout.strip())
+        assert psql(dsn, f"select public.sc_match_stats_finish('{TOK}', '{rb_c['claim']}'::uuid, '[]'::jsonb, null, 4000);").stdout.strip() == "0"
+        assert psql(dsn, "select count(*) from information_schema.columns where table_schema='scanner' and table_name='match_stat_calls' and column_name='unclassified_count';").stdout.strip() == "0"
 
-    if postgrest_url and jwt_secret:
-        verify_postgrest_after_rollback(dsn, postgrest_url, jwt_secret)
-        print("STAGE 2 MIGRATION + REAL POSTGREST RPC + ROLLBACK SCHEMA RELOAD OK")
-    else:
-        print("STAGE 2 MIGRATION + ROLLBACK PG17 TEST OK")
+        if postgrest_url and jwt_secret:
+            verify_postgrest_after_rollback(dsn, postgrest_url, jwt_secret)
+            print("STAGE 2 MIGRATION + REAL POSTGREST RPC + ROLLBACK SCHEMA RELOAD OK")
+        else:
+            print("STAGE 2 MIGRATION + ROLLBACK PG17 TEST OK")
+    except Exception:
+        if with_postgrest:
+            lg = subprocess.run(["docker", "logs", pgrst_name], text=True, capture_output=True)
+            sys.stderr.write("POSTGREST LOGS:\n" + lg.stdout + "\n" + lg.stderr + "\n")
+        raise
+    finally:
+        if with_postgrest:
+            subprocess.run(["docker", "rm", "-f", pgrst_name], capture_output=True)
 
 if __name__ == "__main__":
     main()
