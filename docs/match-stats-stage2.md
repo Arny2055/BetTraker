@@ -1,16 +1,21 @@
-# Propuesta SQL — `scanner-match-stats` Etapa 2 (`#34` · T10)
+# `scanner-match-stats` Etapa 2 — Migración, Worker y Rollback (`#34` · T10)
 
-> **Estado:** PROPUESTA en `docs/proposals/` (NO incluida en `supabase/migrations/`, NO aplicada en producción). Requiere revisión y autorización explícita antes de migrar.
+> **Estado:** Preparado para revisión y pruebas aisladas (migración + worker coordinados + PostgREST RPC + rollback). **NO aplicado ni desplegado en producción**; requiere autorización explícita del propietario.
 
-### Precisión sobre el estado vigente
-`scanner.match_stat_due()` **ya** restringe el reintento autónomo (demanda activa reciente o partido `FT`/`AET`/`PEN` dentro de las últimas 4 h con `failures < 3`); por tanto no equivale a llamadas ilimitadas en todos los casos. Sin embargo, cuando el proveedor devuelve respuesta sin datos (`no_coverage` o `missing`), `sc_match_stats_finish` deja `state='unavailable'` sin contador terminal por categoría ni persistencia agregada.
+### Precisión sobre el estado vigente (`v7`)
+`scanner.match_stat_due()` **ya** acota el reintento autónomo (demanda activa reciente o partido `FT`/`AET`/`PEN` `< 4 h` con `failures < 3`); por tanto no equivale a llamadas ilimitadas en todos los casos. Sin embargo, ante ausencias (`no_coverage` / `missing`), `sc_match_stats_finish` deja `state='unavailable'` sin presupuesto compartido de ausencias ni métricas agregadas durables.
 
-### Qué propone Etapa 2
-1. **Métricas agregadas durables** en `scanner.match_stat_calls`: `missing_count`, `no_coverage_count`, `error_category`.
-2. **Política terminal acotada por categoría** en `scanner.match_stat_jobs`:
-   - `provider_error` / `rate_limited` (transitorio): backoff exponencial (`3m → 6m → 12m → 24m → 30m`), **preserva `payload` válido** y nunca marca terminal de cobertura.
-   - `no_coverage`: 3 intentos (`3m → 10m → terminal_no_coverage`).
-   - `missing`: 3 intentos (`5m → 15m → terminal_missing`).
-3. **Reactivación por evidencia nueva:** un trabajo `terminal_no_coverage`/`terminal_missing` congelado antes de `FT` puede reactivarse **solo** cuando `sc_games.status` pasa a `FT`/`AET`/`PEN` con demanda interactiva vigente.
-4. **Compatibilidad hacia atrás:** parámetros opcionales con `default null` en `sc_match_stats_finish` (el worker `v7` actual sigue operando sin cambios).
-5. **Reversión explícita:** [`docs/proposals/match-stats-stage2-rollback.sql`](proposals/match-stats-stage2-rollback.sql).
+### Qué implementa Etapa 2 (alineado 1:1 con el SQL)
+1. **Métricas agregadas durables** en `scanner.match_stat_calls`: `missing_count`, `no_coverage_count`, `unclassified_count`, `error_category` (`rate_limited`, `provider_error`, `missing`, `no_coverage`, `unclassified_no_data`, `mixed_no_data`, `ok`).
+2. **Categoría neutral compatible con `v7`:** si una llamada de 5 argumentos omite `p_missing_fids`/`p_no_coverage_fids` (o un `fid` del `claim` no aparece ni en `p_items` ni en los arrays), se clasifica como **`unclassified_no_data`** (`terminal_unclassified`), nunca como `no_coverage` ni `missing`. Los arrays explícitos se validan como disjuntos y miembros del `claim` (`SQLSTATE 22023`).
+3. **Presupuesto compartido de ausencias (`no_data_total_attempts`) e intervalos:**
+   - Intervalos compartidos para toda ausencia sin error transitorio: **`3 min` tras intento 1, `10 min` tras intento 2, congelación tras intento 3** (tope total = **`3`** incluso alternando categorías).
+   - **Preservación de caché válida:** si el partido ya tenía `payload` válido, al alcanzar el tope conserva `state='ready'` y su `payload`, activando `fetch_frozen = true` y `next_at = 'infinity'` para detener el polling sin perder las estadísticas cacheadas.
+   - Sin `payload` previo, transiciona a `terminal_no_coverage`, `terminal_missing` o `terminal_unclassified` con `fetch_frozen = true` y `next_at = 'infinity'`.
+4. **Backoff transitorio separado del presupuesto de ausencia:** `provider_error` y `rate_limited` incrementan únicamente `failures`, aplican backoff exponencial **`3m → 6m → 12m → 24m → 30m`**, preservan el `payload` previo y **no** consumen `no_data_total_attempts`.
+5. **Reactivación `FT` única y acotada:** un trabajo congelado antes de `FT` (`terminal_status_at_freeze` no terminal) puede reactivarse **una sola vez** (`reactivation_count <= 1`) al pasar el partido a `FT`/`AET`/`PEN` con demanda interactiva vigente, bajo un presupuesto propio de **`2` intentos** (`3 min` tras intento 1, congelación permanente tras intento 2).
+6. **Plan ordenado de despliegue y reversión por fases (con preflight privado de firmas/ACL/locks):**
+   - **Preflight privado previo:** verificar firmas/ACL vigentes, ausencia de transacciones largas sobre `scanner.match_stat_jobs`/`match_stat_calls` (el `ALTER TABLE` toma lock breve; no se afirma cero downtime sin prueba en el entorno real).
+   - **Fase A (SQL):** aplicar [`supabase/migrations/20261226213000_match_stats_stage2_terminal_policy.sql`](../supabase/migrations/20261226213000_match_stats_stage2_terminal_policy.sql) (incluye `NOTIFY pgrst, 'reload schema'`) y confirmar que el worker `v7` vigente (5 args) sigue operando correctamente tras la recarga de esquema.
+   - **Fase B (Worker):** desplegar [`supabase/functions/scanner-match-stats/index.ts`](../supabase/functions/scanner-match-stats/index.ts) preservando `verify_jwt: false`; transmite `p_missing_fids` y `p_no_coverage_fids` disjuntos cuando `error === null`, y `null` cuando existe error transitorio.
+   - **Reversión ordenada (orden inverso):** (1) redesplegar el worker `v7` (`cbcfd0c`, 5 args) con `verify_jwt: false`; (2) ejecutar [`docs/proposals/match-stats-stage2-rollback.sql`](proposals/match-stats-stage2-rollback.sql) (`BEGIN; ... NOTIFY pgrst, 'reload schema'; COMMIT;`), que normaliza tanto estados `terminal_*` como filas congeladas no finales con caché (`fetch_frozen and not final`) preservando `payload` y devolviéndoles `next_at` finito.

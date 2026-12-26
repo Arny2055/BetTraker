@@ -7,8 +7,13 @@ drop function if exists public.sc_match_stats_finish(text, uuid, jsonb, text, in
 
 update scanner.match_stat_jobs
 set state = case when payload is not null then 'ready' else 'unavailable' end,
-    next_at = case when final then 'infinity'::timestamptz else now() + interval '10 minutes' end
-where state in ('terminal_no_coverage', 'terminal_missing', 'terminal_unclassified');
+    next_at = case
+      when final then 'infinity'::timestamptz
+      when payload is not null then now()
+      else now() + interval '10 minutes'
+    end
+where state in ('terminal_no_coverage', 'terminal_missing', 'terminal_unclassified')
+   or (fetch_frozen and not final);
 
 alter table scanner.match_stat_jobs
   drop constraint if exists match_stat_jobs_state_check;
@@ -82,5 +87,7 @@ begin
 end $$;
 revoke all on function public.sc_match_stats_finish(text, uuid, jsonb, text, integer) from public, anon, authenticated;
 grant execute on function public.sc_match_stats_finish(text, uuid, jsonb, text, integer) to service_role;
+
+notify pgrst, 'reload schema';
 
 commit;
