@@ -272,3 +272,5 @@ begin
 end $$;
 revoke all on function public.sc_match_stats_finish(text, uuid, jsonb, text, integer, integer[], integer[]) from public, anon, authenticated;
 grant execute on function public.sc_match_stats_finish(text, uuid, jsonb, text, integer, integer[], integer[]) to service_role;
+
+notify pgrst, 'reload schema';

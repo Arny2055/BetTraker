@@ -45,6 +45,7 @@ Deno.serve(async(req)=>{
   const items:ClaimItem[]=claim.items;
   if(!Array.isArray(items)||!items.length||items.length>20||items.some(x=>!validId(x.fid)||!validId(x.h)||!validId(x.a))||!["full","half"].includes(claim.kind)||(claim.kind==="half"&&items.length!==1))throw Error("Invalid claim");
   let result:any[]=[],error:string|null=null,remaining:number|null=null;
+  const missingFids:number[]=[],noCoverageFids:number[]=[];
   try{
    const path=claim.kind==="half"?"fixtures/statistics?fixture="+items[0].fid+"&half=true":"fixtures?ids="+items.map(x=>x.fid).join("-");
    attempted++;
@@ -63,18 +64,27 @@ Deno.serve(async(req)=>{
    if(claim.kind==="half"){
     const item=items[0],payload=normalizeTeams(raw.response,item.h,item.a);
     if(payload)result.push({fid:item.fid,status:item.status,elapsed:item.elapsed,payload});
-    else no_coverage++;
+    else{no_coverage++;noCoverageFids.push(item.fid);}
    }else for(const item of items){
     const row=raw.response.find((x:any)=>x?.fixture?.id===item.fid);
-    if(!row||row.teams?.home?.id!==item.h||row.teams?.away?.id!==item.a){missing++;continue;}
+    if(!row||row.teams?.home?.id!==item.h||row.teams?.away?.id!==item.a){missing++;missingFids.push(item.fid);continue;}
     const payload=normalizeTeams(row.statistics,item.h,item.a);
-    if(!payload){no_coverage++;continue;}
+    if(!payload){no_coverage++;noCoverageFids.push(item.fid);continue;}
     const st=row.fixture?.status;
     const elapsed=Number.isInteger(st?.elapsed)&&st.elapsed>=0&&st.elapsed<=200?st.elapsed:null;
     result.push({fid:item.fid,status:typeof st?.short==="string"?st.short:null,elapsed,payload});
    }
   }catch{error=error||"provider_error";}
-  saved+=Number(await rpc("sc_match_stats_finish",{p_token:token,p_claim:claim.claim,p_items:result,p_error:error,p_remaining:remaining}))||0;
+  const finishPayload={
+   p_token:token,
+   p_claim:claim.claim,
+   p_items:result,
+   p_error:error,
+   p_remaining:remaining,
+   p_missing_fids:error===null&&missingFids.length?missingFids:null,
+   p_no_coverage_fids:error===null&&noCoverageFids.length?noCoverageFids:null,
+  };
+  saved+=Number(await rpc("sc_match_stats_finish",finishPayload))||0;
   if(error||remaining!==null&&remaining<800)break;
   await new Promise(r=>setTimeout(r,1050));
  }

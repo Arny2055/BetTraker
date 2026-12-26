@@ -83,4 +83,6 @@ end $$;
 revoke all on function public.sc_match_stats_finish(text, uuid, jsonb, text, integer) from public, anon, authenticated;
 grant execute on function public.sc_match_stats_finish(text, uuid, jsonb, text, integer) to service_role;
 
+notify pgrst, 'reload schema';
+
 commit;
