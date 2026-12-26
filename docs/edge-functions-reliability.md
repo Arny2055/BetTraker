@@ -6,10 +6,10 @@ Inventario y política explícita de límites de tiempo, autenticación, CORS y 
 
 1. **Timeouts obligatorios:** toda llamada saliente (`fetch` directo o vía cliente Supabase) debe tener `AbortSignal.timeout(...)` explícito acorde al presupuesto del worker (`4–25 s`).
 2. **Mapeo de errores transitorios vs. resultado incierto:**
-   - Antes de mutar estado: `5xx`, `AbortError` y `TimeoutError` responden con **`503`** y `X-Retryable: true`.
+   - En `scanner-register`, `sc_registration_limit` **sí** puede incrementar el contador de rate-limit si alcanza Postgres antes de vencer; sin embargo, no crea ninguna cuenta, por lo que `503` `{ code: "failed" }` con `X-Retryable: true` indica ausencia de riesgo de cuenta duplicada (sujeto al límite por IP), no ausencia absoluta de efectos secundarios.
    - Durante o después de una operación no idempotente (`sc_owner_consume`, `auth.admin.createUser`, `auth.admin.updateUserById`): un timeout, fallo de red (`AuthRetryableFetchError`/`status: 0`) o `5xx` responde con **`503`** `{ code: "uncertain" }` y **`X-Retryable: false`** — **nunca** promete reintento automático seguro.
-   - `AbortSignal.any([callerSignal, AbortSignal.timeout(15000)])` preserva cancelaciones tanto de `init.signal` como de `Request.signal`.
-   - En `scanner-register` y `scanner-owner-reset`, el tope de `15 s` es **por llamada** (hasta `~30 s` en el peor caso de dos llamadas secuenciales: RPC + Auth Admin). El cliente actual en `index.html` no ejecuta reintentos automáticos en ninguno de los dos flujos.
+   - `timedFetch` combina la señal del llamador (`init.signal` o `Request.signal`) con `AbortSignal.timeout(15000)` vía `AbortSignal.any`; si `AbortSignal.any` no está disponible en el runtime, recurre a `AbortController` + `setTimeout(15000)` con limpieza en `finally`.
+   - En `scanner-register` y `scanner-owner-reset`, el tope de `15 s` es **por llamada** (hasta `~30 s` en el peor caso de dos llamadas secuenciales: RPC + Auth Admin). El cliente en `index.html` no ejecuta reintentos automáticos y muestra mensajes explícitos de verificación previa ante `code === "uncertain"`.
 3. **Autorización explícita:**
    - Workers internos / cron: cabecera compartida dedicada validada contra secreto en almacén seguro (sin JWT de usuario).
    - Endpoints de navegador (`scanner-register`, `scanner-owner-reset`, `betags-r2-history`): allowlist estricta de `Origin` (`https://betagspro.com`, `https://www.betagspro.com`, `https://arny2055.github.io`) con `Vary: Origin`.

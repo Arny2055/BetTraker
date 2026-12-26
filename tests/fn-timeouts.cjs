@@ -213,7 +213,70 @@ async function run() {
     assert.equal((await res.json()).code, rejectCode)
   }
 
-  console.log('fn-timeouts: ok (signals + Request.signal + SDK errors + non-retryable uncertain 503)')
+  // 5. Fallback when AbortSignal.any is unavailable: caller cancel AND 15s timeout BOTH still fire, and timers clear.
+  for (const rel of [regPath, rstPath]) {
+    const timers = []
+    let cleared = 0
+    let seenSignal = null
+    const fakeAbortSignal = { timeout: ms => AbortSignal.timeout(ms) } // no .any
+    const js = stripTypeScriptTypes(read(rel).replace(/^import\s+.*$/gm, ''), { mode: 'strip' })
+    let opts = null
+    const ctx = vm.createContext({
+      Deno: { env: { get: () => 'https://example.supabase.co' }, serve: () => {} },
+      createClient: (_u, _k, o) => { opts = o; return { rpc: async () => ({}), auth: { admin: {} } } },
+      Request, Response, Headers, URL, TextEncoder, AbortController, Error, crypto,
+      AbortSignal: fakeAbortSignal,
+      setTimeout: (fn, ms) => { const id = timers.length + 1; timers.push({ fn, ms, id }); return id },
+      clearTimeout: () => { cleared++ },
+      fetch: async (_input, init) => { seenSignal = init.signal; return new Response('{}', { status: 200 }) },
+    })
+    vm.runInContext(js, ctx, { filename: rel })
+
+    const c = new AbortController()
+    await opts.global.fetch('https://example.supabase.co/rest/v1/rpc/test', { method: 'POST', signal: c.signal })
+    assert.equal(timers.length, 1, `${rel} fallback must schedule a timeout`)
+    assert.equal(timers[0].ms, 15000, `${rel} fallback timeout must be 15000ms`)
+    assert.equal(cleared, 1, `${rel} fallback must clear timeout on completion`)
+    assert.equal(seenSignal.aborted, false)
+    // Simulate timer firing directly.
+    timers[0].fn()
+    assert.equal(seenSignal.aborted, true, `${rel} fallback timer must abort request signal`)
+    assert.equal(seenSignal.reason?.name, 'TimeoutError', `${rel} fallback abort reason must be TimeoutError`)
+
+    // Pre-aborted caller signal propagates immediately in fallback mode.
+    const cPre = new AbortController()
+    cPre.abort(Object.assign(new Error('caller cancelled'), { name: 'AbortError' }))
+    await opts.global.fetch('https://example.supabase.co/rest/v1/rpc/test', { method: 'POST', signal: cPre.signal })
+    assert.equal(seenSignal.aborted, true, `${rel} fallback must propagate pre-aborted caller signal`)
+  }
+
+  // 6. Client regression (index.html): explicit uncertain messaging without immediate retry + legacy codes preserved.
+  const indexHtml = read('index.html')
+  const scriptMatch = indexHtml.match(/<script[^>]*>([\s\S]*?)<\/script>/)
+  assert.ok(scriptMatch, 'index.html script missing')
+  new vm.Script(scriptMatch[1], { filename: 'index.html' })
+  assert.ok(
+    indexHtml.includes("if(result.code==='renew')throw Error('No se guardó. Pide otro código con /recuperar y elige una contraseña diferente.')"),
+    'ownerReset renew message must remain preserved'
+  )
+  assert.ok(
+    indexHtml.includes("if(result.code==='invalid')throw Error('Código incorrecto, usado o vencido. Revisa el último código o envía /recuperar de nuevo.')"),
+    'ownerReset invalid message must remain preserved'
+  )
+  assert.ok(
+    indexHtml.includes("if(result.code==='uncertain')throw Error('No se confirmó si la contraseña se guardó. Primero intenta entrar con tu nueva contraseña; si no funciona, pide otro código con /recuperar.')"),
+    'ownerReset must explicitly handle uncertain without suggesting immediate blind retry'
+  )
+  assert.ok(
+    indexHtml.includes("if(reason==='weak')throw Error('Elige una contraseña más segura.')"),
+    'register weak message must remain preserved'
+  )
+  assert.ok(
+    indexHtml.includes("if(reason==='uncertain')throw Error('No se confirmó si la cuenta se creó. Antes de volver a intentar, prueba Entrar con ese correo.')"),
+    'register must explicitly handle uncertain without suggesting immediate blind retry'
+  )
+
+  console.log('fn-timeouts: ok (signals + Request.signal + AbortSignal.any fallback + SDK errors + uncertain 503 + client UX)')
 }
 
 run().catch(err => { console.error(err); process.exit(1) })
