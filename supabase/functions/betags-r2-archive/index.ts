@@ -16,7 +16,7 @@ for(let i=0;i<(test?1:6);i++){
 let raw='{"test":"BETAGS-R2-v1"}',hour='',n=0
 if(!test){
 stage='export'
-const [row]=await db`select date_trunc('hour',observed) t from scanner.market_history h where observed<date_trunc('hour',now())-interval '24 hours' and not exists(select 1 from scanner.r2_registry r where r.hour_utc=date_trunc('hour',h.observed)) order by observed limit 1`
+const [row]=await db`select t from scanner.r2_next_unarchived_hour() t where t is not null`
 if(!row)return Response.json({idle:true})
 hour=row.t.toISOString()
 const [data]=await db`select count(*)::int n,json_agg(h order by observed,fid,kick,market,model)::text payload from scanner.market_history h where observed>=${hour}::timestamptz and observed<${hour}::timestamptz+interval '1 hour'`

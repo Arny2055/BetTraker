@@ -5,7 +5,7 @@ let selected=['O','1'];const host={innerHTML:'',querySelectorAll:()=>[],addEvent
 const form={elements:{model:{value:'frequency_pure_v1'}},querySelectorAll(q){return q==='[data-predictive]'?[]:selected.map(value=>({value}))},addEventListener(){}}
 const ctx={structuredClone,form,labels:{O:'Over 2.5','1':'Local'},pureFrequency:'frequency_pure_v1',esc:String,fmt:x=>Number(x).toFixed(2),$:id=>id==='frequencyRows'?host:help}
 vm.createContext(ctx)
-vm.runInContext(source.slice(source.indexOf('const frequencyScopes='),source.indexOf('function edit(b,allowMultiple')),ctx)
+vm.runInContext(source.slice(source.indexOf('const frequencyScopes='),source.indexOf('async function edit(b,allowMultiple')),ctx)
 const rules={O:{both_venue:{min:60,max:80,n:4}},'1':{both_all_5:{min:50,max:100,n:4}}}
 ctx.rules=rules
 const binding=vm.runInContext('bindFrequency(form,{frequency_rules:rules})',ctx)

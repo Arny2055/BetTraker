@@ -6,7 +6,7 @@ const help={},model={value:'frequency_pure_v1'}
 const form={elements:{model},querySelectorAll(q){return q==='[data-predictive]'?predictive:selected.map(value=>({value}))},addEventListener:(k,fn)=>callbacks['form'+k]=fn}
 const ctx={structuredClone,form,labels:{O:'Over 2.5',Y:'BTTS Sí'},pureFrequency:model.value,esc:String,fmt:x=>Number(x).toFixed(2),$:id=>id==='frequencyRows'?host:help}
 vm.createContext(ctx)
-vm.runInContext(source.slice(source.indexOf('const frequencyScopes='),source.indexOf('function edit(b,allowMultiple')),ctx)
+vm.runInContext(source.slice(source.indexOf('const frequencyScopes='),source.indexOf('async function edit(b,allowMultiple')),ctx)
 const original={O:{home_venue_5:{min:60,max:90,n:5}},Y:{league:{min:55,max:100,n:20}}}
 const binding=vm.runInContext('bindFrequency(form,{frequency_rules:'+JSON.stringify(original)+'})',ctx)
 assert(predictive.every(x=>x.hidden))
