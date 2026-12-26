@@ -1,14 +1,11 @@
 #!/usr/bin/env python3
-"""Isolated PostgreSQL 17 migration replay diagnostic harness (Issue #21 / T1).
-
-Safety:
-- Refuses non-localhost hosts, query strings, fragments, missing ports, and libpq redirect env vars.
-- Refuses non-empty / reused databases (checks pg_class, pg_proc, and scanner schema before loading stubs).
-- Runs psql -X --single-transaction -v ON_ERROR_STOP=1.
-- Never edits applied migrations or removes guards.
-- Stubs/synthetic seeds are strictly for replay dependency mapping, NOT parity proof.
-- With --check-baseline, fails CI on ANY new or changed migration failure while logging improvements.
+"""Isolated PG17 migration replay harness (diagnostic only; stubs != parity).
+Never touches production; enforces strict localhost-only DSN, clean libpq env,
+an empty ephemeral target database, full migration inventory verification, and
+a versioned baseline failure check so missing migrations or new/changed
+failures fail CI.
 """
+import hashlib
 import json
 import os
 import pathlib
@@ -93,12 +90,40 @@ def classify(err: str) -> str:
         return "missing_column_or_constraint"
     return "other"
 
-def compare_baseline(actual_fails: list[tuple[str, str, str]], baseline_data: dict) -> tuple[list[str], list[str], list[str]]:
+def compare_baseline(
+    actual_migrations: list[str],
+    actual_ok: int,
+    actual_fails: list[tuple[str, str, str]],
+    baseline_data: dict,
+) -> tuple[list[str], list[str], list[str]]:
     known = baseline_data["known_failures"]
+    expected_migrations = baseline_data.get("expected_migrations")
+    expected_total = baseline_data.get("expected_total")
+    expected_ok = baseline_data.get("expected_ok")
+    actual_set = set(actual_migrations)
     actual_map = {name: {"category": cat, "error": normalize_error(err)} for name, cat, err in actual_fails}
     regressions = []
     changed = []
     improved = []
+
+    if expected_migrations is not None:
+        exp_set = set(expected_migrations)
+        missing = sorted(exp_set - actual_set)
+        for name in missing:
+            regressions.append(f"MISSING MIGRATION (inventory mismatch, NOT an improvement): {name}")
+        expected_sha = baseline_data.get("expected_migrations_sha256")
+        if expected_sha and not missing and actual_set == exp_set:
+            actual_sha = hashlib.sha256("\n".join(sorted(actual_migrations)).encode("utf-8")).hexdigest()
+            if actual_sha != expected_sha:
+                regressions.append(f"INVENTORY SHA256 MISMATCH: expected={expected_sha} actual={actual_sha}")
+    elif expected_total is not None and len(actual_migrations) < expected_total:
+        regressions.append(f"MIGRATION COUNT DROP: expected>={expected_total} actual={len(actual_migrations)}")
+
+    if actual_ok + len(actual_fails) != len(actual_migrations):
+        regressions.append(
+            f"ARITHMETIC MISMATCH: ok({actual_ok}) + fail({len(actual_fails)}) != total({len(actual_migrations)})"
+        )
+
     for name, info in sorted(actual_map.items()):
         if name not in known:
             regressions.append(f"NEW FAILURE [{info['category']}] {name}: {info['error']}")
@@ -108,18 +133,34 @@ def compare_baseline(actual_fails: list[tuple[str, str, str]], baseline_data: di
                 f"  actual:   [{info['category']}] {info['error']}"
             )
     for name in sorted(known):
+        # A missing migration must NEVER be reported as improved.
+        if name not in actual_set:
+            continue
         if name not in actual_map:
             improved.append(f"IMPROVED (now passes): {name}")
+
+    if expected_total is not None and expected_ok is not None and expected_migrations is not None:
+        added_passing = len([m for m in (actual_set - set(expected_migrations)) if m not in actual_map])
+        missing_count = len(set(expected_migrations) - actual_set)
+        if missing_count == 0 and not changed:
+            expected_actual_ok = expected_ok + len(improved) - len([r for r in regressions if r.startswith("NEW FAILURE")]) + added_passing
+            if actual_ok != expected_actual_ok:
+                regressions.append(
+                    f"EXPECTED_OK MISMATCH: baseline expected_ok={expected_ok}, derived={expected_actual_ok}, actual={actual_ok}"
+                )
+
     return regressions, changed, improved
 
-def run_replay(dsn: str, seeded: bool) -> tuple[int, list[tuple[str, str, str]]]:
+def run_replay(dsn: str, seeded: bool) -> tuple[list[str], int, list[tuple[str, str, str]]]:
     assert_empty_ephemeral_db(dsn)
     stub = psql(dsn, FIXTURES.read_text(encoding="utf-8"))
     if stub.returncode != 0:
         sys.exit(f"Stub load failed:\n{stub.stderr}")
+    files = sorted(MIGRATIONS.glob("*.sql"))
+    names = [f.name for f in files]
     ok = 0
     fails: list[tuple[str, str, str]] = []
-    for f in sorted(MIGRATIONS.glob("*.sql")):
+    for f in files:
         if seeded and f.name in SEED_BEFORE:
             sr = psql(dsn, SEED_BEFORE[f.name], single_tx=True)
             if sr.returncode != 0:
@@ -131,7 +172,20 @@ def run_replay(dsn: str, seeded: bool) -> tuple[int, list[tuple[str, str, str]]]
         else:
             line = next((ln.strip() for ln in r.stderr.splitlines() if "ERROR:" in ln), r.stderr.strip())
             fails.append((f.name, classify(line), normalize_error(line)))
-    return ok, fails
+    return names, ok, fails
+
+def test_nonempty_rejection(dsn: str) -> None:
+    """Runs against a real ephemeral PG17 database containing a pre-existing table."""
+    # Ensure we only touch our ephemeral /test or /postgres DB.
+    r = psql(dsn, "create table public.ci_nonempty_sentinel(id integer);")
+    if r.returncode != 0:
+        raise RuntimeError(f"Failed creating sentinel table: {r.stderr}")
+    try:
+        assert_empty_ephemeral_db(dsn)
+    except ValueError as e:
+        print(f"NON-EMPTY REJECT OK: {e}")
+        return
+    raise AssertionError("Expected assert_empty_ephemeral_db to reject non-empty database!")
 
 def self_test() -> None:
     validate_target("postgresql://postgres:test@127.0.0.1:5432/postgres", {})
@@ -149,14 +203,35 @@ def self_test() -> None:
     assert FIXTURES.read_text(encoding="utf-8").strip()
     assert len(list(MIGRATIONS.glob("*.sql"))) > 0
     assert normalize_error("psql:<stdin>:12: ERROR:  boom") == "ERROR:  boom"
-    # Baseline comparator checks: exact match, new regression, changed error, improvement.
-    sample = {"known_failures": {"a.sql": {"category": "version_guard", "error": "ERROR:  old"}}}
-    assert compare_baseline([("a.sql", "version_guard", "ERROR:  old")], sample) == ([], [], [])
-    reg, chg, imp = compare_baseline([("a.sql", "version_guard", "ERROR:  new"), ("b.sql", "other", "ERROR:  x")], sample)
-    assert len(reg) == 1 and len(chg) == 1 and len(imp) == 0
-    reg2, chg2, imp2 = compare_baseline([], sample)
-    assert len(reg2) == 0 and len(chg2) == 0 and len(imp2) == 1
-    print("SELF-TEST OK: isolated PG17 replay guards + empty-DB contract + baseline comparator verified.")
+
+    exp_migs = ["a.sql", "b.sql"]
+    sample = {
+        "expected_total": 2,
+        "expected_ok": 1,
+        "expected_migrations": exp_migs,
+        "expected_migrations_sha256": hashlib.sha256("\n".join(exp_migs).encode("utf-8")).hexdigest(),
+        "known_failures": {"a.sql": {"category": "version_guard", "error": "ERROR:  old"}},
+    }
+    # Exact match
+    assert compare_baseline(exp_migs, 1, [("a.sql", "version_guard", "ERROR:  old")], sample) == ([], [], [])
+    # Missing failing migration MUST be a regression, NEVER an improvement
+    reg_m, chg_m, imp_m = compare_baseline(["b.sql"], 1, [], sample)
+    assert any("MISSING MIGRATION" in x for x in reg_m) and imp_m == [], (reg_m, imp_m)
+    # New regression + changed error
+    reg, chg, imp = compare_baseline(
+        exp_migs, 0, [("a.sql", "version_guard", "ERROR:  new"), ("b.sql", "other", "ERROR:  x")], sample
+    )
+    assert len(reg) == 1 and len(chg) == 1 and imp == []
+    # True improvement (both files still present, a.sql now passes)
+    reg2, chg2, imp2 = compare_baseline(exp_migs, 2, [], sample)
+    assert reg2 == [] and chg2 == [] and len(imp2) == 1
+    # Arithmetic/expected_ok mismatch caught
+    reg3, _, _ = compare_baseline(exp_migs, 1, [], sample)
+    assert any("ARITHMETIC MISMATCH" in x or "EXPECTED_OK MISMATCH" in x for x in reg3)
+    # Added passing migration reconciles cleanly
+    reg4, chg4, imp4 = compare_baseline(["a.sql", "b.sql", "c.sql"], 2, [("a.sql", "version_guard", "ERROR:  old")], sample)
+    assert reg4 == [] and chg4 == [] and imp4 == []
+    print("SELF-TEST OK: isolated PG17 replay guards + empty-DB contract + full inventory comparator verified.")
 
 def main() -> None:
     if "--self-test" in sys.argv:
@@ -164,28 +239,34 @@ def main() -> None:
         return
     dsn = os.environ.get("TEST_DATABASE_URL", "")
     validate_target(dsn, dict(os.environ))
+    if "--test-nonempty-reject" in sys.argv:
+        test_nonempty_rejection(dsn)
+        return
     seeded = "--seeded" in sys.argv
     baseline_path = None
     if "--check-baseline" in sys.argv:
         idx = sys.argv.index("--check-baseline")
         baseline_path = pathlib.Path(sys.argv[idx + 1])
 
-    ok, fails = run_replay(dsn, seeded=seeded)
+    names, ok, fails = run_replay(dsn, seeded=seeded)
     mode = "SEEDED" if seeded else "RAW"
-    print(f"PG17 REPLAY ({mode}): ok={ok}, fail={len(fails)}, total={ok + len(fails)}")
+    print(f"PG17 REPLAY ({mode}): ok={ok}, fail={len(fails)}, total={len(names)}")
     for name, cat, line in fails:
         print(f"  [{cat}] {name}: {line}")
 
     if baseline_path is not None:
         baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
-        regressions, changed, improved = compare_baseline(fails, baseline)
+        regressions, changed, improved = compare_baseline(names, ok, fails, baseline)
         for line in improved:
             print(line)
         if regressions or changed:
             for line in regressions + changed:
                 sys.stderr.write(line + "\n")
             sys.exit(1)
-        print(f"BASELINE CHECK OK: 0 new regressions, 0 changed errors, {len(improved)} improved.")
+        print(
+            f"BASELINE CHECK OK: inventory={len(names)}/{baseline.get('expected_total')}, "
+            f"ok={ok}, 0 new regressions, 0 changed errors, {len(improved)} improved."
+        )
 
 if __name__ == "__main__":
     main()
