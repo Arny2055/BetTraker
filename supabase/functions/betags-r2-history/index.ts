@@ -2,8 +2,8 @@ import postgres from 'npm:postgres@3.4.7'
 import {AwsClient} from 'npm:aws4fetch@1.0.20'
 const env=(k:string)=>Deno.env.get(k)?.trim()||''
 const db=postgres(env('SUPABASE_DB_URL'),{prepare:false,max:1,idle_timeout:5})
-const cors={'Access-Control-Allow-Origin':'https://arny2055.github.io','Access-Control-Allow-Headers':'authorization,apikey,content-type','Access-Control-Allow-Methods':'POST,OPTIONS','Cache-Control':'no-store','Vary':'Origin'}
-const json=(body:unknown,status=200)=>Response.json(body,{status,headers:cors})
+const allowedOrigins=new Set(['https://betagspro.com','https://www.betagspro.com','https://arny2055.github.io'])
+const corsFor=(req:Request)=>{const o=req.headers.get('origin')||'';return {'Access-Control-Allow-Origin':allowedOrigins.has(o)?o:'https://betagspro.com','Access-Control-Allow-Headers':'authorization,apikey,content-type','Access-Control-Allow-Methods':'POST,OPTIONS','Cache-Control':'no-store','Vary':'Origin'}}
 async function readExact(stream:ReadableStream<Uint8Array>,size:number){
  if(!Number.isSafeInteger(size)||size<1||size>32_000_000)throw Error('object_size')
  const reader=stream.getReader(),out=new Uint8Array(size);let pos=0
@@ -38,6 +38,8 @@ async function getPlan(req:Request,args:Record<string,string>){
  const plan=await res.json();return {status:200,body:plan}
 }
 Deno.serve(async req=>{
+ const cors=corsFor(req)
+ const json=(body:unknown,status=200)=>Response.json(body,{status,headers:cors})
  if(req.method==='OPTIONS')return new Response(null,{status:204,headers:cors})
  if(req.method!=='POST')return json({message:'Método no permitido.'},405)
  let stage='request',maintenanceAuthorized=false
