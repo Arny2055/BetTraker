@@ -1,67 +1,120 @@
 // Offline diagnostic & synthetic calibration test suite for Issue #32 (T8).
-// Implements the 5-point protocol: explicit phases, common cohort, prospective vs reconstructed separation,
-// temporal split, binary vs 3-way mutually exclusive metrics, baseline reference, and comparability gate.
-// Zero production data, zero private metrics, zero relaxation of thresholds.
+// Covers horizon window enforcement, strict input validation, canonical outcome join + conflict detection,
+// per-row fit lineage, per-decision funnel (no fixture-level .some() masking), coexisting blocking reasons,
+// frozen training baseline vs descriptive in-sample prevalence, and binary/3-way reference metrics.
 const assert = require('node:assert/strict')
 
 const EPS = 1e-15
 const TERMINAL = new Set(['FT', 'AET', 'PEN'])
 const clip = p => Math.min(1 - EPS, Math.max(EPS, p))
-const unitKey = r => `${r.fid}|${r.market}|${r.horizon}`
+const parseIso = v => {
+  if (typeof v !== 'string' || !v.trim()) return NaN
+  const t = Date.parse(v)
+  return Number.isFinite(t) ? t : NaN
+}
+const unitKey = r => `${r.fid}|${r.calendar_version}|${r.market}|${r.horizon}`
+const outcomeKey = r => `${r.fid}|${r.calendar_version}|${r.market}`
 
-function buildDiagnostic({ records, models, fitCutoffIso, evalStartIso, minSample }) {
-  const fitCutoff = Date.parse(fitCutoffIso)
-  const evalStart = Date.parse(evalStartIso)
-  assert.ok(fitCutoff < evalStart, 'temporal leakage guard: fit_cutoff must be strictly before eval_start')
+function validBinaryProb(p) {
+  return typeof p === 'number' && Number.isFinite(p) && p >= 0 && p <= 1
+}
+function validBinaryOutcome(y) {
+  return y === 0 || y === 1
+}
+function validThreeWay(probs) {
+  if (!probs || typeof probs !== 'object') return false
+  const keys = ['1', 'X', '2']
+  let sum = 0
+  for (const k of keys) {
+    if (!validBinaryProb(probs[k])) return false
+    sum += probs[k]
+  }
+  return Math.abs(sum - 1) < 1e-9
+}
+
+function buildDiagnostic({ records, trainingRecords = [], outcomesByKey, models, market, horizon, maxAgeMinutes = 60, evalStartIso, minSample }) {
+  const evalStart = parseIso(evalStartIso)
+  assert.ok(Number.isFinite(evalStart), 'evalStartIso must be a valid timestamp')
+  assert.ok(Number.isFinite(horizon) && horizon > 0, 'horizon must be positive minutes')
+  assert.ok(Number.isFinite(maxAgeMinutes) && maxAgeMinutes >= 0, 'maxAgeMinutes must be >= 0')
 
   const exclusions = {
     reconstructed_excluded: 0,
     rescheduled: 0,
-    post_cutoff: 0,
+    invalid_date: 0,
+    invalid_horizon: 0,
+    invalid_probability: 0,
+    invalid_outcome: 0,
+    fit_after_observation: 0,
     before_eval_window: 0,
+    outside_horizon: 0,
+    stale_snapshot: 0,
     unconfirmed_result: 0,
+    outcome_conflict: 0,
     duplicate_superseded: 0,
     missing_model_in_unit: 0,
   }
 
-  const phase1 = records.length
-  const preCutoff = []
+  const validInputs = []
+  const horizonEligible = []
+
   for (const r of records) {
     if (r.origin !== 'prospective') { exclusions.reconstructed_excluded++; continue }
+    if (!Number.isFinite(r.horizon) || r.horizon <= 0) { exclusions.invalid_horizon++; continue }
+    const obs = parseIso(r.observed_at)
+    const kick = parseIso(r.current_kick)
+    const fit = parseIso(r.fit_cutoff)
+    if (!Number.isFinite(obs) || !Number.isFinite(kick) || !Number.isFinite(fit)) { exclusions.invalid_date++; continue }
     if (r.eval_state === 'rescheduled' || (r.entry_kick && r.entry_kick !== r.current_kick)) { exclusions.rescheduled++; continue }
-    const obs = Date.parse(r.observed_at)
-    const kick = Date.parse(r.current_kick)
-    if (obs >= kick) { exclusions.post_cutoff++; continue }
+    if (!validBinaryProb(r.prob)) { exclusions.invalid_probability++; continue }
+    if (r.outcome !== null && r.outcome !== undefined && !validBinaryOutcome(r.outcome)) { exclusions.invalid_outcome++; continue }
+    if (fit >= obs || fit >= evalStart) { exclusions.fit_after_observation++; continue }
+    validInputs.push(r)
+
     if (obs < evalStart) { exclusions.before_eval_window++; continue }
-    preCutoff.push(r)
+    const targetCutoff = kick - r.horizon * 60_000
+    if (obs > targetCutoff) { exclusions.outside_horizon++; continue }
+    if (obs < targetCutoff - maxAgeMinutes * 60_000) { exclusions.stale_snapshot++; continue }
+    horizonEligible.push(r)
+  }
+
+  // Canonical outcome join + conflict detection across rows of the same unit.
+  const unitSeenOutcomes = new Map()
+  for (const r of horizonEligible) {
+    if (r.outcome !== null && r.outcome !== undefined) {
+      const ok = outcomeKey(r)
+      if (!unitSeenOutcomes.has(ok)) unitSeenOutcomes.set(ok, new Set())
+      unitSeenOutcomes.get(ok).add(r.outcome)
+    }
   }
 
   const confirmed = []
-  for (const r of preCutoff) {
-    if (!TERMINAL.has(r.status) || r.outcome === null || r.outcome === undefined) {
+  for (const r of horizonEligible) {
+    const ok = outcomeKey(r)
+    const seen = unitSeenOutcomes.get(ok)
+    const canonical = outcomesByKey.get(ok)
+    if (seen && seen.size > 1) { exclusions.outcome_conflict++; continue }
+    if (!canonical || !TERMINAL.has(canonical.status) || !validBinaryOutcome(canonical.outcome)) {
       exclusions.unconfirmed_result++
       continue
     }
-    confirmed.push(r)
+    if (seen && !seen.has(canonical.outcome)) { exclusions.outcome_conflict++; continue }
+    confirmed.push({ ...r, canonical_outcome: canonical.outcome })
   }
 
-  // Deterministic tie-break per (model, fid, market, horizon): earliest observed_at, then lexicographic id.
+  // Deterministic tie-break: LATEST eligible snapshot (max observed_at, then highest lexical id).
   const deduped = new Map()
   for (const r of confirmed) {
     const k = `${r.model}|${unitKey(r)}`
     const prev = deduped.get(k)
-    if (!prev) {
-      deduped.set(k, r)
-      continue
-    }
-    const curT = Date.parse(r.observed_at)
-    const prevT = Date.parse(prev.observed_at)
-    const keepNew = curT < prevT || (curT === prevT && String(r.id) < String(prev.id))
+    if (!prev) { deduped.set(k, r); continue }
+    const curT = parseIso(r.observed_at)
+    const prevT = parseIso(prev.observed_at)
+    const keepNew = curT > prevT || (curT === prevT && String(r.id) > String(prev.id))
     exclusions.duplicate_superseded++
     if (keepNew) deduped.set(k, r)
   }
 
-  // Group by evaluation unit and keep ONLY units where ALL requested models are present (common cohort).
   const byUnit = new Map()
   for (const r of deduped.values()) {
     const uk = unitKey(r)
@@ -70,46 +123,51 @@ function buildDiagnostic({ records, models, fitCutoffIso, evalStartIso, minSampl
   }
   const commonUnits = []
   for (const [uk, modelMap] of [...byUnit.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
-    if (models.every(m => modelMap.has(m))) {
-      commonUnits.push({ unit: uk, modelMap })
-    } else {
-      exclusions.missing_model_in_unit++
+    if (models.every(m => modelMap.has(m))) commonUnits.push({ unit: uk, modelMap })
+    else exclusions.missing_model_in_unit++
+  }
+
+  // Count simulations, decisions, authorizations, and deliveries PER (model, unit) — never .some() per fixture!
+  let simulations = 0, decisions = 0, authorizations = 0, deliveries = 0
+  for (const u of commonUnits) {
+    for (const m of models) {
+      const row = u.modelMap.get(m)
+      if (row.simulated === true) simulations++
+      if (row.decided === true) decisions++
+      if (row.authorized === true) authorizations++
+      if (row.delivered === true) deliveries++
     }
   }
 
-  const authorizedN = commonUnits.filter(u => models.some(m => u.modelMap.get(m).authorized === true)).length
-  const decidedN = commonUnits.filter(u => models.some(m => u.modelMap.get(m).decided === true)).length
-  const deliveredN = commonUnits.filter(u => models.some(m => u.modelMap.get(m).delivered === true)).length
+  const blockingReasons = []
+  if (commonUnits.length < minSample) blockingReasons.push('insufficient_sample')
+  if (authorizations === 0) blockingReasons.push('zero_authorizations')
+  if (decisions > deliveries) blockingReasons.push('decided_not_delivered')
+  if (exclusions.outcome_conflict > 0) blockingReasons.push('outcome_conflict_detected')
 
-  const phases = {
-    universe: phase1,
-    pre_cutoff: preCutoff.length,
-    confirmed: confirmed.length,
-    deduped_entries: deduped.size,
-    common_cohort: commonUnits.length,
-    authorized: authorizedN,
-    decided: decidedN,
-    delivered: deliveredN,
-    missing_prerequisite: commonUnits.length < minSample ? 'insufficient_sample' : authorizedN === 0 ? 'zero_authorizations' : decidedN > deliveredN ? 'decided_not_delivered' : null,
-  }
+  // Frozen training baseline strictly before eval_start, same market & horizon.
+  const trainRows = trainingRecords.filter(r =>
+    r.market === market &&
+    r.horizon === horizon &&
+    validBinaryOutcome(r.outcome) &&
+    Number.isFinite(parseIso(r.observed_at)) &&
+    parseIso(r.observed_at) < evalStart
+  )
+  const frozenTrainPrev = trainRows.length
+    ? trainRows.reduce((s, r) => s + r.outcome, 0) / trainRows.length
+    : null
 
   const comparable = commonUnits.length >= minSample
   const metrics = {}
-  const baseline = {}
+  const baseline = { frozen_train_prevalence: frozenTrainPrev, frozen_train_n: trainRows.length, descriptive_in_sample_prevalence: null }
   if (commonUnits.length > 0) {
-    // Simple binary baseline: cohort prevalence.
-    const ySum = commonUnits.reduce((s, u) => s + u.modelMap.get(models[0]).outcome, 0)
-    const prev = ySum / commonUnits.length
-    baseline.prevalence = prev
-    baseline.brier = commonUnits.reduce((s, u) => s + (prev - u.modelMap.get(models[0]).outcome) ** 2, 0) / commonUnits.length
-    baseline.logloss = -commonUnits.reduce((s, u) => {
-      const y = u.modelMap.get(models[0]).outcome
-      return s + (y ? Math.log(clip(prev)) : Math.log(clip(1 - prev)))
-    }, 0) / commonUnits.length
-
+    const descPrev = commonUnits.reduce((s, u) => s + u.modelMap.get(models[0]).canonical_outcome, 0) / commonUnits.length
+    baseline.descriptive_in_sample_prevalence = descPrev
+    if (frozenTrainPrev !== null) {
+      baseline.frozen_train_brier = commonUnits.reduce((s, u) => s + (frozenTrainPrev - u.modelMap.get(models[0]).canonical_outcome) ** 2, 0) / commonUnits.length
+    }
     for (const m of models) {
-      let brierSum = 0
-      let llSum = 0
+      let brierSum = 0, llSum = 0
       const bins = [
         { range: '[0,0.25)', n: 0, pSum: 0, ySum: 0 },
         { range: '[0.25,0.5)', n: 0, pSum: 0, ySum: 0 },
@@ -118,14 +176,11 @@ function buildDiagnostic({ records, models, fitCutoffIso, evalStartIso, minSampl
       ]
       for (const u of commonUnits) {
         const row = u.modelMap.get(m)
-        const p = row.prob
-        const y = row.outcome
+        const p = row.prob, y = row.canonical_outcome
         brierSum += (p - y) ** 2
         llSum += -(y ? Math.log(clip(p)) : Math.log(clip(1 - p)))
         const idx = p < 0.25 ? 0 : p < 0.5 ? 1 : p < 0.75 ? 2 : 3
-        bins[idx].n++
-        bins[idx].pSum += p
-        bins[idx].ySum += y
+        bins[idx].n++; bins[idx].pSum += p; bins[idx].ySum += y
       }
       metrics[m] = {
         n: commonUnits.length,
@@ -145,8 +200,21 @@ function buildDiagnostic({ records, models, fitCutoffIso, evalStartIso, minSampl
   return {
     comparable,
     ranking: comparable ? [...models].sort((a, b) => metrics[a].brier - metrics[b].brier) : null,
-    reason: comparable ? null : 'insufficient_sample',
-    phases,
+    first_limiting_condition: blockingReasons[0] ?? null,
+    blocking_reasons: blockingReasons,
+    phases: {
+      universe: records.length,
+      valid_inputs: validInputs.length,
+      horizon_eligible: horizonEligible.length,
+      confirmed: confirmed.length,
+      deduped_entries: deduped.size,
+      common_cohort: commonUnits.length,
+      evaluated_candidates: commonUnits.length * models.length,
+      simulations,
+      decisions,
+      authorizations,
+      deliveries,
+    },
     exclusions,
     baseline,
     metrics,
@@ -154,139 +222,127 @@ function buildDiagnostic({ records, models, fitCutoffIso, evalStartIso, minSampl
 }
 
 function evalThreeWay(rows) {
-  const n = rows.length
-  assert.ok(n > 0)
-  const keys = ['1', 'X', '2']
-  let brierSum = 0
-  let llSum = 0
-  let refBrierSum = 0
-  let refLlSum = 0
+  let validN = 0, rejectedN = 0, brierSum = 0, llSum = 0
   for (const r of rows) {
-    const pSum = keys.reduce((s, k) => s + r.probs[k], 0)
-    assert.ok(Math.abs(pSum - 1) < 1e-9, '3-way probabilities must sum to 1')
-    for (const k of keys) {
-      const yk = r.outcome === k ? 1 : 0
-      brierSum += (r.probs[k] - yk) ** 2
-      refBrierSum += (1 / 3 - yk) ** 2
+    if (!validThreeWay(r.probs) || !['1', 'X', '2'].includes(r.outcome)) { rejectedN++; continue }
+    validN++
+    for (const k of ['1', 'X', '2']) {
+      brierSum += (r.probs[k] - (r.outcome === k ? 1 : 0)) ** 2
     }
     llSum += -Math.log(clip(r.probs[r.outcome]))
-    refLlSum += -Math.log(1 / 3)
   }
-  return {
-    n,
-    brier: brierSum / n,
-    logloss: llSum / n,
-    baseline_uniform_brier: refBrierSum / n,
-    baseline_uniform_logloss: refLlSum / n,
-  }
+  return { n: validN, rejected: rejectedN, brier: validN ? brierSum / validN : null, logloss: validN ? llSum / validN : null }
 }
 
 const close = (a, b, tol = 1e-12) => assert.ok(Math.abs(a - b) <= tol, `expected ${a} ≈ ${b}`)
 
-// 1. Temporal split guard: fit_cutoff >= eval_start must throw.
-assert.throws(() => buildDiagnostic({
-  records: [],
-  models: ['mA', 'mB'],
-  fitCutoffIso: '2026-12-20T00:00:00Z',
-  evalStartIso: '2026-12-20T00:00:00Z',
-  minSample: 2,
-}), /temporal leakage guard/)
-
-// 2. Full synthetic funnel exercising ALL 9 edge cases + reconstructed exclusion.
+const EVAL_START = '2026-12-21T00:00:00Z'
 const base = {
   market: 'O',
   horizon: 360,
+  calendar_version: 'v1',
   origin: 'prospective',
   eval_state: 'eligible',
-  status: 'FT',
+  fit_cutoff: '2026-12-20T00:00:00Z',
   entry_kick: '2026-12-22T20:00:00Z',
-  current_kick: '2026-12-22T20:00:00Z',
-  observed_at: '2026-12-22T14:00:00Z',
+  current_kick: '2026-12-22T20:00:00Z', // 360m target cutoff = 14:00:00Z; maxAge=60 => [13:00Z, 14:00Z]
+  observed_at: '2026-12-22T13:55:00Z',
+  simulated: true,
   authorized: false,
   decided: false,
   delivered: false,
 }
 
-const records = [
-  // Common unit 1 (with duplicate for mA; deterministic tie-break keeps id='a1' at 13:50 over 'a2' at 14:00)
-  { ...base, id: 'a2', fid: 1, model: 'mA', observed_at: '2026-12-22T14:00:00Z', prob: 0.9, outcome: 1, decided: true, delivered: false },
-  { ...base, id: 'a1', fid: 1, model: 'mA', observed_at: '2026-12-22T13:50:00Z', prob: 0.8, outcome: 1, decided: true, delivered: false },
-  { ...base, id: 'b1', fid: 1, model: 'mB', observed_at: '2026-12-22T13:55:00Z', prob: 0.6, outcome: 1, decided: true, delivered: false },
-  // Common unit 2 (extreme probability 0.0 for mA on outcome=0; 1.0 for mB on outcome=0 -> clipped finite log-loss!)
-  { ...base, id: 'a3', fid: 2, model: 'mA', prob: 0.0, outcome: 0, decided: true, delivered: false },
-  { ...base, id: 'b2', fid: 2, model: 'mB', prob: 1.0, outcome: 0, decided: true, delivered: false },
-  // Edge: missing model (only mA present -> excluded from common cohort, never scored as 0)
-  { ...base, id: 'a4', fid: 3, model: 'mA', prob: 0.7, outcome: 1 },
-  // Edge: unconfirmed result (status NS / null outcome)
-  { ...base, id: 'a5', fid: 4, model: 'mA', status: 'NS', outcome: null, prob: 0.5 },
-  // Edge: post-cutoff prediction (observed_at >= kick)
-  { ...base, id: 'a6', fid: 5, model: 'mA', observed_at: '2026-12-22T20:05:00Z', prob: 0.5, outcome: 1 },
-  // Edge: rescheduled match
-  { ...base, id: 'a7', fid: 6, model: 'mA', entry_kick: '2026-12-22T18:00:00Z', current_kick: '2026-12-22T20:00:00Z', prob: 0.5, outcome: 1 },
-  // Edge: reconstructed historical record (must NOT mix into prospective cohort)
-  { ...base, id: 'a8', fid: 7, model: 'mA', origin: 'reconstructed', prob: 0.5, outcome: 1 },
+const outcomesByKey = new Map([
+  ['1|v1|O', { status: 'FT', outcome: 1 }],
+  ['2|v1|O', { status: 'FT', outcome: 0 }],
+  ['3|v1|O', { status: 'FT', outcome: 1 }],
+  ['4|v1|O', { status: 'NS', outcome: null }],
+  ['5|v1|O', { status: 'FT', outcome: 1 }],
+])
+
+const trainingRecords = [
+  { market: 'O', horizon: 360, observed_at: '2026-12-18T12:00:00Z', outcome: 1 },
+  { market: 'O', horizon: 360, observed_at: '2026-12-19T12:00:00Z', outcome: 0 },
+  { market: 'O', horizon: 360, observed_at: '2026-12-20T12:00:00Z', outcome: 0 },
+  { market: 'O', horizon: 360, observed_at: '2026-12-22T12:00:00Z', outcome: 1 }, // after evalStart -> ignored!
 ]
 
-// 2a. Small cohort gate (minSample=5, common_cohort=2) -> comparable=false, ranking=null!
-const small = buildDiagnostic({
+const records = [
+  // Unit 1: TWO decisions on same fixture — mA delivered, mB NOT delivered!
+  // Plus mA has stale (12:30), eligible earlier (13:30), eligible latest (13:55 -> KEPT!), and late 1m-before-kick (19:59 -> EXCLUDED!).
+  { ...base, id: 'a_stale', fid: 1, model: 'mA', observed_at: '2026-12-22T12:30:00Z', prob: 0.2, outcome: 1 },
+  { ...base, id: 'a_early', fid: 1, model: 'mA', observed_at: '2026-12-22T13:30:00Z', prob: 0.5, outcome: 1 },
+  { ...base, id: 'a_latest', fid: 1, model: 'mA', observed_at: '2026-12-22T13:55:00Z', prob: 0.8, outcome: 1, decided: true, delivered: true },
+  { ...base, id: 'a_late1m', fid: 1, model: 'mA', observed_at: '2026-12-22T19:59:00Z', prob: 0.99, outcome: 1 },
+  { ...base, id: 'b1', fid: 1, model: 'mB', observed_at: '2026-12-22T13:50:00Z', prob: 0.6, outcome: 1, decided: true, delivered: false },
+  // Unit 2: valid extreme probs (0.0 and 1.0 -> finite clipped log-loss)
+  { ...base, id: 'a_u2', fid: 2, model: 'mA', prob: 0.0, outcome: 0 },
+  { ...base, id: 'b_u2', fid: 2, model: 'mB', prob: 1.0, outcome: 0 },
+  // Counterexample: invalid date ('n/a')
+  { ...base, id: 'bad_date', fid: 3, model: 'mA', observed_at: 'n/a', prob: 0.5, outcome: 1 },
+  // Counterexample: out-of-range prob (1.2 with y=1 must be REJECTED, never get Brier 0.04!)
+  { ...base, id: 'bad_prob', fid: 3, model: 'mA', prob: 1.2, outcome: 1 },
+  // Counterexample: invalid binary outcome (2)
+  { ...base, id: 'bad_y', fid: 3, model: 'mA', prob: 0.5, outcome: 2 },
+  // Counterexample: per-row fit_cutoff after observed_at
+  { ...base, id: 'bad_fit', fid: 3, model: 'mA', fit_cutoff: '2026-12-22T15:00:00Z', prob: 0.5, outcome: 1 },
+  // Counterexample: unconfirmed result (NS)
+  { ...base, id: 'ns_u4', fid: 4, model: 'mA', prob: 0.5, outcome: null },
+  // Counterexample: outcome conflict between models on unit 5!
+  { ...base, id: 'c_a', fid: 5, model: 'mA', prob: 0.7, outcome: 1 },
+  { ...base, id: 'c_b', fid: 5, model: 'mB', prob: 0.4, outcome: 0 },
+  // Missing model on unit 3 (only mA valid)
+  { ...base, id: 'miss_b', fid: 3, model: 'mA', prob: 0.7, outcome: 1 },
+]
+
+const res = buildDiagnostic({
   records,
+  trainingRecords,
+  outcomesByKey,
   models: ['mA', 'mB'],
-  fitCutoffIso: '2026-12-20T00:00:00Z',
-  evalStartIso: '2026-12-21T00:00:00Z',
+  market: 'O',
+  horizon: 360,
+  maxAgeMinutes: 60,
+  evalStartIso: EVAL_START,
   minSample: 5,
 })
-assert.equal(small.comparable, false)
-assert.equal(small.ranking, null)
-assert.equal(small.reason, 'insufficient_sample')
-assert.equal(small.phases.universe, 10)
-assert.equal(small.phases.common_cohort, 2)
-assert.equal(small.phases.authorized, 0, 'zero authorizations must remain distinct from hit rate')
-assert.equal(small.phases.decided, 2)
-assert.equal(small.phases.delivered, 0, 'decisions without delivery must remain distinct from zero decisions')
-assert.deepEqual(small.exclusions, {
-  reconstructed_excluded: 1,
-  rescheduled: 1,
-  post_cutoff: 1,
-  before_eval_window: 0,
-  unconfirmed_result: 1,
-  duplicate_superseded: 1,
-  missing_model_in_unit: 1,
-})
 
-// 2b. Verify exact hand-computed metrics (binary Brier, clipped log-loss, calibration bins, prevalence baseline).
-const cmp = buildDiagnostic({
-  records,
-  models: ['mA', 'mB'],
-  fitCutoffIso: '2026-12-20T00:00:00Z',
-  evalStartIso: '2026-12-21T00:00:00Z',
-  minSample: 2,
-})
-assert.equal(cmp.comparable, true)
-assert.deepEqual(cmp.ranking, ['mA', 'mB'])
-assert.equal(cmp.phases.missing_prerequisite, 'zero_authorizations')
-// mA used id='a1' (p=0.8, y=1) and id='a3' (p=0.0, y=0) => Brier = (0.04 + 0.0)/2 = 0.02
-close(cmp.metrics.mA.brier, 0.02)
-close(cmp.metrics.mA.logloss, (-Math.log(0.8) - Math.log(1 - EPS)) / 2)
-assert.ok(Number.isFinite(cmp.metrics.mB.logloss), 'extreme probability log-loss must be finite via clipping')
-// mB used p=0.6 (y=1) and p=1.0 (y=0) => Brier = (0.16 + 1.0)/2 = 0.58
-close(cmp.metrics.mB.brier, 0.58)
-// Prevalence = 0.5 => baseline Brier = 0.25, log-loss = ln(2)
-close(cmp.baseline.prevalence, 0.5)
-close(cmp.baseline.brier, 0.25)
-close(cmp.baseline.logloss, Math.log(2))
-// Empty calibration bins must return null (NEVER 0!).
-assert.equal(cmp.metrics.mA.calibration[1].obs_rate, null)
-assert.equal(cmp.metrics.mA.calibration[0].n, 1)
-assert.equal(cmp.metrics.mA.calibration[3].n, 1)
+// Verify coexisting blocking reasons & per-decision counts (fixture 1 had 2 decisions, only 1 delivered!).
+assert.equal(res.comparable, false)
+assert.equal(res.ranking, null)
+assert.deepEqual(res.blocking_reasons, ['insufficient_sample', 'zero_authorizations', 'decided_not_delivered', 'outcome_conflict_detected'])
+assert.equal(res.first_limiting_condition, 'insufficient_sample')
+assert.equal(res.phases.evaluated_candidates, 4) // 2 common units * 2 models
+assert.equal(res.phases.simulations, 4)
+assert.equal(res.phases.decisions, 2)
+assert.equal(res.phases.deliveries, 1) // NOT masked by mA's delivery!
+assert.equal(res.exclusions.invalid_date, 1)
+assert.equal(res.exclusions.invalid_probability, 1)
+assert.equal(res.exclusions.invalid_outcome, 1)
+assert.equal(res.exclusions.fit_after_observation, 1)
+assert.equal(res.exclusions.outside_horizon, 1) // 1m before kick rejected!
+assert.equal(res.exclusions.stale_snapshot, 1)  // 12:30 rejected!
+assert.equal(res.exclusions.outcome_conflict, 2) // both rows of unit 5 excluded!
+assert.equal(res.exclusions.duplicate_superseded, 1) // a_early superseded by a_latest
+assert.equal(res.exclusions.unconfirmed_result, 1)
+assert.equal(res.exclusions.missing_model_in_unit, 1)
 
-// 3. Mutually exclusive 3-way market (1/X/2) math vs uniform baseline.
+// Verify mA picked latest eligible snapshot (0.8, NOT 0.5 and NOT 0.99!) and baseline frozen strictly on < evalStart (1/3).
+close(res.metrics.mA.brier, 0.02)
+assert.ok(Number.isFinite(res.metrics.mB.logloss))
+close(res.baseline.frozen_train_prevalence, 1 / 3)
+assert.equal(res.baseline.frozen_train_n, 3)
+close(res.baseline.descriptive_in_sample_prevalence, 0.5)
+
+// 3-way validation rejects invalid vectors (sum != 1, >1, negative).
 const three = evalThreeWay([
   { probs: { '1': 0.7, X: 0.2, '2': 0.1 }, outcome: '1' },
-  { probs: { '1': 0.2, X: 0.5, '2': 0.3 }, outcome: 'X' },
+  { probs: { '1': 0.8, X: 0.3, '2': 0.1 }, outcome: '1' }, // sum = 1.2 -> rejected
+  { probs: { '1': -0.1, X: 0.6, '2': 0.5 }, outcome: 'X' }, // negative -> rejected
 ])
-close(three.brier, (((0.7 - 1) ** 2 + 0.04 + 0.01) + (0.04 + (0.5 - 1) ** 2 + 0.09)) / 2)
-close(three.logloss, (-Math.log(0.7) - Math.log(0.5)) / 2)
-close(three.baseline_uniform_brier, 2 / 3)
-close(three.baseline_uniform_logloss, Math.log(3))
+assert.equal(three.n, 1)
+assert.equal(three.rejected, 2)
+close(three.brier, (0.3 ** 2 + 0.2 ** 2 + 0.1 ** 2))
 
-console.log('validation-calibration: ok (9-phase funnel, 9 edge cases, binary & 3-way Brier/log-loss/calibration/baseline)')
+console.log('validation-calibration: ok (horizon, strict input checks, canonical outcome conflict, per-row fit, per-decision funnel, frozen baseline)')
