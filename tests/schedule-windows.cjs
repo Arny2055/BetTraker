@@ -1,6 +1,5 @@
 // Static parity check for Issue #28 ensuring docs/schedule-windows-reconciliation.sql stays read-only,
-// uses real odds_checks columns (never nonexistent provider_at), and matches doc/SQL tests.
-// Real SQL execution runs against ephemeral postgres:15-alpine in CI (see .github/workflows/ci.yml).
+// uses real odds_checks columns (never nonexistent provider_at), and matches all 14 canonical states.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -16,6 +15,7 @@ assert.ok(!/\b(insert|update|delete|drop|alter|truncate|create|grant|revoke)\b/i
 assert.ok(!/\bprovider_at\b/.test(sql), 'SQL must not reference nonexistent column provider_at')
 assert.ok(sql.includes('provider_checked') && sql.includes('provider_updated_at'), 'SQL must use provider_checked and provider_updated_at')
 assert.ok(/left\s+join\s+public\.sc_games/i.test(sql), 'SQL must use LEFT JOIN so orphan rows are not dropped')
+assert.ok(!sql.includes("'provider_no_coverage'"), 'ambiguous provider_no_coverage bucket must be split')
 
 const states = [
   'orphan_no_catalog_game',
@@ -23,8 +23,11 @@ const states = [
   'superseded_rescheduled',
   'suspended_or_postponed',
   'overdue_unrequested_after_kick',
+  'overdue_requested_unfinished_after_kick',
   'operational_error_or_unrun',
-  'provider_no_coverage',
+  'invalid_quotes_payload',
+  'no_price_verified_empty',
+  'no_price_unverified',
   'capture_pending',
   'future_not_due',
   'captured_with_verified_origin',
@@ -36,4 +39,4 @@ for (const s of states) {
   assert.ok(testSql.includes(`"${s}"`), `SQL test missing state ${s}`)
 }
 
-console.log('schedule-windows: ok (static parity; SQL execution runs in postgres:15-alpine job)')
+console.log('schedule-windows: ok (14 states static parity; SQL execution runs in postgres:15-alpine job)')
