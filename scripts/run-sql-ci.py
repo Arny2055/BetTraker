@@ -49,6 +49,7 @@ create table if not exists scanner.live_paper_picks (
 """
 
 FUNCTION_SOURCES = [
+    ("20261218051132_betags_bot_venue_frequency_rules.sql", "scanner.frequency_rules_enabled"),
     ("20261218051132_betags_bot_venue_frequency_rules.sql", "scanner.frequency_pass"),
     ("20261220043440_live_paper_bots_owner_trial.sql", "scanner.live_paper_result"),
     ("20261220044057_live_paper_adjustable_minutes_and_prices.sql", "scanner.live_paper_offer"),
