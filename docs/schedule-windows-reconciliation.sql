@@ -1,36 +1,57 @@
 -- Read-only reconciliation of scheduled capture windows (scanner.odds_checks) against current calendar (public.sc_games).
+-- Uses actual schema columns: provider_checked (boolean) and provider_updated_at (timestamptz).
+-- Uses LEFT JOIN so rows without a catalog match are never silently dropped.
 -- Preserves all historical rows verbatim. Never mutates or recalculates signals. Issue #28.
 -- Do NOT commit live query outputs into the public repository.
 
-with classified as (
+with params as (
+  select now() as as_of
+),
+classified as (
   select
     c.fid,
     c.minutes_before,
     case
+      when g.id is null
+        then 'orphan_no_catalog_game'
       when c.kickoff = g.kick
            and c.finished is not null
            and c.error is null
-           and (c.finished >= g.kick or coalesce(c.provider_at >= g.kick, false))
+           and (c.finished >= g.kick or coalesce(c.provider_updated_at >= g.kick, false))
         then 'source_verification_needed'
       when c.kickoff is distinct from g.kick
         then 'superseded_rescheduled'
       when g.status in ('PST', 'SUSP', 'CANC', 'ABD', 'INT')
         then 'suspended_or_postponed'
+      when c.finished is null
+           and c.requested is null
+           and p.as_of >= g.kick
+        then 'overdue_unrequested_after_kick'
+      when c.finished is not null
+           and c.error is not null
+        then 'operational_error_or_unrun'
       when c.finished is not null
            and (
-             c.error is not null
-             or c.quotes is null
+             c.quotes is null
+             or jsonb_typeof(c.quotes) not in ('array', 'object')
              or (jsonb_typeof(c.quotes) = 'array' and jsonb_array_length(c.quotes) = 0)
              or (jsonb_typeof(c.quotes) = 'object' and c.quotes = '{}'::jsonb)
            )
-        then 'missing_coverage'
+        then 'provider_no_coverage'
       when c.finished is null
-           and (c.target <= now() or coalesce(c.retry_at <= now(), false))
+           and (c.target <= p.as_of or coalesce(c.retry_at <= p.as_of, false))
         then 'capture_pending'
-      else 'active_valid'
+      when c.finished is null
+        then 'future_not_due'
+      when c.provider_checked is true
+           and c.provider_updated_at is not null
+           and c.provider_updated_at < g.kick
+        then 'captured_with_verified_origin'
+      else 'captured_unverified_origin'
     end as window_state
   from scanner.odds_checks c
-  join public.sc_games g on g.id = c.fid
+  cross join params p
+  left join public.sc_games g on g.id = c.fid
 )
 select
   window_state,
