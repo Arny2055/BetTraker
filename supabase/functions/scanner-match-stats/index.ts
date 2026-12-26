@@ -21,9 +21,16 @@ function normalizeTeams(raw:any,h:number,a:number){
  const safe=(x:any)=>Object.fromEntries(Object.entries(x).filter(([k])=>k==="team"||/stat|half|time|period/i.test(k)));
  return {teams:[safe(left),safe(right)]};
 }
-const isTransientError=(e:unknown)=>e instanceof Error&&(e.name==="TimeoutError"||e.name==="AbortError"||/^DB 5\d\d$/.test(e.message));
+const isTransientError=(e:unknown)=>e instanceof Error&&(e.name==="TimeoutError"||e.name==="AbortError"||e.message==="DB_TRANSPORT"||/^DB 5\d\d$/.test(e.message));
+const isAuthError=(e:unknown)=>e instanceof Error&&(e.message==="DB 401"||e.message==="DB 403");
 async function rpc(name:string,body:unknown) {
- const res=await fetch(base+"/rest/v1/rpc/"+name,{method:"POST",headers:{apikey:admin,Authorization:"Bearer "+admin,"Content-Type":"application/json"},body:JSON.stringify(body),signal:AbortSignal.timeout(10000)});
+ let res:Response;
+ try{
+  res=await fetch(base+"/rest/v1/rpc/"+name,{method:"POST",headers:{apikey:admin,Authorization:"Bearer "+admin,"Content-Type":"application/json"},body:JSON.stringify(body),signal:AbortSignal.timeout(10000)});
+ }catch(e){
+  if(e instanceof Error&&(e.name==="TimeoutError"||e.name==="AbortError"))throw e;
+  throw Error("DB_TRANSPORT");
+ }
  if(!res.ok)throw Error("DB "+res.status);
  return await res.json();
 }
@@ -72,5 +79,9 @@ Deno.serve(async(req)=>{
   await new Promise(r=>setTimeout(r,1050));
  }
  return Response.json({attempted,saved,missing,no_coverage});
- }catch(e){return new Response(isTransientError(e)?"Match stats worker transient error":"Denied or worker error",{status:isTransientError(e)?503:403});}
+ }catch(e){
+  if(isTransientError(e))return new Response("Match stats worker transient error",{status:503});
+  if(isAuthError(e))return new Response("Denied",{status:403});
+  return new Response("Worker error",{status:500});
+ }
 });

@@ -74,11 +74,15 @@ async function run() {
   const hNoAuth = loadWorker({ fetchImpl: async () => { throw new Error('must not fetch') } })
   assert.equal((await hNoAuth(new Request('https://fn.test/', { method: 'POST' }))).status, 403)
 
-  // 2. Transient DB 503 and TimeoutError -> 503 (never ambiguous 403).
+  // 2. Transient DB 503, TimeoutError, and fetch transport rejection -> 503 (never ambiguous 403).
   assert.equal((await loadWorker({ fetchImpl: async () => new Response('down', { status: 503 }) })(req())).status, 503)
   assert.equal((await loadWorker({ fetchImpl: async () => { const e = new Error('timed out'); e.name = 'TimeoutError'; throw e } })(req())).status, 503)
-  // Non-transient DB 401 -> 403.
+  assert.equal((await loadWorker({ fetchImpl: async () => { throw new TypeError('fetch failed: connection reset') } })(req())).status, 503)
+  // Non-transient DB 401/403 -> 403.
   assert.equal((await loadWorker({ fetchImpl: async () => new Response('no', { status: 401 }) })(req())).status, 403)
+  assert.equal((await loadWorker({ fetchImpl: async () => new Response('no', { status: 403 }) })(req())).status, 403)
+  // Internal / malformed claim error -> 500 (never masked as 403 or 503).
+  assert.equal((await loadWorker({ fetchImpl: async () => Response.json({ claim: 'bad', kind: 'full', items: [] }) })(req())).status, 500)
 
   // 3. Distinguishes saved vs no_coverage vs missing in a single batch without erroring.
   let finishBody = null

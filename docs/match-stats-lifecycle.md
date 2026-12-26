@@ -1,21 +1,27 @@
 # Estados terminales y reintentos acotados de estadísticas de partido (Issue #34 · T10)
 
-Documenta el ciclo real de `scanner-match-stats` + `public.sc_match_stats_finish` y la mejora acotada de este PR (**sin duplicar PR #19, sin tocar cron ni consultar producción**).
+Entrega en **dos etapas** (**sin duplicar PR #19, sin tocar cron ni consultar producción**).
 
-## 1. Taxonomía de resultados del worker (`scanner-match-stats`)
+## Etapa 1 (este PR #38): robustez del worker y diagnósticos
 
-| Señal | Causa | Acción inmediata |
+| Señal / respuesta | Causa | Acción inmediata |
 |---|---|---|
-| `saved` (`error: null`) | Estadísticas válidas de ambos equipos (`normalizeTeams`) | Persiste `payload`, reinicia `failures = 0`; si es terminal confirmado (`FT`/`AET`/`PEN` y `kick < now-150m` o doble confirmación `>=50s`), fija `final = true` y `next_at = 'infinity'`. |
-| `no_coverage` (`error: null`) | El proveedor respondió correctamente pero la fila (o `half=true`) carece de estadísticas numéricas para ambos equipos | Se contabiliza separado de errores HTTP; **conserva** cualquier `payload` previo. En `sc_match_stats_finish`, si no había `payload`, pasa a `unavailable` con espera de `10 min` (`FT`/`AET`/`PEN`) o `3 min` (en vivo). |
-| `missing` (`error: null`) | El `fid` (o sus equipos) no apareció en `raw.response` | Contabilizado aparte de `no_coverage` y de `provider_error`; no borra datos previos. |
-| `provider_error` / `rate_limited` | HTTP `429`/cuota, `5xx`, error JSON del proveedor o fallo de red/timeout | Interrumpe el bucle de 3 lotes para proteger cuota y registra el error en `sc_match_stats_finish` (`retry` a `3 min`, `failures + 1`). |
-| DB `5xx` / `TimeoutError` / `AbortError` | Fallo transitorio hablando con PostgREST | Ahora devuelve HTTP **`503`** (en lugar de `403` ambiguo), preservando `403` solo para autorización inválida o errores no transitorios. |
+| `saved` (`error: null`) | Estadísticas válidas de ambos equipos (`normalizeTeams`) | Persiste `payload`, reinicia `failures = 0`; `final = true` al confirmarse terminal (`FT`/`AET`/`PEN` y `kick < now-150m` o doble confirmación `>=50s`). |
+| `no_coverage` (`error: null`) | Respuesta válida sin estadísticas numéricas (`full` o `half`) | Contabilizado aparte de errores HTTP; conserva cualquier `payload` previo. |
+| `missing` (`error: null`) | `fid` o equipos ausentes en `raw.response` | Contabilizado aparte de `no_coverage` y `provider_error`. |
+| `provider_error` / `rate_limited` | HTTP `429`/cuota, `5xx`, error JSON del proveedor o fallo de red/timeout | Detiene el bucle de 3 lotes para proteger cuota. |
+| **HTTP `503`** | DB `5xx`, `TimeoutError`, `AbortError` o rechazo de transporte en `fetch` (`DB_TRANSPORT`) | Distingue fallo transitorio de infraestructura frente a autorización. |
+| **HTTP `403`** | Token ausente/inválido o rechazo DB `401`/`403` | Denegación de autorización real. |
+| **HTTP `500`** | Claim inválido o error interno inesperado | Nunca se enmascara como `403` ni como `503`. |
 
-## 2. Propuesta de seguimiento en SQL (NO aplicada en este PR)
-- Hoy `scanner.match_stat_due()` detiene el reintento automático de partidos terminados cuando `failures >= 3` o `kick < now() - 4h`, **pero** una nueva apertura de usuario (`requested_at >= now() - 50s`) puede volver a encolar partidos sin cobertura histórica.
-- En un PR de migración posterior (sujeto a revisión y autorización) conviene añadir un estado terminal explícito para falta permanente de cobertura o un tope de enfriamiento (p. ej. `failures >= 6` tras `FT + 4h`) sin borrar nunca `payload` ya capturado.
+### Observabilidad actual (consumo de contadores)
+- **Hoy**, `{ attempted, saved, missing, no_coverage }` solo se devuelven en el cuerpo HTTP hacia `pg_net` (visible temporalmente en respuesta de invocación), **no se persisten de forma duradera**.
+- **Nota de honestidad:** el modelo JS de `tests/match-stats-worker.cjs` solo documenta las invariantes de `sc_match_stats_finish`; **no** ejecuta las funciones SQL reales ni prueba la concurrencia de leases en PostgreSQL.
 
-## 3. Impacto estimado y reversión
-- **Impacto:** cero llamadas adicionales a API-Football; solo añade dos contadores en el JSON de respuesta (`missing`, `no_coverage`) y distingue `503` vs `403` en errores transitorios del worker. Mantiene intacto el contrato con `sc_match_stats_finish`.
-- **Reversión:** revertir la rama antes de desplegar.
+## Etapa 2 (PR de migración separado, sujeto a revisión y autorización)
+1. Persistir agregados seguros diarios/por lote (`missing_n`, `no_coverage_n`, `rate_limited_n`, `provider_error_n`) sin almacenar cuerpos crudos del proveedor (respetando el presupuesto de `500 MB`).
+2. Añadir política de enfriamiento/estado terminal explícito en `scanner.match_stat_jobs` / `scanner.match_stat_due()` para evitar que reaperturas de usuario re-encolen indefinidamente partidos sin cobertura tras `FT + 4h` (conservando siempre cualquier `payload` previo).
+3. Ejecutar pruebas conductuales reales sobre PostgreSQL aislado cuando `#21` habilite la línea base.
+
+## Reversión
+- Solo modifica `scanner-match-stats/index.ts`, docs, test offline y CI (`deno-check`). Reversión: revertir la rama antes de desplegar.
