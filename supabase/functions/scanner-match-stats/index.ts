@@ -21,6 +21,7 @@ function normalizeTeams(raw:any,h:number,a:number){
  const safe=(x:any)=>Object.fromEntries(Object.entries(x).filter(([k])=>k==="team"||/stat|half|time|period/i.test(k)));
  return {teams:[safe(left),safe(right)]};
 }
+const isTransientError=(e:unknown)=>e instanceof Error&&(e.name==="TimeoutError"||e.name==="AbortError"||/^DB 5\d\d$/.test(e.message));
 async function rpc(name:string,body:unknown) {
  const res=await fetch(base+"/rest/v1/rpc/"+name,{method:"POST",headers:{apikey:admin,Authorization:"Bearer "+admin,"Content-Type":"application/json"},body:JSON.stringify(body),signal:AbortSignal.timeout(10000)});
  if(!res.ok)throw Error("DB "+res.status);
@@ -29,7 +30,7 @@ async function rpc(name:string,body:unknown) {
 Deno.serve(async(req)=>{
  const token=req.headers.get("x-scanner");
  if(req.method!=="POST"||!token||!base||!admin||!apiKey)return new Response("Denied or unconfigured",{status:403});
- let attempted=0,saved=0;
+ let attempted=0,saved=0,missing=0,no_coverage=0;
  try{
  for(let i=0;i<3;i++){
   const claim=await rpc("sc_match_stats_claim",{p_token:token});
@@ -55,11 +56,12 @@ Deno.serve(async(req)=>{
    if(claim.kind==="half"){
     const item=items[0],payload=normalizeTeams(raw.response,item.h,item.a);
     if(payload)result.push({fid:item.fid,status:item.status,elapsed:item.elapsed,payload});
+    else no_coverage++;
    }else for(const item of items){
     const row=raw.response.find((x:any)=>x?.fixture?.id===item.fid);
-    if(!row||row.teams?.home?.id!==item.h||row.teams?.away?.id!==item.a)continue;
+    if(!row||row.teams?.home?.id!==item.h||row.teams?.away?.id!==item.a){missing++;continue;}
     const payload=normalizeTeams(row.statistics,item.h,item.a);
-    if(!payload)continue;
+    if(!payload){no_coverage++;continue;}
     const st=row.fixture?.status;
     const elapsed=Number.isInteger(st?.elapsed)&&st.elapsed>=0&&st.elapsed<=200?st.elapsed:null;
     result.push({fid:item.fid,status:typeof st?.short==="string"?st.short:null,elapsed,payload});
@@ -69,6 +71,6 @@ Deno.serve(async(req)=>{
   if(error||remaining!==null&&remaining<800)break;
   await new Promise(r=>setTimeout(r,1050));
  }
- return Response.json({attempted,saved});
- }catch{return new Response("Denied or worker error",{status:403});}
+ return Response.json({attempted,saved,missing,no_coverage});
+ }catch(e){return new Response(isTransientError(e)?"Match stats worker transient error":"Denied or worker error",{status:isTransientError(e)?503:403});}
 });
