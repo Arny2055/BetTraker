@@ -49,56 +49,56 @@ insert into scanner.r2_registry (hour_utc, object_path, row_count, raw_bytes, gz
 
 -- Case A: missing singleton row -> maint_status MUST be 'missing_row' (no silent NULL).
 do $$
-declare r record;
+declare res record;
 begin
-  select * into r from (__ARCHIVE_SQL__) t;
-  if r.maint_status is distinct from 'missing_row' then
-    raise exception 'Expected missing_row, got %', r.maint_status;
+  select * into res from (__ARCHIVE_SQL__) t;
+  if res.maint_status is distinct from 'missing_row' then
+    raise exception 'Expected missing_row, got %', res.maint_status;
   end if;
-  if r.eligible_to_evict_n is distinct from 2
-     or r.registry_unpacked_n is distinct from 1
-     or r.packed_hot_n is distinct from 3
-     or r.evicted_blocks_n is distinct from 1 then
-    raise exception 'Unexpected counts: %', row_to_json(r);
+  if res.eligible_to_evict_n is distinct from 2
+     or res.registry_unpacked_n is distinct from 1
+     or res.packed_hot_n is distinct from 3
+     or res.evicted_blocks_n is distinct from 1 then
+    raise exception 'Unexpected counts: %', row_to_json(res);
   end if;
-  if r.oldest_eligible_evict_delay_h is distinct from 2.50 then
-    raise exception 'Expected delay 2.50h (from expired cache_until), got %', r.oldest_eligible_evict_delay_h;
+  if res.oldest_eligible_evict_delay_h is distinct from 2.50 then
+    raise exception 'Expected delay 2.50h (from expired cache_until), got %', res.oldest_eligible_evict_delay_h;
   end if;
-  if r.oldest_eligible_abs_age_h is distinct from 408.00 then
-    raise exception 'Expected abs age 408.00h (17d from 2026-12-09T18:00), got %', r.oldest_eligible_abs_age_h;
+  if res.oldest_eligible_abs_age_h is distinct from 408.00 then
+    raise exception 'Expected abs age 408.00h (17d from 2026-12-09T18:00), got %', res.oldest_eligible_abs_age_h;
   end if;
 end $$;
 
 -- Case B: singleton exists but never succeeded -> maint_status = 'never_run'.
 insert into scanner.r2_maintenance_health (singleton) values (true);
 do $$
-declare r record;
+declare res record;
 begin
-  select * into r from (__ARCHIVE_SQL__) t;
-  if r.maint_status is distinct from 'never_run' or r.hours_since_last_maint_ok is not null then
-    raise exception 'Expected never_run, got %', row_to_json(r);
+  select * into res from (__ARCHIVE_SQL__) t;
+  if res.maint_status is distinct from 'never_run' or res.hours_since_last_maint_ok is not null then
+    raise exception 'Expected never_run, got %', row_to_json(res);
   end if;
 end $$;
 
 -- Case C: error present -> maint_status = 'error'.
 update scanner.r2_maintenance_health set last_error = 'maintenance', last_failure = '2026-12-26T17:30:00Z';
 do $$
-declare r record;
+declare res record;
 begin
-  select * into r from (__ARCHIVE_SQL__) t;
-  if r.maint_status is distinct from 'error' or r.maint_error_present is not true then
-    raise exception 'Expected error, got %', row_to_json(r);
+  select * into res from (__ARCHIVE_SQL__) t;
+  if res.maint_status is distinct from 'error' or res.maint_error_present is not true then
+    raise exception 'Expected error, got %', row_to_json(res);
   end if;
 end $$;
 
 -- Case D: healthy run 2.0h ago -> maint_status = 'ok', hours_since_last_maint_ok = 2.00.
 update scanner.r2_maintenance_health set last_error = null, last_success = '2026-12-26T16:00:00Z';
 do $$
-declare r record;
+declare res record;
 begin
-  select * into r from (__ARCHIVE_SQL__) t;
-  if r.maint_status is distinct from 'ok' or r.hours_since_last_maint_ok is distinct from 2.00 then
-    raise exception 'Expected ok/2.00h, got %', row_to_json(r);
+  select * into res from (__ARCHIVE_SQL__) t;
+  if res.maint_status is distinct from 'ok' or res.hours_since_last_maint_ok is distinct from 2.00 then
+    raise exception 'Expected ok/2.00h, got %', row_to_json(res);
   end if;
 end $$;
 
