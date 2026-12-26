@@ -5,12 +5,16 @@ Inventario y política explícita de límites de tiempo, autenticación, CORS y 
 ## Política estándar
 
 1. **Timeouts obligatorios:** toda llamada saliente (`fetch` directo o vía cliente Supabase) debe tener `AbortSignal.timeout(...)` explícito acorde al presupuesto del worker (`4–25 s`).
-2. **Mapeo de errores transitorios:** errores `5xx`, `AbortError` y `TimeoutError` deben responder con **`503`** reintentable (nunca `400 invalid` ni `403` ambiguo).
+2. **Mapeo de errores transitorios vs. resultado incierto:**
+   - Antes de mutar estado: `5xx`, `AbortError` y `TimeoutError` responden con **`503`** y `X-Retryable: true`.
+   - Durante o después de una operación no idempotente (`sc_owner_consume`, `auth.admin.createUser`, `auth.admin.updateUserById`): un timeout, fallo de red (`AuthRetryableFetchError`/`status: 0`) o `5xx` responde con **`503`** `{ code: "uncertain" }` y **`X-Retryable: false`** — **nunca** promete reintento automático seguro.
+   - `AbortSignal.any([callerSignal, AbortSignal.timeout(15000)])` preserva cancelaciones tanto de `init.signal` como de `Request.signal`.
+   - En `scanner-register` y `scanner-owner-reset`, el tope de `15 s` es **por llamada** (hasta `~30 s` en el peor caso de dos llamadas secuenciales: RPC + Auth Admin). El cliente actual en `index.html` no ejecuta reintentos automáticos en ninguno de los dos flujos.
 3. **Autorización explícita:**
    - Workers internos / cron: cabecera compartida dedicada validada contra secreto en almacén seguro (sin JWT de usuario).
    - Endpoints de navegador (`scanner-register`, `scanner-owner-reset`, `betags-r2-history`): allowlist estricta de `Origin` (`https://betagspro.com`, `https://www.betagspro.com`, `https://arny2055.github.io`) con `Vary: Origin`.
 4. **Cero fugas de secretos:** no registrar tokens, cuerpos de respuesta externos ni trazas internas en logs o respuestas HTTP.
-5. **Pruebas offline:** validar éxito, timeout, fallo y CORS mediante dobles locales (`tests/domain-cors.cjs`, `tests/fn-timeouts.cjs`, `tests/free-tier-autonomy.cjs`, `tests/historical-backfill.cjs`).
+5. **Pruebas offline:** validar éxito, timeout, errores devueltos por el SDK, resultado incierto (`X-Retryable: false`), cancelación de `Request.signal` y CORS mediante dobles locales (`tests/domain-cors.cjs`, `tests/fn-timeouts.cjs`, `tests/free-tier-autonomy.cjs`, `tests/historical-backfill.cjs`).
 
 ## Inventario de las 14 Edge Functions versionadas
 
@@ -26,8 +30,8 @@ Inventario y política explícita de límites de tiempo, autenticación, CORS y 
 | `scanner-link` | 1 | `9000` | Cabecera `x-scanner` | `api.telegram.org` |
 | `scanner-live-research` | 5 | `20000` (RPC), `18000` (API) | Cabecera `x-scanner` (devuelve `503` en transitorios) | `v3.football.api-sports.io` |
 | `scanner-match-stats` | 2 | `10000`, `16000` | Cabecera `x-scanner` | `v3.football.api-sports.io` |
-| `scanner-owner-reset` | cliente DB/Auth | `15000` (`global.fetch`, PR #19) | CORS allowlist (devuelve `503 retry` en timeout) | Supabase Auth/REST |
-| `scanner-register` | cliente DB/Auth | `15000` (`global.fetch`, PR #19) | CORS allowlist (devuelve `503 failed` en timeout) | Supabase Auth/REST |
+| `scanner-owner-reset` | cliente DB/Auth | `15000` por llamada (`~30 s` máx., PR #19) | CORS allowlist (`503 uncertain`, `X-Retryable: false` en fallo ambiguo) | Supabase Auth/REST |
+| `scanner-register` | cliente DB/Auth | `15000` por llamada (`~30 s` máx., PR #19) | CORS allowlist (`503 failed` pre-mutación; `503 uncertain`, `X-Retryable: false` en `createUser`) | Supabase Auth/REST |
 | `scanner-sync` | 2 | `16000`, `25000` | Cabecera `x-scanner` | `v3.football.api-sports.io` |
 | `scanner-telegram` | 1 | `9000` | Cabecera `x-scanner` | `api.telegram.org` |
 
