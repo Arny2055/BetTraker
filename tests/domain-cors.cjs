@@ -31,6 +31,7 @@ for (const [rel, expected] of [
 const modifiedFunctions = [
   'supabase/functions/scanner-register/index.ts',
   'supabase/functions/scanner-owner-reset/index.ts',
+  'supabase/functions/betags-r2-archive/index.ts',
   'supabase/functions/betags-r2-history/index.ts',
   'supabase/functions/scanner-link/index.ts',
   'supabase/functions/betags-match-push/index.ts',
@@ -118,7 +119,7 @@ async function run() {
   const getRes = await r2Handler(new Request('https://fn.test/', { method: 'GET' }))
   assert.equal(getRes.status, 405, 'betags-r2-history GET without Origin should reach method check')
 
-  console.log('PASS: betagspro.com canonical URLs, TS syntax (6 functions), CORS allowlist, evil origin blocking, and Origin-less pg_cron flow.')
+  console.log('PASS: betagspro.com canonical URLs, TS syntax (7 functions), CORS allowlist, evil origin blocking, and Origin-less pg_cron flow.')
 }
 
 run().catch(err => {

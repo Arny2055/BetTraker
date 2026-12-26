@@ -16,7 +16,7 @@ assert.equal(saved.results.FT.games,153);
 assert.ok(saved.results.HT.p.brier>saved.results.HT.q.brier);
 for(const p of ['HT','FT'])assert.ok(saved.results[p].dynamic_minus_time_brier_ci95[0]<0&&saved.results[p].dynamic_minus_time_brier_ci95[1]>0);
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
-assert.ok(html.includes('capacity.manage_accounts===true?liveResearchPanel(v):null'));
+assert.ok(html.includes("if(capacity.manage_accounts===true&&botSection==='live')")&&html.includes("app.append(copilotShadowPanel(v,'live'),liveResearchPanel(v))"));
 assert.ok(html.includes('Sin dinero real ni Telegram'));
 console.log('Live research: probability range, monotonicity, invalid states, holdout and owner-only UI passed.');
 
