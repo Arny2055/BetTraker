@@ -1,5 +1,5 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "mode": "seeded",
   "pg_major": 17,
   "expected_ok": 78,
@@ -8,131 +8,259 @@
   "known_failures": {
     "20261217034500_scanner_private_accounts.sql": {
       "category": "seed_precondition",
-      "error": "ERROR:  unrecognized configuration parameter \"betags.account_email\""
+      "error": "ERROR:  unrecognized configuration parameter \"betags.account_email\"",
+      "root_blocker": "20261217034500_scanner_private_accounts.sql",
+      "is_cascade": false,
+      "remediation_track": "synthetic_precondition",
+      "evidence_note": "Requires session GUC betags.account_email; creates scanner.verified_account() and account_id columns."
     },
     "20261217113000_scanner_owner_recovery.sql": {
       "category": "missing_column_or_constraint",
-      "error": "ERROR:  column \"account_id\" specified in USING clause does not exist in left table"
+      "error": "ERROR:  column \"account_id\" specified in USING clause does not exist in left table",
+      "root_blocker": "20261217034500_scanner_private_accounts.sql",
+      "is_cascade": true,
+      "remediation_track": "synthetic_precondition_cascade",
+      "evidence_note": "Cascade: account_id column added by 20261217034500; also creates scanner.owner_recovery."
     },
     "20261217120000_scanner_telegram_final_results.sql": {
       "category": "missing_object_or_cascade",
-      "error": "ERROR:  relation \"scanner.owner_recovery\" does not exist"
+      "error": "ERROR:  relation \"scanner.owner_recovery\" does not exist",
+      "root_blocker": "20261217113000_scanner_owner_recovery.sql",
+      "is_cascade": true,
+      "remediation_track": "synthetic_precondition_cascade",
+      "evidence_note": "Cascade: references scanner.owner_recovery."
     },
     "20261217120001_scanner_book_prices_clv.sql": {
       "category": "missing_object_or_cascade",
-      "error": "ERROR:  function scanner.verified_account() does not exist"
+      "error": "ERROR:  function scanner.verified_account() does not exist",
+      "root_blocker": "20261217034500_scanner_private_accounts.sql",
+      "is_cascade": true,
+      "remediation_track": "synthetic_precondition_cascade",
+      "evidence_note": "Cascade: references scanner.verified_account(); also adds scanner.odds_checks.book_prices and scanner.book_catalog."
     },
     "20261217193000_betags_bot_bookmaker_choice.sql": {
       "category": "missing_object_or_cascade",
-      "error": "ERROR:  relation \"scanner.book_catalog\" does not exist"
+      "error": "ERROR:  relation \"scanner.book_catalog\" does not exist",
+      "root_blocker": "20261217120001_scanner_book_prices_clv.sql",
+      "is_cascade": true,
+      "remediation_track": "synthetic_precondition_cascade",
+      "evidence_note": "Cascade: references scanner.book_catalog; also adds sc_bots.bookmaker."
     },
     "20261218182346_telegram_safe_missing_message_and_forbidden_cooldown.sql": {
       "category": "missing_object_or_cascade",
-      "error": "ERROR:  relation \"scanner.telegram_agendas\" does not exist"
+      "error": "ERROR:  relation \"scanner.telegram_agendas\" does not exist",
+      "root_blocker": "untracked_base_ddl:scanner.telegram_agendas",
+      "is_cascade": false,
+      "remediation_track": "missing_untracked_ddl",
+      "evidence_note": "Root blocker: scanner.telegram_agendas is not created by repo migrations."
     },
     "20261218220247_betags_owner_multi_selection_only.sql": {
       "category": "missing_object_or_cascade",
-      "error": "ERROR:  function scanner.account_full() does not exist"
+      "error": "ERROR:  function scanner.account_full() does not exist",
+      "root_blocker": "untracked_base_ddl:scanner.account_full",
+      "is_cascade": false,
+      "remediation_track": "missing_untracked_ddl",
+      "evidence_note": "Root blocker: scanner.account_full() is not created by repo migrations."
     },
     "20261219142500_consensus_owner_only.sql": {
       "category": "missing_object_or_cascade",
-      "error": "ERROR:  function scanner.account_full() does not exist"
+      "error": "ERROR:  function scanner.account_full() does not exist",
+      "root_blocker": "untracked_base_ddl:scanner.account_full",
+      "is_cascade": true,
+      "remediation_track": "missing_untracked_ddl",
+      "evidence_note": "Shares missing untracked function scanner.account_full()."
     },
     "20261219145325_owner_account_payment_ledger.sql": {
       "category": "missing_object_or_cascade",
-      "error": "ERROR:  function scanner.verified_account() does not exist"
+      "error": "ERROR:  function scanner.verified_account() does not exist",
+      "root_blocker": "20261217034500_scanner_private_accounts.sql",
+      "is_cascade": true,
+      "remediation_track": "synthetic_precondition_cascade",
+      "evidence_note": "Cascade: references scanner.verified_account()."
     },
     "20261220001945_backtest_series_and_confirmed_results.sql": {
       "category": "missing_column_or_constraint",
-      "error": "ERROR:  column a.result_at does not exist"
+      "error": "ERROR:  column a.result_at does not exist",
+      "root_blocker": "20261217120000_scanner_telegram_final_results.sql",
+      "is_cascade": true,
+      "remediation_track": "synthetic_precondition_cascade",
+      "evidence_note": "Cascade: references result_at column added by 20261217120000; also creates scanner.bt_results."
     },
     "20261220154438_betags_vip_account_permissions_v1.sql": {
       "category": "missing_object_or_cascade",
-      "error": "ERROR:  function scanner.verified_account() does not exist"
+      "error": "ERROR:  function scanner.verified_account() does not exist",
+      "root_blocker": "20261217034500_scanner_private_accounts.sql",
+      "is_cascade": true,
+      "remediation_track": "synthetic_precondition_cascade",
+      "evidence_note": "Cascade: references scanner.verified_account(); also creates public.sc_has_permission, scanner.has_access, scanner.bot_access_ok."
     },
     "20261220154957_betags_vip_guest_consensus_guard.sql": {
       "category": "missing_object_or_cascade",
-      "error": "ERROR:  function public.sc_has_permission(text) does not exist"
+      "error": "ERROR:  function public.sc_has_permission(text) does not exist",
+      "root_blocker": "20261220154438_betags_vip_account_permissions_v1.sql",
+      "is_cascade": true,
+      "remediation_track": "synthetic_precondition_cascade",
+      "evidence_note": "Cascade: references public.sc_has_permission(text)."
     },
     "20261220230428_betags_rescheduled_signal_integrity.sql": {
       "category": "missing_column_or_constraint",
-      "error": "ERROR:  column c.book_prices does not exist"
+      "error": "ERROR:  column c.book_prices does not exist",
+      "root_blocker": "20261217120001_scanner_book_prices_clv.sql",
+      "is_cascade": true,
+      "remediation_track": "synthetic_precondition_cascade",
+      "evidence_note": "Cascade: references scanner.odds_checks.book_prices; also adds public.sc_picks.entry_kick."
     },
     "20261221133000_betags_r2_cold_archive_restore_verified.sql": {
       "category": "missing_object_or_cascade",
-      "error": "ERROR:  relation \"scanner.r2_registry\" does not exist"
+      "error": "ERROR:  relation \"scanner.r2_registry\" does not exist",
+      "root_blocker": "untracked_base_ddl:scanner.r2_registry",
+      "is_cascade": false,
+      "remediation_track": "missing_untracked_ddl",
+      "evidence_note": "Root blocker: scanner.r2_registry / scanner.r2_blocks are not created by repo migrations."
     },
     "20261221133500_betags_r2_evict_only_after_fresh_readback.sql": {
       "category": "missing_object_or_cascade",
-      "error": "ERROR:  relation \"scanner.r2_registry\" does not exist"
+      "error": "ERROR:  relation \"scanner.r2_registry\" does not exist",
+      "root_blocker": "untracked_base_ddl:scanner.r2_registry",
+      "is_cascade": true,
+      "remediation_track": "missing_untracked_ddl",
+      "evidence_note": "Shares missing untracked table scanner.r2_registry."
     },
     "20261221144000_pre_odds_quality.sql": {
       "category": "version_guard",
-      "error": "ERROR:  Unexpected function version: public.sc_sync(text,text,jsonb)"
+      "error": "ERROR:  Unexpected function version: public.sc_sync(text,text,jsonb)",
+      "root_blocker": "20261217193000_betags_bot_bookmaker_choice.sql",
+      "is_cascade": true,
+      "remediation_track": "version_guard_cascade",
+      "evidence_note": "Version guard on public.sc_sync fails because earlier sc_sync update in 20261217193000/20261220154438 failed."
     },
     "20261221144500_pre_odds_quality_historical_consistency.sql": {
       "category": "version_guard",
-      "error": "ERROR:  Unexpected sc_backtest_prices version"
+      "error": "ERROR:  Unexpected sc_backtest_prices version",
+      "root_blocker": "20261220001945_backtest_series_and_confirmed_results.sql",
+      "is_cascade": true,
+      "remediation_track": "version_guard_cascade",
+      "evidence_note": "Version guard on sc_backtest_prices fails because earlier update failed."
     },
     "20261221163500_model_data_quality_and_revision_refresh.sql": {
       "category": "missing_object_or_cascade",
-      "error": "ERROR:  relation \"scanner.bt_results\" does not exist"
+      "error": "ERROR:  relation \"scanner.bt_results\" does not exist",
+      "root_blocker": "20261220001945_backtest_series_and_confirmed_results.sql",
+      "is_cascade": true,
+      "remediation_track": "synthetic_precondition_cascade",
+      "evidence_note": "Cascade: references scanner.bt_results."
     },
     "20261222165907_isolated_owner_live_telegram.sql": {
       "category": "missing_object_or_cascade",
-      "error": "ERROR:  relation \"scanner.owner_recovery\" does not exist"
+      "error": "ERROR:  relation \"scanner.owner_recovery\" does not exist",
+      "root_blocker": "20261217113000_scanner_owner_recovery.sql",
+      "is_cascade": true,
+      "remediation_track": "synthetic_precondition_cascade",
+      "evidence_note": "Cascade: references scanner.owner_recovery."
     },
     "20261222181803_backtest_league_market_scope.sql": {
       "category": "missing_object_or_cascade",
-      "error": "ERROR:  function scanner.has_access(uuid, unknown) does not exist"
+      "error": "ERROR:  function scanner.has_access(uuid, unknown) does not exist",
+      "root_blocker": "20261220154438_betags_vip_account_permissions_v1.sql",
+      "is_cascade": true,
+      "remediation_track": "synthetic_precondition_cascade",
+      "evidence_note": "Cascade: references scanner.has_access(uuid, text)."
     },
     "20261223003313_telegram_league_profit_snapshot.sql": {
       "category": "missing_column_or_constraint",
-      "error": "ERROR:  column p.entry_kick does not exist"
+      "error": "ERROR:  column p.entry_kick does not exist",
+      "root_blocker": "20261220230428_betags_rescheduled_signal_integrity.sql",
+      "is_cascade": true,
+      "remediation_track": "synthetic_precondition_cascade",
+      "evidence_note": "Cascade: references public.sc_picks.entry_kick."
     },
     "20261223150555_betags_copilot_telegram_gate_v2.sql": {
       "category": "missing_object_or_cascade",
-      "error": "ERROR:  function scanner.bot_access_ok(public.sc_bots) does not exist"
+      "error": "ERROR:  function scanner.bot_access_ok(public.sc_bots) does not exist",
+      "root_blocker": "20261220154438_betags_vip_account_permissions_v1.sql",
+      "is_cascade": true,
+      "remediation_track": "synthetic_precondition_cascade",
+      "evidence_note": "Cascade: references scanner.bot_access_ok(public.sc_bots)."
     },
     "20261223151817_betags_copilot_verified_backtest_seed_v3.sql": {
       "category": "missing_column_or_constraint",
-      "error": "ERROR:  column p.entry_kick does not exist"
+      "error": "ERROR:  column p.entry_kick does not exist",
+      "root_blocker": "20261220230428_betags_rescheduled_signal_integrity.sql",
+      "is_cascade": true,
+      "remediation_track": "synthetic_precondition_cascade",
+      "evidence_note": "Cascade: references public.sc_picks.entry_kick."
     },
     "20261223152648_allow_owner_full_200_league_catalog.sql": {
       "category": "missing_object_or_cascade",
-      "error": "ERROR:  function scanner.verified_account() does not exist"
+      "error": "ERROR:  function scanner.verified_account() does not exist",
+      "root_blocker": "20261217034500_scanner_private_accounts.sql",
+      "is_cascade": true,
+      "remediation_track": "synthetic_precondition_cascade",
+      "evidence_note": "Cascade: references scanner.verified_account()."
     },
     "20261223205141_copilot_supervisor_operational_health.sql": {
       "category": "missing_column_or_constraint",
-      "error": "ERROR:  column p.entry_kick does not exist"
+      "error": "ERROR:  column p.entry_kick does not exist",
+      "root_blocker": "20261220230428_betags_rescheduled_signal_integrity.sql",
+      "is_cascade": true,
+      "remediation_track": "synthetic_precondition_cascade",
+      "evidence_note": "Cascade: references public.sc_picks.entry_kick; also creates scanner.copilot_supervisor_current and copilot_strategy_signature."
     },
     "20261223205324_copilot_historical_challenger_lab.sql": {
       "category": "missing_object_or_cascade",
-      "error": "ERROR:  function scanner.copilot_strategy_signature(jsonb) does not exist"
+      "error": "ERROR:  function scanner.copilot_strategy_signature(jsonb) does not exist",
+      "root_blocker": "20261223205141_copilot_supervisor_operational_health.sql",
+      "is_cascade": true,
+      "remediation_track": "synthetic_precondition_cascade",
+      "evidence_note": "Cascade: references scanner.copilot_strategy_signature(jsonb)."
     },
     "20261223205438_copilot_quality_risk_and_api_telemetry.sql": {
       "category": "missing_object_or_cascade",
-      "error": "ERROR:  relation \"scanner.copilot_supervisor_current\" does not exist"
+      "error": "ERROR:  relation \"scanner.copilot_supervisor_current\" does not exist",
+      "root_blocker": "20261223205141_copilot_supervisor_operational_health.sql",
+      "is_cascade": true,
+      "remediation_track": "synthetic_precondition_cascade",
+      "evidence_note": "Cascade: references scanner.copilot_supervisor_current."
     },
     "20261223211022_copilot_v2_research_observation.sql": {
       "category": "missing_object_or_cascade",
-      "error": "ERROR:  relation \"scanner.bt_results\" does not exist"
+      "error": "ERROR:  relation \"scanner.bt_results\" does not exist",
+      "root_blocker": "20261220001945_backtest_series_and_confirmed_results.sql",
+      "is_cascade": true,
+      "remediation_track": "synthetic_precondition_cascade",
+      "evidence_note": "Cascade: references scanner.bt_results; also creates scanner.copilot_v2_candidates."
     },
     "20261223211348_copilot_v2_challenger_memory_replacement.sql": {
       "category": "missing_object_or_cascade",
-      "error": "ERROR:  relation \"scanner.copilot_v2_candidates\" does not exist"
+      "error": "ERROR:  relation \"scanner.copilot_v2_candidates\" does not exist",
+      "root_blocker": "20261223211022_copilot_v2_research_observation.sql",
+      "is_cascade": true,
+      "remediation_track": "synthetic_precondition_cascade",
+      "evidence_note": "Cascade: references scanner.copilot_v2_candidates."
     },
     "20261226013241_betags_free_tier_storage_and_perf_hardening.sql": {
       "category": "missing_column_or_constraint",
-      "error": "ERROR:  column \"bookmaker\" does not exist"
+      "error": "ERROR:  column \"bookmaker\" does not exist",
+      "root_blocker": "20261217193000_betags_bot_bookmaker_choice.sql",
+      "is_cascade": true,
+      "remediation_track": "synthetic_precondition_cascade",
+      "evidence_note": "Cascade: references sc_bots.bookmaker."
     },
     "20261226112238_fix_telegram_blocked_skip_and_copilot_quote_quality.sql": {
       "category": "missing_object_or_cascade",
-      "error": "ERROR:  relation \"scanner.copilot_supervisor_current\" does not exist"
+      "error": "ERROR:  relation \"scanner.copilot_supervisor_current\" does not exist",
+      "root_blocker": "20261223205141_copilot_supervisor_operational_health.sql",
+      "is_cascade": true,
+      "remediation_track": "synthetic_precondition_cascade",
+      "evidence_note": "Cascade: references scanner.copilot_supervisor_current."
     },
     "20261226150911_betags_free_tier_autonomy_v1.sql": {
       "category": "missing_object_or_cascade",
-      "error": "ERROR:  relation \"scanner.r2_registry\" does not exist"
+      "error": "ERROR:  relation \"scanner.r2_registry\" does not exist",
+      "root_blocker": "untracked_base_ddl:scanner.r2_registry",
+      "is_cascade": true,
+      "remediation_track": "missing_untracked_ddl",
+      "evidence_note": "Shares missing untracked table scanner.r2_registry."
     }
   },
   "expected_migrations": [
