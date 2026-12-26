@@ -1,14 +1,14 @@
 # Cohorte exigible real y alertas accionables de ventanas (`#28` fase 3)
 
-Consulta **exclusivamente de solo lectura** ([`docs/schedule-windows-actionable-alerts.sql`](schedule-windows-actionable-alerts.sql)) diseñada como base de SLA operativo y alertas sin falsas recapturas.
+Consulta **exclusivamente de solo lectura** ([`docs/schedule-windows-actionable-alerts.sql`](schedule-windows-actionable-alerts.sql)) diseñada para distinguir alertas accionables antes del inicio sin falsas recapturas ni ocultar ligas habilitadas sin capturas.
 
 ### Reglas clave
-1. **Habilitación basada en evidencia real por ventana:** calcula `effective_from = greatest('2026-12-17T00:00:00Z', min(scanner.odds_checks.target))` por cada una de las 7 ventanas centrales `(2880, 1440, 720, 360, 180, 60, 5)` y acota por defecto las ligas elegibles a las que tienen evidencia de captura (`observed_lids`, sobreescribible vía `explicit_lids`).
-2. **Solo las ventanas futuras vencidas son accionables (`recapture_allowed = true`):**
-   - `actionable_upcoming_missing`: partido aún no inicia (`kick > as_of`), venció hace más de `10 min` y no existe fila para el kickoff vigente.
-   - `actionable_upcoming_overdue`: existe fila sin `finished`, sin `retry_at` futuro y pasada la tolerancia de `10 min`.
-   - `actionable_upcoming_error`: fallo operativo en partido aún por disputarse.
-3. **Prohibición estricta de recaptura post-inicio (`recapture_allowed = false`):**
-   - `historical_unrecoverable_missing_after_kick`, `historical_unrecoverable_unfinished_after_kick` y `historical_unrecoverable_error_after_kick` tienen `alert_level = 'postmortem_only'` y nunca disparan recaptura ni inventan cuotas.
-   - `source_verification_needed_post_kick` conserva íntegra la guarda temporal de `#36`.
-4. **Exclusión explícita del denominador:** `excluded_pre_activation`, `excluded_ineligible_league`, `excluded_suspended_or_postponed` y `superseded_excluded_from_backlog`.
+1. **Gracia por ventana acotada antes del kickoff:** `5 min → 2 min`, `60 min → 5 min`, `180 min → 8 min`, `>= 360 min → 10 min`, siempre acotada por `least(expected_target + grace, kick - 1 min)`. Así la ventana de cierre de `5 min` sí es detectable antes del kickoff.
+2. **Rechazo de partidos ya iniciados con kickoff obsoleto:** exige tanto `kick > as_of` como `status in ('NS', 'TBD')`. Un partido ya `1H`/`LIVE`/`FT` con `kick` futuro obsoleto se clasifica `already_started_stale_kickoff_no_recapture` (`recapture_allowed = false`).
+3. **Catálogo habilitado vs. evidencia observada (`liga × ventana`):**
+   - Parte de ligas activas en `public.sc_leagues` (`active = true`, sobreescribible vía `explicit_lids`).
+   - Evalúa activación por **`(lid, minutes_before)`**; una liga activa sin capturas observadas en esa ventana se reporta explícitamente como **`unknown_enablement_no_league_window_evidence`** (`alert_level = 'unknown_enablement'`), nunca ocultada silenciosamente.
+4. **Reparación tardía prospectiva ≠ reconstrucción retrospectiva:**
+   - Solo `actionable_upcoming_*` marca `recapture_mode = 'late_prospective_repair_only'` (captura prospectiva antes del kickoff con timestamp real, sin sobrescribir horizonte ni fabricar CLV).
+   - Todo faltante post-inicio (`historical_unrecoverable_*`) y toda guarda temporal (`source_verification_needed_post_kick`) llevan `recapture_allowed = false`, `recapture_mode = 'forbidden_retrospective'`.
+5. **Validez numérica (`#42`) integrada:** separa `upcoming_captured_valid_numeric_verified` (precio finito `> 1.0` en clave soportada con origen verificado pre-kick) de vacíos verificados, JSON malformado y forma no verificada.
