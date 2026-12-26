@@ -17,6 +17,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MIGRATION = ROOT / "supabase/migrations/20261226213000_match_stats_stage2_terminal_policy.sql"
@@ -264,9 +265,9 @@ def main() -> None:
     assert psql(dsn, "select reactivation_count||'|'||fetch_frozen::text||'|'||state from scanner.match_stat_jobs where fid=8001;").stdout.strip() == "1|true|terminal_no_coverage"
     assert psql(dsn, "select count(*) from scanner.match_stat_due() where fid=8001;").stdout.strip() == "0"
 
-    pgrst_name = "pgrst-ci-stage2"
+    pgrst_name = f"pgrst-ci-stage2-{uuid.uuid4().hex[:8]}"
+    pgrst_started = False
     if with_postgrest:
-        subprocess.run(["docker", "rm", "-f", pgrst_name], capture_output=True)
         subprocess.run([
             "docker", "run", "-d", "--rm", "--name", pgrst_name, "--network", "host",
             "-e", f"PGRST_DB_URI=postgres://authenticator:authenticator_test@127.0.0.1:{p.port}{p.path}",
@@ -277,6 +278,7 @@ def main() -> None:
             "-e", "PGRST_SERVER_PORT=3000",
             "postgrest/postgrest:v12.2.3",
         ], check=True)
+        pgrst_started = True
     try:
         if postgrest_url and jwt_secret:
             run_postgrest_checks(dsn, postgrest_url, jwt_secret)
@@ -287,10 +289,17 @@ def main() -> None:
         assert psql(dsn, "select has_function_privilege('authenticated', 'public.sc_match_stats_finish(text,uuid,jsonb,text,integer)', 'execute');").stdout.strip() == "f"
         assert psql(dsn, "select has_function_privilege('service_role', 'public.sc_match_stats_finish(text,uuid,jsonb,text,integer)', 'execute');").stdout.strip() == "t"
         assert psql(dsn, "select has_function_privilege('authenticated', 'scanner.match_stat_due()', 'execute');").stdout.strip() == "f"
+        # Verify frozen cached job fid=8003 (state='ready', fetch_frozen=true, next_at='infinity', final=false)
+        # kept its payload AND received finite next_at from rollback, becoming eligible on demand WITHOUT manual next_at edits!
+        assert psql(dsn, "select state||'|'||(payload is not null)::text||'|'||(next_at < 'infinity'::timestamptz)::text from scanner.match_stat_jobs where fid=8003;").stdout.strip() == "ready|true|true"
+        psql(dsn, "update scanner.match_stat_jobs set requested_at=now() where fid=8003;")
+        assert psql(dsn, "select count(*) from scanner.match_stat_due() where fid=8003;").stdout.strip() == "1", "Cached frozen job 8003 must be due after rollback on demand without manual next_at override"
         psql(dsn, "update scanner.match_stat_jobs set next_at=now()-interval '1 second', requested_at=now() where fid=8002;")
         psql(dsn, "update scanner.match_stat_calls set finished_at=now()-interval '61 minutes';")
         rb_c = json.loads(psql(dsn, f"select public.sc_match_stats_claim('{TOK}')::text;").stdout.strip())
+        assert 8003 in [it["fid"] for it in rb_c["items"]], f"Expected cached job 8003 in post-rollback claim: {rb_c}"
         assert psql(dsn, f"select public.sc_match_stats_finish('{TOK}', '{rb_c['claim']}'::uuid, '[]'::jsonb, null, 4000);").stdout.strip() == "0"
+        assert psql(dsn, "select (payload is not null)::text from scanner.match_stat_jobs where fid=8003;").stdout.strip() == "true"
         assert psql(dsn, "select count(*) from information_schema.columns where table_schema='scanner' and table_name='match_stat_calls' and column_name='unclassified_count';").stdout.strip() == "0"
 
         if postgrest_url and jwt_secret:
@@ -299,12 +308,12 @@ def main() -> None:
         else:
             print("STAGE 2 MIGRATION + ROLLBACK PG17 TEST OK")
     except Exception:
-        if with_postgrest:
+        if pgrst_started:
             lg = subprocess.run(["docker", "logs", pgrst_name], text=True, capture_output=True)
             sys.stderr.write("POSTGREST LOGS:\n" + lg.stdout + "\n" + lg.stderr + "\n")
         raise
     finally:
-        if with_postgrest:
+        if pgrst_started:
             subprocess.run(["docker", "rm", "-f", pgrst_name], capture_output=True)
 
 if __name__ == "__main__":
