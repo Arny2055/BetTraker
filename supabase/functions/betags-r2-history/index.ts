@@ -53,7 +53,7 @@ Deno.serve(async req=>{
     maintenanceAuthorized=true
     stage='maintenance'
     await db`update scanner.r2_maintenance_health set last_attempt=now() where singleton`
-    const candidates=await db`select hour_utc from scanner.r2_registry where packed_at is not null and evicted_at is null and last_kick<now()-interval '30 days' and coalesce(cache_until,'-infinity'::timestamptz)<now() order by hour_utc limit 4`
+    const candidates=await db`select hour_utc from scanner.r2_registry where packed_at is not null and evicted_at is null and last_kick<now()-scanner.r2_hot_retention() and coalesce(cache_until,'-infinity'::timestamptz)<now() order by hour_utc limit 8`
     let evictedRows=0;const start=Date.now()
     for(const row of candidates){if(Date.now()-start>65000)break;evictedRows+=await restore(row.hour_utc.toISOString(),false,true)}
     await db`update scanner.r2_maintenance_health set last_success=now(),last_error=null,evicted_rows=evicted_rows+${evictedRows},successful_runs=successful_runs+1 where singleton`

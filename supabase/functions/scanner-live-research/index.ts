@@ -1,7 +1,7 @@
 // Research pilot only. No signals, bot changes, or live stakes.
 const base=Deno.env.get("SUPABASE_URL"),admin=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"),key=Deno.env.get("API_FOOTBALL_KEY");
 async function rpc(name:string,body:unknown){
- const res=await fetch(base+"/rest/v1/rpc/"+name,{method:"POST",headers:{apikey:admin!,Authorization:"Bearer "+admin,"Content-Type":"application/json"},body:JSON.stringify(body),signal:AbortSignal.timeout(10000)});
+ const res=await fetch(base+"/rest/v1/rpc/"+name,{method:"POST",headers:{apikey:admin!,Authorization:"Bearer "+admin,"Content-Type":"application/json"},body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
  if(!res.ok)throw Error("DB "+res.status);
  return await res.json();
 }
@@ -122,5 +122,5 @@ Deno.serve(async(req)=>{
    await new Promise(r=>setTimeout(r,1100));
   }
   return Response.json({attempted,saved});
- }catch{return new Response("Research worker error",{status:403});}
+ }catch(e){const m=e instanceof Error?e.name+" "+e.message:"";return new Response("Research worker error",{status:/DB 5|AbortError|TimeoutError/i.test(m)?503:403});}
 });
