@@ -703,6 +703,7 @@ const result=await response.json()
 if(!response.ok||result.code!=='saved'){
 if(result.code==='renew')throw Error('No se guardó. Pide otro código con /recuperar y elige una contraseña diferente.')
 if(result.code==='invalid')throw Error('Código incorrecto, usado o vencido. Revisa el último código o envía /recuperar de nuevo.')
+if(result.code==='uncertain')throw Error('No se confirmó si la contraseña se guardó. Primero intenta entrar con tu nueva contraseña; si no funciona, pide otro código con /recuperar.')
 throw Error('No se pudo verificar la solicitud. Inténtalo de nuevo.')
 }
 form.reset();form.hidden=true
@@ -910,6 +911,7 @@ await checkCapacity()
 const reason=(await response.json().catch(()=>({}))).code
 if(response.status===429)throw Error('Demasiados registros. Inténtalo más tarde.')
 if(reason==='weak')throw Error('Elige una contraseña más segura.')
+if(reason==='uncertain')throw Error('No se confirmó si la cuenta se creó. Antes de volver a intentar, prueba Entrar con ese correo.')
 if(response.status>=500)throw Error('Registro no disponible por el momento. Inténtalo más tarde.')
 throw Error('No se pudo crear la cuenta. Revisa el correo. Si ya tienes cuenta, pulsa Entrar o Crear o recuperar contraseña.')
 }
