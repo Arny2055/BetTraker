@@ -23,7 +23,7 @@ for (const rel of ['validation_policy', 'validation_snapshots', 'validation_outc
 }
 assert.ok(sql.includes('known_at < eval_start'), 'Must enforce known_at < eval_start in frozen baseline')
 assert.ok(sql.includes('greatest(min_prospective_sample, 50)'), 'Must never lower min_prospective_sample below 50')
-assert.ok(sql.includes('no_eligible_opportunities') && sql.includes('delivery_gap'), 'Must distinguish no_eligible_opportunities vs delivery_gap')
+assert.ok(sql.includes('no_events_observed_unverified_opportunities') && sql.includes('authorized_without_delivery_n') && sql.includes('orphan_deliveries_n') && sql.includes('delivery_gap'), 'Must check per-decision delivery coverage, orphans, and unverified opportunities')
 assert.ok(sql.includes('false as gates_enabled'), 'Must never auto-enable gates')
 
 console.log('validation-prospective-readiness: ok (row-based executable SQL contract, PASS/FAIL/NO_EVIDENCE E2E checklist verified)')

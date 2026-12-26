@@ -32,8 +32,8 @@ def main() -> None:
 
     q = (ROOT / "docs" / "validation-prospective-readiness.sql").read_text(encoding="utf-8").strip().rstrip(";")
     suite = (ROOT / "tests" / "validation-prospective-readiness.sql").read_text(encoding="utf-8")
-    if suite.count("__READINESS_SQL__") != 3:
-        sys.exit("Expected 3 __READINESS_SQL__ markers in tests/validation-prospective-readiness.sql")
+    if suite.count("__READINESS_SQL__") != 4:
+        sys.exit("Expected 4 __READINESS_SQL__ markers in tests/validation-prospective-readiness.sql")
     sql = suite.replace("__READINESS_SQL__", q)
 
     temp_db = f"ci_val_ready_{uuid.uuid4().hex[:8]}"
@@ -49,7 +49,7 @@ def main() -> None:
         if proc.returncode != 0:
             sys.stderr.write(proc.stderr + "\n" + proc.stdout + "\n")
             sys.exit(proc.returncode)
-        print(f"VALIDATION PROSPECTIVE READINESS SQL TEST OK (disposable DB {temp_db}: row-derived common_cohort, known_at<eval_start, no_eligible_opportunities vs delivery_gap, min>=50, gates=false)")
+        print(f"VALIDATION PROSPECTIVE READINESS SQL TEST OK (disposable DB {temp_db}: row-derived common_cohort, null-row safe, per-decision delivery_gap/multi-delivery/orphans, period filter, min>=50, gates=false)")
     finally:
         run_psql(dsn, f"drop database if exists {temp_db} with (force);")
 
