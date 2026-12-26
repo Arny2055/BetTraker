@@ -12,7 +12,7 @@ with params as (
   select
     now() as as_of,
     (now() - interval '14 days') as cohort_start,
-    now() as cohort_end,
+    (now() + interval '48 hours') as cohort_end,
     (now() - interval '15 days') as retention_cutoff,
     null::integer[] as eligible_lids
 ),
