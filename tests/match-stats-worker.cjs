@@ -124,6 +124,8 @@ async function run() {
   assert.equal(finishBody.p_error, null)
   assert.equal(finishBody.p_items.length, 1)
   assert.equal(finishBody.p_items[0].fid, 101)
+  assert.deepEqual(finishBody.p_missing_fids, [103])
+  assert.deepEqual(finishBody.p_no_coverage_fids, [102])
 
   // 4. Rate limit (429) marks error='rate_limited' and breaks immediately (1 attempt, not 3).
   let rateFinish = null
@@ -149,6 +151,8 @@ async function run() {
   assert.equal(apiCalls, 1, '429 must stop loop immediately')
   assert.equal(rateFinish.p_error, 'rate_limited')
   assert.equal(rateFinish.p_remaining, 0)
+  assert.equal(rateFinish.p_missing_fids, null)
+  assert.equal(rateFinish.p_no_coverage_fids, null)
 
   // 5. Half-time empty response records no_coverage=1 without error.
   let halfClaimed = false
@@ -173,6 +177,8 @@ async function run() {
   })
   assert.deepEqual(await (await hHalf(req())).json(), { attempted: 1, saved: 0, missing: 0, no_coverage: 1 })
   assert.equal(halfFinish.p_error, null)
+  assert.equal(halfFinish.p_missing_fids, null)
+  assert.deepEqual(halfFinish.p_no_coverage_fids, [301])
 
   // 6. State-machine invariants: recovery resets failures, error preserves payload, failures>=3 halts auto-retry, FT freezes final=true.
   const kick = '2026-12-26T14:00:00Z'
