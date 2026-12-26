@@ -1,6 +1,7 @@
 import {createClient} from "npm:@supabase/supabase-js@2"
 const base=Deno.env.get('SUPABASE_URL')!
-const db=createClient(base,Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,{auth:{persistSession:false,autoRefreshToken:false}})
+const timedFetch:typeof fetch=(input,init)=>fetch(input,{...init,signal:init?.signal??AbortSignal.timeout(15000)})
+const db=createClient(base,Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,{auth:{persistSession:false,autoRefreshToken:false},global:{fetch:timedFetch}})
 const allowedOrigins=new Set(['https://betagspro.com','https://www.betagspro.com','https://arny2055.github.io'])
 const corsHeaders=(reqOrigin:string)=>({'Access-Control-Allow-Origin':allowedOrigins.has(reqOrigin)?reqOrigin:'https://betagspro.com','Access-Control-Allow-Headers':'apikey, content-type','Access-Control-Allow-Methods':'POST, OPTIONS','Cache-Control':'no-store','Vary':'Origin'})
 const reply=(status:number,code:string,reqOrigin='')=>Response.json({code},{headers:corsHeaders(reqOrigin),status})
@@ -30,5 +31,5 @@ Deno.serve(async req=>{
  if(error)return reply(503,'failed',reqOrigin)
  if(!data)return reply(429,'limit',reqOrigin)
  return await register(email,password,reqOrigin)
- }catch{return reply(400,'invalid',reqOrigin)}
+ }catch(e){return reply(e instanceof Error&&(e.name==='TimeoutError'||e.name==='AbortError')?503:400,e instanceof Error&&(e.name==='TimeoutError'||e.name==='AbortError')?'failed':'invalid',reqOrigin)}
 })

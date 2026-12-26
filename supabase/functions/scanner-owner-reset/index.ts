@@ -1,5 +1,6 @@
 import {createClient} from "npm:@supabase/supabase-js@2"
-const db=createClient(Deno.env.get('SUPABASE_URL')!,Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,{auth:{persistSession:false,autoRefreshToken:false}})
+const timedFetch:typeof fetch=(input,init)=>fetch(input,{...init,signal:init?.signal??AbortSignal.timeout(15000)})
+const db=createClient(Deno.env.get('SUPABASE_URL')!,Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,{auth:{persistSession:false,autoRefreshToken:false},global:{fetch:timedFetch}})
 const allowedOrigins=new Set(['https://betagspro.com','https://www.betagspro.com','https://arny2055.github.io'])
 const corsHeaders=(reqOrigin:string)=>({'Access-Control-Allow-Origin':allowedOrigins.has(reqOrigin)?reqOrigin:'https://betagspro.com','Access-Control-Allow-Headers':'apikey, content-type','Access-Control-Allow-Methods':'POST, OPTIONS','Cache-Control':'no-store','Vary':'Origin'})
 const reply=(status:number,code:string,reqOrigin='')=>Response.json({code},{status,headers:corsHeaders(reqOrigin)})
@@ -20,5 +21,5 @@ Deno.serve(async req=>{
  const updated=await db.auth.admin.updateUserById(id,{password})
  if(updated.error||updated.data.user?.id!==id)return reply(400,'renew',reqOrigin)
  return reply(200,'saved',reqOrigin)
- }catch{return reply(400,'invalid',reqOrigin)}
+ }catch(e){return reply(e instanceof Error&&(e.name==='TimeoutError'||e.name==='AbortError')?503:400,e instanceof Error&&(e.name==='TimeoutError'||e.name==='AbortError')?'retry':'invalid',reqOrigin)}
 })
