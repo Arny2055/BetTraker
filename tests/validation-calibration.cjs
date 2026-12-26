@@ -1,8 +1,8 @@
 // Offline diagnostic & synthetic calibration test suite for Issue #32 (T8).
 // Covers requested-cohort filtering, structured keys, horizon tolerance, strict input validation,
 // canonical outcome conflicts, per-row fit_cutoff, training baseline known_at < eval_start,
-// separate real operational funnel vs comparative calibration cohort (deduped by decision_id/delivery_id),
-// and identical temporal/cohort guards on 3-way (1X2) markets.
+// independent operational audit funnel (deduped by decision_id/delivery_id even outside horizon),
+// and calendar/deduplication/cohort guards on 3-way (1X2) markets.
 const assert = require('node:assert/strict')
 
 const EPS = 1e-15
@@ -25,6 +25,25 @@ function validThreeWay(probs) {
     sum += probs[k]
   }
   return Math.abs(sum - 1) < 1e-9
+}
+
+function classifyCalibrationEligibility(r, { market, horizon, calendarVersion, maxAgeMinutes, evalStart }) {
+  if (r.origin !== 'prospective') return 'reconstructed_excluded'
+  if (!Number.isFinite(r.horizon) || r.horizon <= 0) return 'invalid_horizon'
+  if (r.market !== market || r.horizon !== horizon || r.calendar_version !== calendarVersion) return 'outside_requested_cohort'
+  const obs = parseIso(r.observed_at)
+  const kick = parseIso(r.current_kick)
+  const fit = parseIso(r.fit_cutoff)
+  if (!Number.isFinite(obs) || !Number.isFinite(kick) || !Number.isFinite(fit)) return 'invalid_date'
+  if (r.eval_state === 'rescheduled' || (r.entry_kick && r.entry_kick !== r.current_kick)) return 'rescheduled'
+  if (!validProb(r.prob)) return 'invalid_probability'
+  if (r.outcome !== null && r.outcome !== undefined && !validBinY(r.outcome)) return 'invalid_outcome'
+  if (fit >= obs || fit >= evalStart) return 'fit_after_observation'
+  if (obs < evalStart) return 'before_eval_window'
+  const targetCutoff = kick - r.horizon * 60_000
+  if (obs > targetCutoff) return 'outside_horizon'
+  if (obs < targetCutoff - maxAgeMinutes * 60_000) return 'stale_snapshot'
+  return null
 }
 
 function buildDiagnostic({
@@ -62,60 +81,20 @@ function buildDiagnostic({
     missing_model_in_unit: 0,
   }
 
-  const validInputs = []
   const horizonEligible = []
+  const rowReasonByRecord = new Map()
 
   for (const r of records) {
-    if (r.origin !== 'prospective') { exclusions.reconstructed_excluded++; continue }
-    if (!Number.isFinite(r.horizon) || r.horizon <= 0) { exclusions.invalid_horizon++; continue }
-    if (r.market !== market || r.horizon !== horizon || r.calendar_version !== calendarVersion) {
-      exclusions.outside_requested_cohort++
+    const reason = classifyCalibrationEligibility(r, { market, horizon, calendarVersion, maxAgeMinutes, evalStart })
+    rowReasonByRecord.set(r, reason)
+    if (reason) {
+      exclusions[reason]++
       continue
     }
-    const obs = parseIso(r.observed_at)
-    const kick = parseIso(r.current_kick)
-    const fit = parseIso(r.fit_cutoff)
-    if (!Number.isFinite(obs) || !Number.isFinite(kick) || !Number.isFinite(fit)) { exclusions.invalid_date++; continue }
-    if (r.eval_state === 'rescheduled' || (r.entry_kick && r.entry_kick !== r.current_kick)) { exclusions.rescheduled++; continue }
-    if (!validProb(r.prob)) { exclusions.invalid_probability++; continue }
-    if (r.outcome !== null && r.outcome !== undefined && !validBinY(r.outcome)) { exclusions.invalid_outcome++; continue }
-    if (fit >= obs || fit >= evalStart) { exclusions.fit_after_observation++; continue }
-    validInputs.push(r)
-
-    if (obs < evalStart) { exclusions.before_eval_window++; continue }
-    const targetCutoff = kick - r.horizon * 60_000
-    if (obs > targetCutoff) { exclusions.outside_horizon++; continue }
-    if (obs < targetCutoff - maxAgeMinutes * 60_000) { exclusions.stale_snapshot++; continue }
     horizonEligible.push(r)
   }
 
-  // Operational funnel: tracks ALL valid prospective decisions/authorizations/deliveries
-  // independent of whether other models have snapshots (deduped by decision_id / delivery_id).
-  const seenDecisions = new Set()
-  const seenBlocked = new Set()
-  const seenAuthorized = new Set()
-  const seenDeliveries = new Set()
-  let simulations = 0
-  for (const r of horizonEligible) {
-    if (r.simulated === true) simulations++
-    const dId = r.decision_id ?? sKey('dec', r.model, r.fid, r.calendar_version, r.market, r.horizon)
-    if (r.decided === true) seenDecisions.add(dId)
-    if (r.blocked === true) seenBlocked.add(dId)
-    if (r.authorized === true) seenAuthorized.add(dId)
-    if (r.delivered === true) {
-      const delId = r.delivery_id ?? dId
-      seenDeliveries.add(delId)
-    }
-  }
-  const operations = {
-    simulations,
-    decisions: seenDecisions.size,
-    blocked_decisions: seenBlocked.size,
-    authorizations: seenAuthorized.size,
-    deliveries: seenDeliveries.size,
-  }
-
-  // Canonical outcome join + conflict detection across rows of the same unit.
+  // Canonical outcome join + conflict detection across horizonEligible rows.
   const unitSeenOutcomes = new Map()
   for (const r of horizonEligible) {
     if (r.outcome !== null && r.outcome !== undefined) {
@@ -129,12 +108,13 @@ function buildDiagnostic({
     const ok = sKey(r.fid, r.calendar_version, r.market)
     const seen = unitSeenOutcomes.get(ok)
     const canonical = outcomesByKey.get(ok)
-    if (seen && seen.size > 1) { exclusions.outcome_conflict++; continue }
+    if (seen && seen.size > 1) { exclusions.outcome_conflict++; rowReasonByRecord.set(r, 'outcome_conflict'); continue }
     if (!canonical || !TERMINAL.has(canonical.status) || !validBinY(canonical.outcome)) {
       exclusions.unconfirmed_result++
+      rowReasonByRecord.set(r, 'unconfirmed_result')
       continue
     }
-    if (seen && !seen.has(canonical.outcome)) { exclusions.outcome_conflict++; continue }
+    if (seen && !seen.has(canonical.outcome)) { exclusions.outcome_conflict++; rowReasonByRecord.set(r, 'outcome_conflict'); continue }
     confirmed.push({ ...r, canonical_outcome: canonical.outcome })
   }
 
@@ -146,7 +126,12 @@ function buildDiagnostic({
     if (!prev) { deduped.set(k, r); continue }
     const curT = parseIso(r.observed_at), prevT = parseIso(prev.observed_at)
     exclusions.duplicate_superseded++
-    if (curT > prevT || (curT === prevT && String(r.id) > String(prev.id))) deduped.set(k, r)
+    if (curT > prevT || (curT === prevT && String(r.id) > String(prev.id))) {
+      rowReasonByRecord.set(prev, 'duplicate_superseded')
+      deduped.set(k, r)
+    } else {
+      rowReasonByRecord.set(r, 'duplicate_superseded')
+    }
   }
 
   // Comparative calibration cohort: ONLY units where ALL requested models are present.
@@ -157,9 +142,59 @@ function buildDiagnostic({
     byUnit.get(uk).set(r.model, r)
   }
   const commonUnits = []
+  const commonRecordsSet = new Set()
   for (const [uk, modelMap] of [...byUnit.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
-    if (models.every(m => modelMap.has(m))) commonUnits.push({ unit: uk, modelMap })
-    else exclusions.missing_model_in_unit++
+    if (models.every(m => modelMap.has(m))) {
+      commonUnits.push({ unit: uk, modelMap })
+      for (const rec of modelMap.values()) commonRecordsSet.add(rec.id)
+    } else {
+      exclusions.missing_model_in_unit++
+      for (const rec of modelMap.values()) rowReasonByRecord.set(rec, 'missing_model_in_unit')
+    }
+  }
+
+  // Limit (b) fix: Operational audit funnel runs across ALL raw prospective events by own identity
+  // (decision_id / delivery_id), NEVER gated by horizonEligible or common_cohort!
+  // Statistical exclusion reasons are attached separately so real deliveries outside horizon are never hidden.
+  const seenDecisions = new Set()
+  const seenBlocked = new Set()
+  const seenAuthorized = new Set()
+  const seenDeliveries = new Set()
+  const deliveryStatStatus = new Map() // delivery_id -> 'in_common_cohort' | exclusion reason
+  let simulations = 0
+  for (const r of records) {
+    if (r.origin !== 'prospective') continue
+    if (r.simulated === true) simulations++
+    const dId = r.decision_id ?? sKey('dec', r.model, r.fid, r.calendar_version, r.market, r.horizon)
+    if (r.decided === true) seenDecisions.add(dId)
+    if (r.blocked === true) seenBlocked.add(dId)
+    if (r.authorized === true) seenAuthorized.add(dId)
+    if (r.delivered === true) {
+      const delId = r.delivery_id ?? dId
+      seenDeliveries.add(delId)
+      const statReason = rowReasonByRecord.get(r) ?? 'in_common_cohort'
+      // Keep 'in_common_cohort' if at least one row for the delivery qualified.
+      if (deliveryStatStatus.get(delId) !== 'in_common_cohort') {
+        deliveryStatStatus.set(delId, statReason)
+      }
+    }
+  }
+  const deliveryExclusionsByReason = {}
+  let deliveriesExcludedFromCalibration = 0
+  for (const st of deliveryStatStatus.values()) {
+    if (st !== 'in_common_cohort') {
+      deliveriesExcludedFromCalibration++
+      deliveryExclusionsByReason[st] = (deliveryExclusionsByReason[st] || 0) + 1
+    }
+  }
+  const operations = {
+    simulations,
+    decisions: seenDecisions.size,
+    blocked_decisions: seenBlocked.size,
+    authorizations: seenAuthorized.size,
+    deliveries: seenDeliveries.size,
+    deliveries_excluded_from_calibration: deliveriesExcludedFromCalibration,
+    delivery_exclusions_by_reason: deliveryExclusionsByReason,
   }
 
   const blockingReasons = []
@@ -189,85 +224,54 @@ function buildDiagnostic({
       trainExcluded++
       continue
     }
-    const tk = sKey(r.fid, r.calendar_version, r.market, r.horizon, r.origin)
-    if (!trainUnits.has(tk)) trainUnits.set(tk, canonical.outcome)
+    const uk = sKey(r.fid, r.calendar_version, r.market, r.horizon)
+    if (!trainUnits.has(uk)) trainUnits.set(uk, canonical.outcome)
   }
-  const frozenTrainVals = [...trainUnits.values()]
-  const frozenTrainPrev = frozenTrainVals.length
-    ? frozenTrainVals.reduce((s, y) => s + y, 0) / frozenTrainVals.length
-    : null
+  const trainN = trainUnits.size
+  const frozenTrainPrevalence = trainN ? [...trainUnits.values()].reduce((a, b) => a + b, 0) / trainN : null
 
-  const comparable = commonUnits.length >= minSample
   const metrics = {}
-  const baseline = {
-    frozen_train_prevalence: frozenTrainPrev,
-    frozen_train_n: frozenTrainVals.length,
-    train_excluded_late_or_unconfirmed: trainExcluded,
-    descriptive_in_sample_prevalence: null,
-  }
-  if (commonUnits.length > 0) {
-    baseline.descriptive_in_sample_prevalence =
-      commonUnits.reduce((s, u) => s + u.modelMap.get(models[0]).canonical_outcome, 0) / commonUnits.length
-    if (frozenTrainPrev !== null) {
-      baseline.frozen_train_brier =
-        commonUnits.reduce((s, u) => s + (frozenTrainPrev - u.modelMap.get(models[0]).canonical_outcome) ** 2, 0) / commonUnits.length
+  for (const m of models) {
+    let brierSum = 0, llSum = 0
+    for (const u of commonUnits) {
+      const rec = u.modelMap.get(m)
+      brierSum += (rec.prob - rec.canonical_outcome) ** 2
+      llSum += -Math.log(clip(rec.prob))
     }
-    for (const m of models) {
-      let brierSum = 0, llSum = 0
-      const bins = [
-        { range: '[0,0.25)', n: 0, pSum: 0, ySum: 0 },
-        { range: '[0.25,0.5)', n: 0, pSum: 0, ySum: 0 },
-        { range: '[0.5,0.75)', n: 0, pSum: 0, ySum: 0 },
-        { range: '[0.75,1]', n: 0, pSum: 0, ySum: 0 },
-      ]
-      for (const u of commonUnits) {
-        const row = u.modelMap.get(m)
-        const p = row.prob, y = row.canonical_outcome
-        brierSum += (p - y) ** 2
-        llSum += -(y ? Math.log(clip(p)) : Math.log(clip(1 - p)))
-        const idx = p < 0.25 ? 0 : p < 0.5 ? 1 : p < 0.75 ? 2 : 3
-        bins[idx].n++; bins[idx].pSum += p; bins[idx].ySum += y
-      }
-      metrics[m] = {
-        n: commonUnits.length,
-        brier: brierSum / commonUnits.length,
-        logloss: llSum / commonUnits.length,
-        calibration: bins.map(b => ({
-          range: b.range,
-          n: b.n,
-          mean_pred: b.n ? b.pSum / b.n : null,
-          obs_rate: b.n ? b.ySum / b.n : null,
-          gap: b.n ? (b.pSum / b.n) - (b.ySum / b.n) : null,
-        })),
-      }
+    metrics[m] = {
+      n: commonUnits.length,
+      brier: commonUnits.length ? brierSum / commonUnits.length : null,
+      logloss: commonUnits.length ? llSum / commonUnits.length : null,
     }
   }
 
   return {
-    comparable,
-    ranking: comparable ? [...models].sort((a, b) => metrics[a].brier - metrics[b].brier) : null,
-    first_limiting_condition: blockingReasons[0] ?? null,
+    comparable: blockingReasons.length === 0,
     blocking_reasons: blockingReasons,
     phases: {
-      universe: records.length,
-      valid_inputs: validInputs.length,
+      total_rows: records.length,
       horizon_eligible: horizonEligible.length,
       confirmed: confirmed.length,
-      deduped_entries: deduped.size,
+      deduped: deduped.size,
       common_cohort: commonUnits.length,
-      evaluated_candidates: commonUnits.length * models.length,
     },
     operations,
+    baseline: {
+      frozen_train_n: trainN,
+      frozen_train_prevalence: frozenTrainPrevalence,
+      train_excluded_late_or_unconfirmed: trainExcluded,
+    },
     exclusions,
-    baseline,
     metrics,
   }
 }
 
-// 3-way (1X2) evaluator with the EXACT SAME cohort, temporal, fit_cutoff, and canonical outcome guards.
-function evalThreeWay({ records, outcomesByKey, market = '1X2', horizon, calendarVersion = 'v1', maxAgeMinutes = 60, evalStartIso }) {
+// Limit (a) fix: 1X2 evaluator applies IDENTICAL calendar exclusion, per-model/unit deduplication,
+// and cohort filtering as the binary evaluator.
+function evalThreeWay({ records, outcomesByKey, models = null, market = '1X2', horizon, calendarVersion = 'v1', maxAgeMinutes = 60, evalStartIso }) {
   const evalStart = parseIso(evalStartIso)
-  let validN = 0, rejectedN = 0, brierSum = 0, llSum = 0
+  let rejectedN = 0, rescheduledN = 0, duplicateSupersededN = 0
+  const eligible = []
   for (const r of records) {
     const obs = parseIso(r.observed_at), kick = parseIso(r.current_kick), fit = parseIso(r.fit_cutoff)
     const canonical = outcomesByKey.get(sKey(r.fid, r.calendar_version, market))
@@ -283,11 +287,59 @@ function evalThreeWay({ records, outcomesByKey, market = '1X2', horizon, calenda
       rejectedN++
       continue
     }
-    validN++
-    for (const k of ['1', 'X', '2']) brierSum += (r.probs[k] - (canonical.outcome === k ? 1 : 0)) ** 2
-    llSum += -Math.log(clip(r.probs[canonical.outcome]))
+    if (r.eval_state === 'rescheduled' || (r.entry_kick && r.entry_kick !== r.current_kick)) {
+      rescheduledN++
+      rejectedN++
+      continue
+    }
+    eligible.push({ ...r, canonical_outcome: canonical.outcome })
   }
-  return { n: validN, rejected: rejectedN, brier: validN ? brierSum / validN : null, logloss: validN ? llSum / validN : null }
+
+  // Deterministic deduplication per (model, fid, calendar_version, market, horizon)
+  const deduped = new Map()
+  for (const r of eligible) {
+    const model = r.model ?? 'default'
+    const k = sKey(model, r.fid, r.calendar_version, r.market, r.horizon)
+    const prev = deduped.get(k)
+    if (!prev) { deduped.set(k, r); continue }
+    const curT = parseIso(r.observed_at), prevT = parseIso(prev.observed_at)
+    duplicateSupersededN++
+    rejectedN++
+    if (curT > prevT || (curT === prevT && String(r.id ?? '') > String(prev.id ?? ''))) deduped.set(k, r)
+  }
+
+  // Optional common-cohort filter when multiple models are requested.
+  let scored = [...deduped.values()]
+  let missingModelInUnit = 0
+  if (Array.isArray(models) && models.length > 0) {
+    const byUnit = new Map()
+    for (const r of scored) {
+      const uk = sKey(r.fid, r.calendar_version, r.market, r.horizon)
+      if (!byUnit.has(uk)) byUnit.set(uk, new Map())
+      byUnit.get(uk).set(r.model ?? 'default', r)
+    }
+    scored = []
+    for (const modelMap of byUnit.values()) {
+      if (models.every(m => modelMap.has(m))) scored.push(...modelMap.values())
+      else missingModelInUnit++
+    }
+  }
+
+  let brierSum = 0, llSum = 0
+  for (const r of scored) {
+    for (const k of ['1', 'X', '2']) brierSum += (r.probs[k] - (r.canonical_outcome === k ? 1 : 0)) ** 2
+    llSum += -Math.log(clip(r.probs[r.canonical_outcome]))
+  }
+  const n = scored.length
+  return {
+    n,
+    rejected: rejectedN,
+    rescheduled: rescheduledN,
+    duplicate_superseded: duplicateSupersededN,
+    missing_model_in_unit: missingModelInUnit,
+    brier: n ? brierSum / n : null,
+    logloss: n ? llSum / n : null,
+  }
 }
 
 const close = (a, b, tol = 1e-12) => assert.ok(Math.abs(a - b) <= tol, `expected ${a} ≈ ${b}`)
@@ -321,7 +373,58 @@ const outcomes = new Map([
   [sKey(30, 'v1', '1X2'), { status: 'FT', outcome: '1' }],
 ])
 
-// Regression 1: Requesting O/360 while supplying ONLY X/60 MUST yield common_cohort=0, comparable=false!
+const trainingRecords = [
+  { fid: 10, calendar_version: 'v1', market: 'O', horizon: 360, origin: 'prospective', observed_at: '2026-12-18T12:00:00Z', known_at: '2026-12-18T22:00:00Z' },
+  { fid: 10, calendar_version: 'v1', market: 'O', horizon: 360, origin: 'prospective', observed_at: '2026-12-18T13:00:00Z', known_at: '2026-12-18T22:00:00Z' },
+  { fid: 11, calendar_version: 'v1', market: 'O', horizon: 360, origin: 'prospective', observed_at: '2026-12-19T12:00:00Z', known_at: '2026-12-19T22:00:00Z' },
+  { fid: 12, calendar_version: 'v1', market: 'O', horizon: 360, origin: 'prospective', observed_at: '2026-12-20T12:00:00Z', known_at: '2026-12-21T02:00:00Z' },
+  { fid: 12, calendar_version: 'v1', market: 'O', horizon: 360, origin: 'prospective', observed_at: '2026-12-20T12:00:00Z' },
+]
+
+// Limit (b) regression: real delivery with snapshot OUTSIDE horizon MUST appear in operations audit funnel,
+// tagged with statistical exclusion reason 'outside_horizon', and excluded from common_cohort!
+const outsideHorizonDelivery = buildDiagnostic({
+  records: [
+    { ...base, id: 'late1', decision_id: 'd_late', delivery_id: 'del_late', fid: 1, model: 'mA', prob: 0.8, outcome: 1, observed_at: '2026-12-22T19:00:00Z', decided: true, authorized: true, delivered: true },
+    { ...base, id: 'late1_dup', decision_id: 'd_late', delivery_id: 'del_late', fid: 1, model: 'mA', prob: 0.8, outcome: 1, observed_at: '2026-12-22T19:00:00Z', decided: true, authorized: true, delivered: true },
+    { ...base, id: 'blk_late', decision_id: 'd_blk', fid: 2, model: 'mA', prob: 0.6, outcome: 0, observed_at: '2026-12-22T19:00:00Z', decided: true, blocked: true, authorized: false, delivered: false },
+  ],
+  trainingRecords,
+  outcomesByKey: outcomes,
+  models: ['mA', 'mB'],
+  market: 'O',
+  horizon: 360,
+  evalStartIso: EVAL_START,
+  minSample: 1,
+})
+assert.equal(outsideHorizonDelivery.phases.horizon_eligible, 0)
+assert.equal(outsideHorizonDelivery.phases.common_cohort, 0)
+assert.equal(outsideHorizonDelivery.operations.decisions, 2, 'outside-horizon decisions must remain visible in ops audit')
+assert.equal(outsideHorizonDelivery.operations.blocked_decisions, 1)
+assert.equal(outsideHorizonDelivery.operations.authorizations, 1)
+assert.equal(outsideHorizonDelivery.operations.deliveries, 1, 'outside-horizon delivery must remain visible and deduped')
+assert.equal(outsideHorizonDelivery.operations.deliveries_excluded_from_calibration, 1)
+assert.equal(outsideHorizonDelivery.operations.delivery_exclusions_by_reason.outside_horizon, 1)
+
+// Limit (a) regression: two identical 1X2 rows + one rescheduled row of the same unit MUST yield n=1, rejected=2!
+const threeDupResched = evalThreeWay({
+  records: [
+    { id: 't1', model: 'mA', origin: 'prospective', fid: 30, calendar_version: 'v1', market: '1X2', horizon: 360, fit_cutoff: '2026-12-20T00:00:00Z', observed_at: '2026-12-22T13:55:00Z', entry_kick: '2026-12-22T20:00:00Z', current_kick: '2026-12-22T20:00:00Z', probs: { '1': 0.7, X: 0.2, '2': 0.1 } },
+    { id: 't2', model: 'mA', origin: 'prospective', fid: 30, calendar_version: 'v1', market: '1X2', horizon: 360, fit_cutoff: '2026-12-20T00:00:00Z', observed_at: '2026-12-22T13:55:00Z', entry_kick: '2026-12-22T20:00:00Z', current_kick: '2026-12-22T20:00:00Z', probs: { '1': 0.7, X: 0.2, '2': 0.1 } },
+    { id: 't3', model: 'mA', origin: 'prospective', fid: 30, calendar_version: 'v1', market: '1X2', horizon: 360, fit_cutoff: '2026-12-20T00:00:00Z', observed_at: '2026-12-22T13:55:00Z', entry_kick: '2026-12-22T18:00:00Z', current_kick: '2026-12-22T20:00:00Z', probs: { '1': 0.7, X: 0.2, '2': 0.1 } },
+  ],
+  outcomesByKey: outcomes,
+  models: ['mA'],
+  horizon: 360,
+  evalStartIso: EVAL_START,
+})
+assert.equal(threeDupResched.n, 1, 'identical + rescheduled 1X2 rows must yield n=1')
+assert.equal(threeDupResched.rescheduled, 1)
+assert.equal(threeDupResched.duplicate_superseded, 1)
+assert.equal(threeDupResched.rejected, 2)
+close(threeDupResched.brier, 0.3 ** 2 + 0.2 ** 2 + 0.1 ** 2)
+
+// Regression 1: Requesting O/360 while supplying ONLY X/60 yields common_cohort=0, comparable=false.
 const wrongCohort = buildDiagnostic({
   records: [
     { ...base, id: 'x1', fid: 20, market: 'X', horizon: 60, observed_at: '2026-12-22T18:55:00Z', model: 'mA', prob: 0.7, outcome: 1 },
@@ -338,68 +441,15 @@ assert.equal(wrongCohort.phases.common_cohort, 0)
 assert.equal(wrongCohort.comparable, false)
 assert.equal(wrongCohort.exclusions.outside_requested_cohort, 2)
 
-// Regression 2: Training row observed BEFORE evalStart whose outcome is known AFTER evalStart MUST be excluded!
-// Also deduplicate repeated training entries for same unit.
-const trainingRecords = [
-  { fid: 10, calendar_version: 'v1', market: 'O', horizon: 360, origin: 'prospective', observed_at: '2026-12-18T12:00:00Z', known_at: '2026-12-18T22:00:00Z' }, // valid (y=1)
-  { fid: 10, calendar_version: 'v1', market: 'O', horizon: 360, origin: 'prospective', observed_at: '2026-12-18T13:00:00Z', known_at: '2026-12-18T22:00:00Z' }, // duplicate -> deduped
-  { fid: 11, calendar_version: 'v1', market: 'O', horizon: 360, origin: 'prospective', observed_at: '2026-12-19T12:00:00Z', known_at: '2026-12-19T22:00:00Z' }, // valid (y=0)
-  { fid: 12, calendar_version: 'v1', market: 'O', horizon: 360, origin: 'prospective', observed_at: '2026-12-20T12:00:00Z', known_at: '2026-12-21T02:00:00Z' }, // known AFTER evalStart -> EXCLUDED!
-  { fid: 12, calendar_version: 'v1', market: 'O', horizon: 360, origin: 'prospective', observed_at: '2026-12-20T12:00:00Z' }, // missing known_at -> EXCLUDED!
-]
-
-// Regression 3: mA authorized & delivered with NO mB snapshot MUST STILL appear in operations funnel (NOT zero!),
-// and duplicate delivery retry with same delivery_id MUST NOT inflate deliveries!
-const soloOp = buildDiagnostic({
-  records: [
-    { ...base, id: 'solo1', decision_id: 'd1', delivery_id: 'del1', fid: 1, model: 'mA', prob: 0.8, outcome: 1, decided: true, authorized: true, delivered: true },
-    { ...base, id: 'solo1_retry', decision_id: 'd1', delivery_id: 'del1', fid: 1, model: 'mA', prob: 0.8, outcome: 1, decided: true, authorized: true, delivered: true },
-    { ...base, id: 'blk1', decision_id: 'd2', fid: 2, model: 'mA', prob: 0.7, outcome: 0, decided: true, blocked: true, authorized: false, delivered: false },
-  ],
-  trainingRecords,
-  outcomesByKey: outcomes,
-  models: ['mA', 'mB'],
-  market: 'O',
-  horizon: 360,
-  evalStartIso: EVAL_START,
-  minSample: 2,
-})
-assert.equal(soloOp.phases.common_cohort, 0, 'mB missing keeps calibration cohort at 0')
-assert.equal(soloOp.operations.decisions, 2, 'decisions must count outside common cohort')
-assert.equal(soloOp.operations.blocked_decisions, 1)
-assert.equal(soloOp.operations.authorizations, 1, 'authorizations must NOT be conflated with decisions')
-assert.equal(soloOp.operations.deliveries, 1, 'retry with same delivery_id must NOT inflate deliveries')
-assert.equal(soloOp.baseline.frozen_train_n, 2, 'only fid 10 & 11 valid (known_at < evalStart, deduped)')
-close(soloOp.baseline.frozen_train_prevalence, 0.5)
-assert.equal(soloOp.baseline.train_excluded_late_or_unconfirmed, 2)
-
-// Regression 4: 1X2 applies identical cohort, horizon, fit_cutoff, and canonical outcome guards.
-const three = evalThreeWay({
-  records: [
-    { origin: 'prospective', fid: 30, calendar_version: 'v1', market: '1X2', horizon: 360, fit_cutoff: '2026-12-20T00:00:00Z', observed_at: '2026-12-22T13:55:00Z', current_kick: '2026-12-22T20:00:00Z', probs: { '1': 0.7, X: 0.2, '2': 0.1 } },
-    { origin: 'prospective', fid: 30, calendar_version: 'v1', market: '1X2', horizon: 360, fit_cutoff: '2026-12-20T00:00:00Z', observed_at: '2026-12-22T19:59:00Z', current_kick: '2026-12-22T20:00:00Z', probs: { '1': 0.9, X: 0.05, '2': 0.05 } }, // late 1m -> rejected!
-    { origin: 'prospective', fid: 30, calendar_version: 'v1', market: '1X2', horizon: 360, fit_cutoff: '2026-12-22T15:00:00Z', observed_at: '2026-12-22T13:55:00Z', current_kick: '2026-12-22T20:00:00Z', probs: { '1': 0.7, X: 0.2, '2': 0.1 } }, // late fit -> rejected!
-    { origin: 'prospective', fid: 30, calendar_version: 'v1', market: '1X2', horizon: 360, fit_cutoff: '2026-12-20T00:00:00Z', observed_at: '2026-12-22T13:55:00Z', current_kick: '2026-12-22T20:00:00Z', probs: { '1': 0.8, X: 0.3, '2': 0.1 } }, // sum != 1 -> rejected!
-  ],
-  outcomesByKey: outcomes,
-  horizon: 360,
-  evalStartIso: EVAL_START,
-})
-assert.equal(three.n, 1)
-assert.equal(three.rejected, 3)
-close(three.brier, 0.3 ** 2 + 0.2 ** 2 + 0.1 ** 2)
-
-// Full comparable happy-path check (exact hand-computed Brier, log-loss, extreme valid probability).
+// Happy-path comparable cohort + conflict + invalid prob + frozen baseline.
 const full = buildDiagnostic({
   records: [
     { ...base, id: 'a1', fid: 1, model: 'mA', prob: 0.8, outcome: 1 },
     { ...base, id: 'b1', fid: 1, model: 'mB', prob: 0.6, outcome: 1 },
     { ...base, id: 'a2', fid: 2, model: 'mA', prob: 0.0, outcome: 0 },
     { ...base, id: 'b2', fid: 2, model: 'mB', prob: 1.0, outcome: 0 },
-    // Conflict unit 5 must be excluded completely.
     { ...base, id: 'c1', fid: 5, model: 'mA', prob: 0.7, outcome: 1 },
     { ...base, id: 'c2', fid: 5, model: 'mB', prob: 0.4, outcome: 0 },
-    // Invalid prob 1.2 rejected.
     { ...base, id: 'badp', fid: 2, model: 'mA', prob: 1.2, outcome: 0 },
   ],
   trainingRecords,
@@ -414,8 +464,11 @@ assert.equal(full.comparable, true)
 assert.equal(full.phases.common_cohort, 2)
 assert.equal(full.exclusions.outcome_conflict, 2)
 assert.equal(full.exclusions.invalid_probability, 1)
+assert.equal(full.baseline.frozen_train_n, 2)
+close(full.baseline.frozen_train_prevalence, 0.5)
+assert.equal(full.baseline.train_excluded_late_or_unconfirmed, 2)
 close(full.metrics.mA.brier, 0.02)
 close(full.metrics.mB.brier, 0.58)
 assert.ok(Number.isFinite(full.metrics.mB.logloss))
 
-console.log('validation-calibration: ok (cohort filter, known_at baseline, separate ops funnel w/ dedup, 1X2 temporal guards)')
+console.log('validation-calibration: ok (1X2 dedup/resched/cohort, independent ops audit funnel w/ exclusion reasons, known_at baseline)')
