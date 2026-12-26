@@ -85,7 +85,9 @@ jobs:
       - name: Run schedule-windows SQL against synthetic fixtures
         env:
           TEST_DATABASE_URL: postgresql://postgres:test@127.0.0.1:5432/postgres
-        run: python3 scripts/test-schedule-windows-sql.py
+        run: |
+          python3 scripts/test-schedule-windows-sql.py
+          python3 scripts/test-schedule-windows-expected-sql.py
   deno-check:
     runs-on: ubuntu-latest
     steps:
@@ -114,12 +116,24 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install psql client
         run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
-      - name: Verify replay isolation guards and baseline comparator
-        run: python3 scripts/test-isolated-replay.py --self-test
-      - name: Run isolated PG17 seeded replay against versioned failure baseline
+      - name: Verify replay isolation guards, inventory comparator, and behavioral runner
+        run: |
+          python3 scripts/test-isolated-replay.py --self-test
+          python3 scripts/test-pg17-behavioral.py --self-test
+      - name: Run isolated PG17 seeded replay against versioned failure + inventory baseline
         env:
           TEST_DATABASE_URL: postgresql://postgres:test@127.0.0.1:5432/postgres
         run: python3 scripts/test-isolated-replay.py --seeded --check-baseline tests/isolated-replay-baseline.json
+      - name: Verify non-empty database is rejected on real PG17
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:test@127.0.0.1:5432/postgres
+        run: python3 scripts/test-isolated-replay.py --test-nonempty-reject
+      - name: Run reproducible public PG17 behavioral suites (#31, #33, #34)
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:test@127.0.0.1:5432/test
+        run: |
+          PGPASSWORD=test createdb -h 127.0.0.1 -p 5432 -U postgres test
+          python3 scripts/test-pg17-behavioral.py
 
   match-stats-stage2-pg17:
     runs-on: ubuntu-latest
