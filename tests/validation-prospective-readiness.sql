@@ -58,26 +58,26 @@ insert into validation_policy values
 
 -- Cohort 2 outcomes & edge-case snapshots
 insert into validation_outcomes values
-  (1, 'v1', 'O2.5', 'FT', 1, '2026-12-22T22:00:00Z'),
-  (2, 'v1', 'O2.5', 'FT', 0, '2026-12-22T22:00:00Z'), -- conflict row_outcome 1 vs 0
+  (1, 'v1', 'O2.5', 'FT', 1, '2026-12-22T22:00:00Z'::timestamptz),
+  (2, 'v1', 'O2.5', 'FT', 0, '2026-12-22T22:00:00Z'::timestamptz), -- conflict row_outcome 1 vs 0
   (3, 'v1', 'O2.5', 'FT', 1, '2026-12-20T22:00:00Z'), -- valid train known_at < eval_start
   (4, 'v1', 'O2.5', 'FT', 1, '2026-12-21T03:00:00Z'); -- train observed before eval_start, known_at AFTER -> EXCLUDED!
 
 insert into validation_snapshots values
   -- fid 1: valid pair mA + mB (+ duplicate mA deduped)
-  ('s1', 1, 'v1', 'O2.5', 360, 'mA', 'prospective', 'eligible', '2026-12-20T00:00:00Z', '2026-12-22T20:00:00Z', '2026-12-22T20:00:00Z', '2026-12-22T13:50:00Z', 0.62, 1),
-  ('s1b', 1, 'v1', 'O2.5', 360, 'mA', 'prospective', 'eligible', '2026-12-20T00:00:00Z', '2026-12-22T20:00:00Z', '2026-12-22T20:00:00Z', '2026-12-22T13:55:00Z', 0.65, 1),
-  ('s2', 1, 'v1', 'O2.5', 360, 'mB', 'prospective', 'eligible', '2026-12-20T00:00:00Z', '2026-12-22T20:00:00Z', '2026-12-22T20:00:00Z', '2026-12-22T13:55:00Z', 0.58, 1),
+  ('s1', 1, 'v1', 'O2.5', 360, 'mA', 'prospective', 'eligible', '2026-12-20T00:00:00Z'::timestamptz, '2026-12-22T20:00:00Z'::timestamptz, '2026-12-22T20:00:00Z'::timestamptz, '2026-12-22T13:50:00Z', 0.62, 1),
+  ('s1b', 1, 'v1', 'O2.5', 360, 'mA', 'prospective', 'eligible', '2026-12-20T00:00:00Z'::timestamptz, '2026-12-22T20:00:00Z'::timestamptz, '2026-12-22T20:00:00Z'::timestamptz, '2026-12-22T13:55:00Z'::timestamptz, 0.65, 1),
+  ('s2', 1, 'v1', 'O2.5', 360, 'mB', 'prospective', 'eligible', '2026-12-20T00:00:00Z'::timestamptz, '2026-12-22T20:00:00Z'::timestamptz, '2026-12-22T20:00:00Z'::timestamptz, '2026-12-22T13:55:00Z'::timestamptz, 0.58, 1),
   -- fid 2: canonical outcome conflict -> blocks readiness!
-  ('s3', 2, 'v1', 'O2.5', 360, 'mA', 'prospective', 'eligible', '2026-12-20T00:00:00Z', '2026-12-22T20:00:00Z', '2026-12-22T20:00:00Z', '2026-12-22T13:55:00Z', 0.70, 1),
-  ('s4', 2, 'v1', 'O2.5', 360, 'mB', 'prospective', 'eligible', '2026-12-20T00:00:00Z', '2026-12-22T20:00:00Z', '2026-12-22T20:00:00Z', '2026-12-22T13:55:00Z', 0.40, 0),
+  ('s3', 2, 'v1', 'O2.5', 360, 'mA', 'prospective', 'eligible', '2026-12-20T00:00:00Z'::timestamptz, '2026-12-22T20:00:00Z'::timestamptz, '2026-12-22T20:00:00Z'::timestamptz, '2026-12-22T13:55:00Z'::timestamptz, 0.70, 1),
+  ('s4', 2, 'v1', 'O2.5', 360, 'mB', 'prospective', 'eligible', '2026-12-20T00:00:00Z'::timestamptz, '2026-12-22T20:00:00Z'::timestamptz, '2026-12-22T20:00:00Z'::timestamptz, '2026-12-22T13:55:00Z'::timestamptz, 0.40, 0),
   -- reconstructed, rescheduled, fit_leakage
-  ('s5', 1, 'v1', 'O2.5', 360, 'mA', 'reconstructed', 'eligible', '2026-12-20T00:00:00Z', '2026-12-22T20:00:00Z', '2026-12-22T20:00:00Z', '2026-12-22T13:55:00Z', 0.60, 1),
-  ('s6', 1, 'v1', 'O2.5', 360, 'mA', 'prospective', 'rescheduled', '2026-12-20T00:00:00Z', '2026-12-22T18:00:00Z', '2026-12-22T20:00:00Z', '2026-12-22T13:55:00Z', 0.60, 1),
-  ('s7', 1, 'v1', 'O2.5', 360, 'mA', 'prospective', 'eligible', '2026-12-21T01:00:00Z', '2026-12-22T20:00:00Z', '2026-12-22T20:00:00Z', '2026-12-22T13:55:00Z', 0.60, 1),
+  ('s5', 1, 'v1', 'O2.5', 360, 'mA', 'reconstructed', 'eligible', '2026-12-20T00:00:00Z'::timestamptz, '2026-12-22T20:00:00Z'::timestamptz, '2026-12-22T20:00:00Z'::timestamptz, '2026-12-22T13:55:00Z'::timestamptz, 0.60, 1),
+  ('s6', 1, 'v1', 'O2.5', 360, 'mA', 'prospective', 'rescheduled', '2026-12-20T00:00:00Z'::timestamptz, '2026-12-22T18:00:00Z', '2026-12-22T20:00:00Z'::timestamptz, '2026-12-22T13:55:00Z'::timestamptz, 0.60, 1),
+  ('s7', 1, 'v1', 'O2.5', 360, 'mA', 'prospective', 'eligible', '2026-12-21T01:00:00Z', '2026-12-22T20:00:00Z'::timestamptz, '2026-12-22T20:00:00Z'::timestamptz, '2026-12-22T13:55:00Z'::timestamptz, 0.60, 1),
   -- training rows (fid 3 valid known_at < eval_start; fid 4 late known_at excluded)
-  ('t1', 3, 'v1', 'O2.5', 360, 'mA', 'prospective', 'eligible', '2026-12-15T00:00:00Z', '2026-12-20T18:00:00Z', '2026-12-20T18:00:00Z', '2026-12-20T12:00:00Z', 0.55, 1),
-  ('t2', 4, 'v1', 'O2.5', 360, 'mA', 'prospective', 'eligible', '2026-12-15T00:00:00Z', '2026-12-20T23:00:00Z', '2026-12-20T23:00:00Z', '2026-12-20T17:00:00Z', 0.55, 1);
+  ('t1', 3, 'v1', 'O2.5', 360, 'mA', 'prospective', 'eligible', '2026-12-15T00:00:00Z'::timestamptz, '2026-12-20T18:00:00Z', '2026-12-20T18:00:00Z', '2026-12-20T12:00:00Z', 0.55, 1),
+  ('t2', 4, 'v1', 'O2.5', 360, 'mA', 'prospective', 'eligible', '2026-12-15T00:00:00Z'::timestamptz, '2026-12-20T23:00:00Z', '2026-12-20T23:00:00Z', '2026-12-20T17:00:00Z', 0.55, 1);
 
 insert into validation_operations values
   ('d1', 'del1', 'O2.5', 360, 'v1', 'prospective', true, false, true, true),
@@ -86,21 +86,21 @@ insert into validation_operations values
 
 -- Cohort 3 (BTTS/360): 50 valid prospective pairs + 20 valid frozen train units + consistent ops
 insert into validation_outcomes
-select 1000 + g, 'v1', 'BTTS', 'FT', (g % 2), '2026-12-22T22:00:00Z' from generate_series(1, 50) g
+select 1000 + g, 'v1', 'BTTS', 'FT', (g % 2), '2026-12-22T22:00:00Z'::timestamptz from generate_series(1, 50) g
 union all
-select 2000 + g, 'v1', 'BTTS', 'FT', (g % 2), '2026-12-19T22:00:00Z' from generate_series(1, 20) g;
+select 2000 + g, 'v1', 'BTTS', 'FT', (g % 2), '2026-12-19T22:00:00Z'::timestamptz from generate_series(1, 20) g;
 
 insert into validation_snapshots
 select 'bmA_' || g, 1000 + g, 'v1', 'BTTS', 360, 'mA', 'prospective', 'eligible',
-       '2026-12-20T00:00:00Z', '2026-12-22T20:00:00Z', '2026-12-22T20:00:00Z', '2026-12-22T13:55:00Z', 0.55, (g % 2)
+       '2026-12-20T00:00:00Z'::timestamptz, '2026-12-22T20:00:00Z'::timestamptz, '2026-12-22T20:00:00Z'::timestamptz, '2026-12-22T13:55:00Z'::timestamptz, 0.55, (g % 2)
 from generate_series(1, 50) g
 union all
 select 'bmB_' || g, 1000 + g, 'v1', 'BTTS', 360, 'mB', 'prospective', 'eligible',
-       '2026-12-20T00:00:00Z', '2026-12-22T20:00:00Z', '2026-12-22T20:00:00Z', '2026-12-22T13:55:00Z', 0.52, (g % 2)
+       '2026-12-20T00:00:00Z'::timestamptz, '2026-12-22T20:00:00Z'::timestamptz, '2026-12-22T20:00:00Z'::timestamptz, '2026-12-22T13:55:00Z'::timestamptz, 0.52, (g % 2)
 from generate_series(1, 50) g
 union all
 select 'btr_' || g, 2000 + g, 'v1', 'BTTS', 360, 'mA', 'prospective', 'eligible',
-       '2026-12-15T00:00:00Z', '2026-12-19T18:00:00Z', '2026-12-19T18:00:00Z', '2026-12-19T12:00:00Z', 0.50, (g % 2)
+       '2026-12-15T00:00:00Z'::timestamptz, '2026-12-19T18:00:00Z'::timestamptz, '2026-12-19T18:00:00Z'::timestamptz, '2026-12-19T12:00:00Z'::timestamptz, 0.50, (g % 2)
 from generate_series(1, 20) g;
 
 insert into validation_operations values
