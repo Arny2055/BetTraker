@@ -163,7 +163,7 @@ begin
       job.unclassified_attempts := 0;
     else
       next_react := job.reactivation_count;
-      budget_cap := 3; -- bounded total budget across ALL non-data categories (including alternations)
+      budget_cap := case when job.reactivation_count > 0 then 2 else 3 end; -- keep 2-attempt cap throughout reactivation cycle
     end if;
 
     is_missing := (not has_data) and p_error is null and p_missing_fids is not null and (job.fid = any(p_missing_fids));
