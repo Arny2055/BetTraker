@@ -176,7 +176,104 @@ async function run() {
     body: JSON.stringify({ target: USER_BASIC, first_day: '2026-12-01', last_day: '2026-12-02' }),
   }))).status, 401)
 
-  console.log('isolation-negative: ok (RLS/REVOKE invariants, synthetic role matrix, cap/revocation, Edge Function 401/403/405)')
+  // 3b. Post-entry handler rejections (valid header shape, failing authorization lookup -> zero side effects / zero R2 calls).
+  // Archive: 72-char wrong x-worker passes length guard, fails Vault lookup -> 403, must NOT query export or R2.
+  const archiveQueries = []
+  let archiveFetchCalled = false
+  const archiveDb = async (strings, ...vals) => {
+    const q = strings.join('?').replace(/\s+/g, ' ').trim().toLowerCase()
+    archiveQueries.push({ q, valLen: vals[0]?.length })
+    if (q.includes('from vault.decrypted_secrets')) return [] // wrong token rejected
+    throw new Error('Unexpected query after failed worker auth: ' + q)
+  }
+  const archH = loadEdgeHandler('supabase/functions/betags-r2-archive/index.ts')
+  {
+    let handler = null
+    const js = stripTypeScriptTypes(read('supabase/functions/betags-r2-archive/index.ts').replace(/^import\s+.*$/gm, ''), { mode: 'strip' })
+    const ctx = vm.createContext({
+      Deno: { env: { get: () => 'unused' }, serve: fn => { handler = fn } },
+      postgres: () => archiveDb,
+      AwsClient: class { async fetch() { archiveFetchCalled = true; throw new Error('R2 must not be called') } },
+      Request, Response, Headers, URL, TextEncoder, TextDecoder, Blob, ReadableStream, CompressionStream, DecompressionStream,
+      AbortSignal, Error, Date, crypto, console: { warn: () => {} },
+    })
+    vm.runInContext(js, ctx)
+    const r = await handler(new Request('https://fn.test/', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-worker': 'z'.repeat(72) },
+      body: JSON.stringify({ test: false }),
+    }))
+    assert.equal(r.status, 403)
+    assert.equal(archiveQueries.length, 1)
+    assert.ok(archiveQueries[0].q.includes('from vault.decrypted_secrets'))
+    assert.equal(archiveFetchCalled, false)
+  }
+
+  // R2 history maintenance: 72-char wrong x-worker fails Vault lookup -> 403, must NOT update maintenance health.
+  const loadR2Hist = ({ dbImpl, fetchImpl }) => {
+    let handler = null
+    const js = stripTypeScriptTypes(read('supabase/functions/betags-r2-history/index.ts').replace(/^import\s+.*$/gm, ''), { mode: 'strip' })
+    const ctx = vm.createContext({
+      Deno: { env: { get: k => ({ SUPABASE_URL: 'https://example.supabase.co', SUPABASE_ANON_KEY: 'anon' }[k] || '') }, serve: fn => { handler = fn } },
+      postgres: () => dbImpl,
+      AwsClient: class { async fetch() { throw new Error('R2 must not be called on denied request') } },
+      Request, Response, Headers, URL, TextEncoder, TextDecoder, Blob, ReadableStream, CompressionStream, DecompressionStream,
+      AbortSignal, Error, Date, crypto, console: { warn: () => {} },
+      fetch: fetchImpl,
+    })
+    vm.runInContext(js, ctx)
+    return handler
+  }
+  const maintQueries = []
+  const r2MaintDenied = loadR2Hist({
+    dbImpl: async strings => {
+      const q = strings.join('?').replace(/\s+/g, ' ').trim().toLowerCase()
+      maintQueries.push(q)
+      if (q.includes('from vault.decrypted_secrets')) return []
+      throw new Error('Unexpected DB write after denied maintenance auth: ' + q)
+    },
+    fetchImpl: async () => { throw new Error('fetch must not run') },
+  })
+  assert.equal((await r2MaintDenied(new Request('https://fn.test/', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-worker': 'w'.repeat(72) },
+    body: JSON.stringify({ mode: 'maintenance' }),
+  }))).status, 403)
+  assert.equal(maintQueries.length, 1)
+
+  // R2 history user restore: valid Bearer shape reaching sc_archive_plan -> 403 (foreign bot) and 401 (expired token), zero DB/R2 effects.
+  for (const status of [401, 403]) {
+    let planCalled = 0
+    const r2UserDenied = loadR2Hist({
+      dbImpl: async () => { throw new Error('DB must not run after sc_archive_plan denial') },
+      fetchImpl: async url => {
+        assert.ok(url.includes('sc_archive_plan'))
+        planCalled++
+        return new Response('denied', { status })
+      },
+    })
+    const res = await r2UserDenied(new Request('https://fn.test/', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + 'a'.repeat(32) },
+      body: JSON.stringify({ target: USER_VIP, first_day: '2026-12-01', last_day: '2026-12-02' }),
+    }))
+    assert.equal(res.status, status, `sc_archive_plan ${status} must propagate cleanly`)
+    assert.equal(planCalled, 1)
+  }
+
+  // R2 history malformed UUID rejected with 400 before contacting sc_archive_plan or R2.
+  const r2BadReq = loadR2Hist({
+    dbImpl: async () => { throw new Error('DB must not run on bad UUID') },
+    fetchImpl: async () => { throw new Error('fetch must not run on bad UUID') },
+  })
+  assert.equal((await r2BadReq(new Request('https://fn.test/', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + 'a'.repeat(32) },
+    body: JSON.stringify({ target: 'not-a-uuid', first_day: '2026-12-01', last_day: '2026-12-02' }),
+  }))).status, 400)
+
+  // Note: real multi-user PostgreSQL/PostgREST RLS behavioral isolation remains BLOCKED on #21/#22 baseline.
+  console.log('isolation-negative: ok (static SQL + JS reference spec + early & post-entry Edge handler denials; real PG RLS pending #21)')
 }
 
 run().catch(err => { console.error(err); process.exit(1) })
