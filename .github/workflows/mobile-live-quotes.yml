@@ -1,0 +1,32 @@
+name: Mobile live quotes
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'docs/proposals/mobile-live-quotes.sql'
+      - 'tests/mobile-live-quotes.sql'
+      - '.github/workflows/mobile-live-quotes.yml'
+jobs:
+  read-only-contract:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+      - name: Run synthetic read-only contract on disposable PG17
+        env:
+          PGPASSWORD: test
+        run: |
+          createdb -h 127.0.0.1 -p 5432 -U postgres live_board_test
+          psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U postgres -d live_board_test -f tests/mobile-live-quotes.sql
