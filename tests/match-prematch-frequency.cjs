@@ -152,6 +152,32 @@ const { matchPrematchCache, matchFreqPeriod, freqRate, matchFrequencyHtml, match
   await loadMatchPrematch(rootEl, { id: 88, kick: '2026-12-27T18:00:00Z', status: '2H' }, 'started')
   assert.equal(calls.length, beforeGuest, 'Guest must never call sc_match_prematch')
 
+  // Session lifecycle, late responses, and unavailable frozen evidence.
+  assert.match(matchFrequencyHtml({...samplePayload,frequency_source:'no_evidence',frequency_snapshot:null},77),/Sin captura/)
+  assert.match(matchFrequencyHtml({...samplePayload,frequency_source:'computed_current'},77),/Cálculo actual/)
+  assert.match(matchFrequencyHtml({...samplePayload,frequency_source:'computed'},77),/Sin captura/)
+  ctx.session={email:'first@example.invalid'}
+  ctx.boardModel='geo_poisson_v1'
+  const fresh=makeEl(), freshRoot={querySelector:()=>fresh}, beforeSwitch=calls.length
+  await loadMatchPrematch(freshRoot,game,'started')
+  ctx.session={email:'second@example.invalid'}
+  await loadMatchPrematch(freshRoot,game,'started')
+  assert.equal(calls.length,beforeSwitch+2,'distinct sessions revalidate through RPC')
+  const savedRequest=ctx.request
+  let finish
+  ctx.session={email:'first@example.invalid'}
+  ctx.request=()=>new Promise(resolve=>{finish=resolve})
+  const race=makeEl(),raceRoot={querySelector:()=>race}
+  const late=loadMatchPrematch(raceRoot,game,'started')
+  ctx.session={email:'second@example.invalid'}
+  ctx.request=async()=>null
+  await loadMatchPrematch(raceRoot,game,'started')
+  finish(samplePayload)
+  await late
+  assert.match(race.innerHTML,/Sin datos prepartido archivados/)
+  assert.equal(matchPrematchCache.values().next().value.data,null)
+  ctx.request=savedRequest
+
   // 7. SQL migration and rollback security/cleanliness invariants
   assert.ok(!/alter\s+table|create\s+table|create\s+index/i.test(migration), 'Migration must not alter tables or add indexes')
   assert.ok(migration.includes('p.kick < least(cutoff, f.kick)'), 'Frequency snapshot must prevent post-kickoff leakage')
@@ -165,6 +191,11 @@ const { matchPrematchCache, matchFreqPeriod, freqRate, matchFrequencyHtml, match
   assert.ok(rollback.includes('drop function if exists scanner.match_prematch_snapshot(integer, boolean);'))
   assert.ok(rollback.includes('drop function if exists scanner.match_frequency_snapshot(integer, timestamptz);'))
 
+  const temporal=fs.readFileSync(path.join(root,'supabase/migrations/20261227020000_match_prematch_temporal_integrity.sql'),'utf8')
+  assert.match(temporal,/elsif g.status = 'NS' and now\(\) < g.kick then/)
+  assert.match(temporal,/freq_source := 'no_evidence'/)
+  assert.match(temporal,/freq_bayes := case when freq_snap is not null/)
+  assert.ok(!/alter\s+table|create\s+table|create\s+index/i.test(temporal))
   console.log('PASS: match-prematch-frequency (7 markets, Bayes + 50/50 + L/V/Liga, Temp/5/10/15, cached model switch, guest guard, SQL invariants).')
 })().catch((e) => {
   console.error(e)

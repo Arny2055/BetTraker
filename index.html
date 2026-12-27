@@ -516,22 +516,22 @@ sessionStorage.removeItem(sessionKey)
 function syncAccount(){
 const next=readSession()
 if(next?.email!==session?.email){
-session=next;botSection='pre'
+resetMatchPrematchCache();session=next;botSection='pre'
 $('account').textContent=session?'Mi cuenta':'Entrar'
 accountPage()
 return false
 }
-if(next?.access_token!==session?.access_token)session=next
+if(next?.access_token!==session?.access_token){resetMatchPrematchCache();session=next}
 return true
 }
 window.addEventListener('storage',e=>{if(e.key===sessionKey||e.key===null)syncAccount()})
 function saveAccount(data){
-session={access_token:data.access_token,refresh_token:data.refresh_token,expires_at:data.expires_at||Date.now()/1000+data.expires_in,email:data.user.email}
+resetMatchPrematchCache();session={access_token:data.access_token,refresh_token:data.refresh_token,expires_at:data.expires_at||Date.now()/1000+data.expires_in,email:data.user.email}
 persistSession()
 $('account').textContent='Mi cuenta'
 }
 function clearAccount(){
-session=null;reviewing=null;botSection='pre'
+resetMatchPrematchCache();session=null;reviewing=null;botSection='pre'
 scoreMode='all';favoriteFilter='all';openedLeague=null
 persistSession()
 $('account').textContent='Entrar'
@@ -1573,7 +1573,11 @@ async function loadPreQuoteQuality(root,id){
   if(el.isConnected){el.dataset.state='failed';delete el.dataset.at;el.textContent='No se pudo verificar la calidad de las cuotas. Vuelve a abrir el partido para actualizar.';root.querySelectorAll('td[data-pre-ev]').forEach(x=>paintPreQuoteEv(x,null))}
  }
 }
-const matchPrematchCache=new Map(),matchFreqPeriod=new Map()
+const matchPrematchCache=new Map(),matchFreqPeriod=new Map(),matchPrematchLoading=new WeakMap()
+let matchPrematchSession=null
+function resetMatchPrematchCache(){
+ matchPrematchCache.clear();matchFreqPeriod.clear();matchPrematchSession=null
+}
 const matchFreqPeriods=[['season','Temp.'],['5','Últ. 5'],['10','Últ. 10'],['15','Últ. 15']]
 function freqRate(scopeObj,market){
  if(!scopeObj||!(Number(scopeObj.n)>0)||!scopeObj.counts||scopeObj.counts[market]==null)return null
@@ -1581,6 +1585,7 @@ function freqRate(scopeObj,market){
  return Number.isFinite(n)&&n>0&&Number.isFinite(c)?100*c/n:null
 }
 function matchFrequencyHtml(data,fid,period='season'){
+ if(!data?.frequency_snapshot||!['captured','computed_current'].includes(data.frequency_source))return '<small>Sin captura de frecuencias prepartido verificable.</small>'
  const scopes=data?.frequency_snapshot?.scopes||{},bayes=data?.frequency_bayes||null
  const suf=period==='season'?'':'_'+period
  const hv=scopes['home_venue'+suf],av=scopes['away_venue'+suf],lg=scopes.league
@@ -1592,7 +1597,7 @@ function matchFrequencyHtml(data,fid,period='season'){
   const triplet=(hp==null?'—':Math.round(hp)+'%')+' · '+(ap==null?'—':Math.round(ap)+'%')+' · '+(lp==null?'—':Math.round(lp)+'%')
   return '<tr><td>'+esc(labels[m])+'</td><td>'+bText+'</td><td>'+avg+'</td><td>'+triplet+'</td></tr>'
  }).join('')
- const src=data?.frequency_source==='captured'?'Captura prepartido':'Cálculo prepartido'
+ const src=data?.frequency_source==='captured'?'Captura prepartido':'Cálculo actual · antes del inicio'
  const at=data?.frequency_at?' · '+preQuoteTime(data.frequency_at):''
  return tabs+'<table class=preFreqTable><colgroup><col><col><col><col></colgroup><tr><th>Selección</th><th>Bayes</th><th>50/50</th><th>L · V · Liga</th></tr>'+rows+'</table>'+
   '<small>Muestra: Local '+Number(hv?.n||0)+' casa · Visita '+Number(av?.n||0)+' fuera · Liga '+Number(lg?.n||0)+'. Bayes usa temporada completa (mín. 4 por condición); 50/50 promedia Local en casa y Visita fuera. '+esc(src+at)+'.</small>'
@@ -1625,20 +1630,31 @@ function paintMatchPrematch(root,data,g,mode){
   :'<small>Sin datos prepartido archivados para este partido.</small>'
 }
 async function loadMatchPrematch(root,g,mode){
- if(!session||!root)return
+ if(!root||(typeof syncAccount==='function'&&!syncAccount())||!session)return
+ const account=session
+ if(matchPrematchSession!==account){resetMatchPrematchCache();matchPrematchSession=account}
  const el=root.querySelector(mode==='ns'?'[data-match-freq]':'[data-match-prematch]')
  if(!el)return
  const key=g.id+':'+g.kick+':'+mode,cached=matchPrematchCache.get(key)
- if(cached&&(mode==='started'||Date.now()-cached.at<300000)){paintMatchPrematch(root,cached.data,g,mode);return}
- if(el.dataset.state==='loading')return
+ if(cached&&Date.now()-cached.at<300000){paintMatchPrematch(root,cached.data,g,mode);return}
+ if(matchPrematchLoading.get(el)?.account===account)return
+ const pending={account}
+ matchPrematchLoading.set(el,pending)
+ const active=()=>session===account&&matchPrematchSession===account&&matchPrematchLoading.get(el)===pending
  el.dataset.state='loading'
  el.innerHTML='<small>Consultando datos prepartido…</small>'
  try{
   const data=await request('rest/v1/rpc/sc_match_prematch',{target:Number(g.id)})
+  if(!active())return
   matchPrematchCache.set(key,{data,at:Date.now()})
   if(el.isConnected)paintMatchPrematch(root,data,g,mode)
  }catch{
-  if(el.isConnected){el.dataset.state='failed';el.innerHTML='<small>No se pudieron consultar los datos prepartido. Cierra y vuelve a abrir para reintentar.</small>'}
+  if(active()&&el.isConnected){el.dataset.state='failed';el.innerHTML='<small>No se pudieron consultar los datos prepartido. Cierra y vuelve a abrir para reintentar.</small>'}
+ }finally{
+  if(matchPrematchLoading.get(el)===pending){
+   matchPrematchLoading.delete(el)
+   if(!active()&&el.isConnected&&el.dataset.state==='loading'){el.dataset.state='failed';el.innerHTML='<small>Vuelve a abrir el partido para actualizar.</small>'}
+  }
  }
 }
 function card(g,leagueOverride){
