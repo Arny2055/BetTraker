@@ -1,0 +1,22 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm')
+const html=fs.readFileSync(require('node:path').join(__dirname,'..','index.html'),'utf8')
+const script=html.match(/<script[^>]*>([\s\S]*?)<\/script>/)[1]
+new vm.Script(script)
+const extract=(a,b)=>script.slice(script.indexOf(a),script.indexOf(b,script.indexOf(a)))
+const ctx={console,Date}
+vm.createContext(ctx)
+vm.runInContext(extract('const isPlaying=','const localFavKey=')+extract('const favoritePending=','function favoriteMatches(')+'\nthis.groups=liveLeagueGroups;this.modeRows=scoreModeRows;',ctx)
+const live=[{id:1,lid:10,status:'2H'},{id:2,lid:20,status:'HT'},{id:3,lid:20,status:'NS'},{id:4,lid:30,status:'FT'},{id:5,lid:20,status:'1H'}]
+const map=new Map([[10,{name:'A',rank:1}],[20,{name:'B',rank:2}]])
+const groups=ctx.groups(live,map,new Set([20]))
+assert.deepEqual(Array.from(groups,g=>[g[0],Array.from(g[1],x=>x.id)]),[[20,[2,5]],[10,[1]]])
+assert.deepEqual(Array.from(ctx.modeRows(live,'live'),g=>g.id),[1,2,5])
+assert.deepEqual(Array.from(ctx.modeRows(live,'pending'),g=>g.id),[3])
+assert.deepEqual(Array.from(ctx.modeRows(live,'all'),g=>g.id),[1,2,3,4,5])
+assert.ok(html.includes("scoreMode==='live'&&openedLeague===null"))
+assert.ok(html.includes("bindFixtures(visibleRows,opened)"))
+assert.ok(html.includes("openedLeague===null&&scoreMode!=='live'"))
+assert.ok(html.includes("Cuotas previas · 1 X 2"))
+assert.ok(!/user-scalable\s*=\s*no|maximum-scale\s*=\s*1(?:\D|$)/i.test(html))
+assert.ok(html.includes('minmax(0,1fr) minmax(50px,14%) minmax(36px,10%)'))
+console.log('PASS compact live mode, grouping, status filtering, quote provenance, zoom accessibility')
