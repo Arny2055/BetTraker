@@ -379,6 +379,15 @@ rollback;
         if restored.returncode != 0:
             raise RuntimeError(f"EV rollback verification failed: {restored.stderr}")
         print("PASS live EV rollback: restriction restored; negative configurations refuse rollback")
+        # #67: historical VIP DDL is absent in this diagnostic replay. Apply the exact
+        # reviewed SQL to a synthetic predecessor in a transaction, without changing baseline.
+        permission_sql = (ROOT / "tests" / "ev-permission-fixture.sql").read_text(encoding="utf-8")
+        permission_sql += "\n" + (ROOT / "docs/proposals/ev-filter-permission.sql").read_text(encoding="utf-8")
+        permission_sql += "\n" + (ROOT / "tests" / "ev-permission.sql").read_text(encoding="utf-8")
+        permission_result = psql(dsn, "begin; set plpgsql.check_asserts=on;\n" + permission_sql + "\nrollback;")
+        if permission_result.returncode != 0:
+            raise RuntimeError(f"FAIL #67 permission behavior: {permission_result.stderr}")
+        print("PASS #67 EV permission (exact proposal; synthetic predecessor; transaction rolled back)")
 
 
 if __name__ == "__main__":

@@ -734,6 +734,7 @@ const vipFeatures=[
  ['frequency','Frecuencias históricas','Frecuencia pura, bayesiana y filtros combinados con Poisson.'],
  ['league_profit','Rentabilidad por liga','Profit y ROI por liga y selección.'],
  ['comparisons','Comparadores y análisis avanzado','Comparación de modelos, intervalos, calibración y Monte Carlo.'],
+ ['ev_filter','Filtro automático de rangos de EV','Permite configurar el filtro y cargar su historial de Backtesting. No modifica el EV básico.'],
  ['yield_filter','Filtro rentable Premium','Silencio automático por yield, simulación y búsqueda del filtro.'],
  ['league_mutes','Silenciar ligas','Control manual de ligas en Telegram.']
 ]
@@ -2561,7 +2562,7 @@ loadBookmakers(houses,b.bookmaker,items=>{
 let seq=0,scopeStatus=null,draft=null,evFilterStatus=null
 const scopeState=$('btScopeState'),evFilterState=$('btEvFilterState')
 function drawEvFilter(){renderEvFilterPanel(evFilterState,b,evFilterStatus,s=>{evFilterStatus=s;drawEvFilter()})}
-if(b.model!==pureFrequency){
+if(b.canEvFilter&&b.model!==pureFrequency){
  request('rest/v1/rpc/sc_bot_ev_filter',{target:b.id,operation:'get'}).then(s=>{if(evFilterState.isConnected&&(!evFilterStatus||Number(s.revision)>=Number(evFilterStatus.revision))){evFilterStatus=s;drawEvFilter()}}).catch(()=>{if(evFilterState.isConnected)evFilterState.textContent='No se pudo consultar el filtro automático de EV.'})
 }
 let copilotSeedState=null,copilotSeedRevision=0
@@ -2601,9 +2602,9 @@ const result=await request('rest/v1/rpc/sc_backtest_prices',{target:b.id,...rang
 if(n!==seq||!out.isConnected)return
 const search=$('btSearch').checked&&result.allow_yield&&result.total>0
 if(result.league_scope){scopeStatus=result.league_scope;drawScope()}
-out.innerHTML=(b.canCopilot?'<section id=btCopilotSeed></section>':'')+(b.model!==pureFrequency?'<section id=btEvSeed></section>':'')+(result.league_scope?.permitted?'<section id=btLeagueScope></section>':'')+(search?'<section id="btSearchReport" role="status">Iniciando búsqueda…</section>':'')+backtestResults(result,page)
+out.innerHTML=(b.canCopilot?'<section id=btCopilotSeed></section>':'')+(b.canEvFilter&&b.model!==pureFrequency?'<section id=btEvSeed></section>':'')+(result.league_scope?.permitted?'<section id=btLeagueScope></section>':'')+(search?'<section id="btSearchReport" role="status">Iniciando búsqueda…</section>':'')+backtestResults(result,page)
 if(b.canCopilot)copilotSeedBacktestAction($('btCopilotSeed'),b,result,range,updateCopilotSeed)
-if(b.model!==pureFrequency)renderEvFilterBacktestAction($('btEvSeed'),b,result,range,evFilterStatus,s=>{evFilterStatus=s;drawEvFilter()})
+if(b.canEvFilter&&b.model!==pureFrequency)renderEvFilterBacktestAction($('btEvSeed'),b,result,range,evFilterStatus,s=>{evFilterStatus=s;drawEvFilter()})
 if(result.league_scope?.permitted){
  const key=[range.first_day,range.last_day,range.house,result.league_snapshot].join('|')
  if(!draft||draft.key!==key)draft={key,min:Number(scopeStatus.source?.min_sample??10),y:Number(scopeStatus.source?.min_yield??0),profit:0,keys:btScopeKeys(scopeStatus.selection)}
@@ -3026,7 +3027,7 @@ async function botList(v){
  let all=[]
  for(let i=0;bs.length;i+=500){let page=await api('picks?select=bot,fid,market,price,book,prob,ev,created,model:rules->>model,frequency_rules:rules->frequency_rules,frequency_snapshot:rules->frequency_snapshot,yield_decision:rules->>yield_decision,profit,entry_kick,eval_state,rescheduled_to,close_price,close_book,close_at,close_kick,clv_pct,sc_games(lid,home,away,kick,hg,ag,status)&order=created.desc,bot,fid,market,entry_kick&limit=500&offset='+i);if(v!==version)return;all.push(...page);if(page.length<500)break}
  if(v!==version)return
- for(const bot of bs){bot.access=access;bot.canCompare=access.comparisons===true;bot.canYield=access.yield_filter===true;bot.canCopilot=capacity.manage_accounts===true}
+ for(const bot of bs){bot.access=access;bot.canCompare=access.comparisons===true;bot.canYield=access.yield_filter===true;bot.canCopilot=capacity.manage_accounts===true;bot.canEvFilter=access.ev_filter===true}
  if(reviewing){
  const selected=bs.find(b=>b.id===reviewing.id)
  if(selected)return review(selected,all.filter(p=>p.bot===selected.id),reviewing.view)
