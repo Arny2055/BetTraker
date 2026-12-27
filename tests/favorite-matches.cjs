@@ -157,7 +157,7 @@ const buttons=ds=>({target:{closest:()=>({dataset:ds,disabled:false})}})
  assert.match(view.innerHTML,/Local 21/)
  assert.match(view.innerHTML,/Local 23/)
  assert.doesNotMatch(view.innerHTML,/Local 24/)
- assert.match(view.innerHTML,/Cuotas en vivo/)
+ assert.match(view.innerHTML,/LIVE \/ PRE/)
  assert.match(view.innerHTML,/Sin cuotas/)
  // The direct view redraws when a match finishes, without a league-list lookup.
  updates=[{...schedule[2],status:'FT',elapsed:90,hg:2}]

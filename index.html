@@ -291,6 +291,12 @@ body:has(#scores) header{margin:8px 0 14px}
 #scores .liveLeagueTitle .crest{width:32px;height:32px;border-radius:7px}
 #scores .liveLeagueTitle .lname{line-height:1.2}
 #scores .liveLeagueTitle .lname small{margin-top:3px}
+#scores .varOutcomeSlot:empty{display:none}
+#scores .varOutcome{display:block;color:#ffc779;font-size:10px;line-height:1.15;margin-top:3px;overflow-wrap:anywhere}
+#scores .preQuoteStrip{display:flex;justify-content:space-between;gap:8px;padding:8px 12px;font-size:11px;color:#b9cbd3;background:#091c27}
+#scores .quoteKind{font-size:9px;font-weight:750;line-height:1.05;color:#59f3c2;text-align:right}
+#scores .quoteKind.pre{color:#b9cbd3}
+#scores .quoteKind.suspended{color:#ffc779}
 #scores .liveQuoteUnavailable{white-space:normal;font-size:10px;line-height:1.2;overflow-wrap:anywhere;color:#a9bac7;text-align:right}
 #scores .liveFixtureEmpty{padding:18px 12px;color:#b7cbd4}
 #scores .fixture>summary .side>span:nth-child(2){min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -1119,6 +1125,32 @@ async function rowsByIds(resource,ids,columns='*'){
  }
  return result
 }
+// Public scoreboard reads only already-public fixtures and current pre-match prices.
+async function loadPublicPrePrices(rows){
+ const byId=new Map(rows.map(g=>[g.id,g]))
+ const ids=[...byId.keys()].filter(id=>Number.isSafeInteger(id)&&id>0)
+ const out=new Map()
+ for(let i=0;i<ids.length;i+=50){
+  const items=await api('prices?select=fid,market,price,book,seen&fid=in.('+ids.slice(i,i+50).join(',')+')&market=in.(1,X,2,O,U,Y,N)')
+  for(const p of items){
+   const g=byId.get(p.fid),seen=Date.parse(p.seen)
+   if(!g||!['1','X','2','O','U','Y','N'].includes(p.market)||!Number.isFinite(seen)||seen>=Date.parse(g.kick)||seen>Date.now()||(g.preScheduleChangedAt&&seen<g.preScheduleChangedAt)||!Number.isFinite(Number(p.price))||Number(p.price)<=1)continue
+   if(!out.has(p.fid))out.set(p.fid,{})
+   const dest=out.get(p.fid),old=dest[p.market]
+   if(!old||seen>Date.parse(old[2]))dest[p.market]=[Number(p.price),p.book,p.seen]
+  }
+ }
+ return out
+}
+async function loadGuestBoard(start,end,activeLeagues){
+ const season=new Set(activeLeagues.map(l=>l.id+':'+l.season))
+ const rows=(await api('games?select=id,lid,season,kick,status,h,a,home,away,hg,ag,elapsed,added&kick=gte.'+start+'&kick=lt.'+end+'&order=kick,id')).filter(g=>season.has(g.lid+':'+g.season))
+ try{
+  const prices=await loadPublicPrePrices(rows)
+  for(const g of rows)g.prices=prices.get(g.id)||{}
+ }catch{/* Scores remain available if the optional prices read fails. */}
+ return rows
+}
 async function loadFavoriteMatches(following){
  const ids=Object.keys(following).map(Number)
  const rows=await rowsByIds('board',ids)
@@ -1143,18 +1175,34 @@ function liveQuoteDisplay(g,q,now=Date.now()){
  if(q.state!=='available'||!Array.isArray(q.prices)||q.prices.length!==3||!q.prices.every(x=>typeof x==='number'&&Number.isFinite(x)&&x>1))return {label:'Sin cuotas',prices:null}
  return {label:'Cuotas en vivo 1 X 2',prices:q.prices}
 }
+function preQuoteDisplay(g,now=Date.now()){
+ const kick=Date.parse(g.kick)
+ return ['1','X','2'].map(m=>{
+  const q=g.prices?.[m],seen=Date.parse(q?.[2]),price=Number(q?.[0])
+  return q&&Number.isFinite(seen)&&seen<kick&&seen<=now&&Number.isFinite(price)&&price>1?{price,seen:q[2],book:q[1]}:null
+ })
+}
+function preQuoteMarkup(g,withLabel=false){
+ const pre=preQuoteDisplay(g)
+ if(!pre.some(Boolean))return '<span class=liveQuoteUnavailable>Sin cuotas</span>'
+ return (withLabel?'<span class="quoteKind pre" title="Última cuota registrada antes del inicio">PRE</span>':'')+pre.map((p,i)=>'<span'+(p?' title="'+esc(['Local','Empate','Visitante'][i]+' · Prepartido · '+time(p.seen)+' · '+(p.book||''))+'"':'')+'>'+(p?fmt(p.price):'–')+'</span>').join('')
+}
 function liveQuoteMarkup(g,q){
  const {label,prices}=liveQuoteDisplay(g,q)
- return prices?prices.map(x=>'<span>'+fmt(x)+'</span>').join(''):'<span class=liveQuoteUnavailable>'+esc(label)+'</span>'
+ if(prices)return '<span class=quoteKind title="Cuota vigente en directo">LIVE</span>'+prices.map(x=>'<span>'+fmt(x)+'</span>').join('')
+ return (label==='Suspendidas'?'<span class="quoteKind suspended" title="Mercado en directo suspendido; las cuotas PRE son históricas">SUSP.</span>':'')+preQuoteMarkup(g,true)
+}
+function reportedVarMarkup(g,q,now=Date.now()){
+ const e=q?.var_event
+ const labels={'Goal cancelled':'Gol anulado','Goal confirmed':'Gol confirmado','Penalty cancelled':'Penal anulado','Penalty confirmed':'Penal confirmado'}
+ if(!isPlaying(g)||q?.fid!==g.id||Date.parse(q.kick)!==Date.parse(g.kick)||!e||!Object.hasOwn(labels,e.detail)||!(Date.parse(e.expires_at)>now)||!Number.isInteger(e.minute)||e.minute<0||e.minute>130||!Number.isInteger(g.elapsed)||g.elapsed<e.minute||g.elapsed-e.minute>5||![g.h,g.a].includes(e.team))return ''
+ return '<span class=varOutcome title="'+esc(labels[e.detail]+' · '+e.minute+'′ · decisión informada por el proveedor')+'">VAR '+esc(labels[e.detail])+' '+e.minute+'′</span>'
 }
 function fixtureLine(g,liveQuoteMode=false,quote=null){
  const playing=isPlaying(g),done=isDone(g),planned=g.status==='NS'
  const side=(name,id,score,other)=>'<span class="side '+(done&&score>other?'winner':'')+'">'+crest(id,name)+'<span title="'+esc(name)+'">'+esc(name)+'</span><strong>'+(planned?'':score??'–')+'</strong></span>'
- const odds=liveQuoteMode&&playing?liveQuoteMarkup(g,quote):['1','X','2'].map(m=>{
- const q=g.prices?.[m]
- return '<span>'+(q&&(done||playing||Date.now()-Date.parse(q[2])<21600000)?fmt(q[0]):'–')+'</span>'
- }).join('')
- return '<details class="fixture '+(playing?'playing':'')+'" data-game="'+g.id+'"><summary><span class=sides>'+side(g.home,g.h,g.hg,g.ag)+side(g.away,g.a,g.ag,g.hg)+'</span><span class=phase>'+esc(phaseLabel(g))+'</span><span class=quickOdds'+(liveQuoteMode&&playing?' data-live-quote':'')+'>'+odds+'</span></summary><div></div></details>'
+ const odds=liveQuoteMode&&playing?liveQuoteMarkup(g,quote):preQuoteMarkup(g)
+ return '<details class="fixture '+(playing?'playing':'')+'" data-game="'+g.id+'"><summary><span class=sides>'+side(g.home,g.h,g.hg,g.ag)+side(g.away,g.a,g.ag,g.hg)+(liveQuoteMode&&playing?'<span class=varOutcomeSlot data-var-outcome>'+reportedVarMarkup(g,quote)+'</span>':'')+'</span><span class=phase>'+esc(phaseLabel(g))+'</span><span class=quickOdds'+(liveQuoteMode&&playing?' data-live-quote':'')+'>'+odds+'</span></summary><div></div></details>'
 }
 const statsEligible=g=>isPlaying(g)||['FT','AET','PEN'].includes(g.status)
 const statsPeriods=[['all','Partido'],['1h','1er tiempo'],['2h','2do tiempo']]
@@ -1212,6 +1260,7 @@ function statsCard(g,l,period,data,authenticated,failed=false){
  const secondStarted=['2H','ET','BT','P','LIVE','FT','AET','PEN'].includes(g.status)
  const side=(id,name)=>'<div class=matchStatsTeam>'+crest(id,name)+'<span>'+esc(name)+'</span></div>'
  return '<div class=matchStatsCard data-stat-game="'+g.id+'"><div class=matchStatsHeader><span class=matchStatsLeague>'+esc(nation(l.country).name)+' · '+esc(l.name)+'</span><div class=matchStatsScoreboard>'+side(g.h,g.home)+'<div><div class=matchStatsResult>'+esc(g.hg??'–')+' : '+esc(g.ag??'–')+'</div><span class="matchStatsStatus matchClock '+(isPlaying(g)?'live':'')+'">'+esc(phaseLabel(g))+'</span><small>'+esc(time(g.kick))+'</small></div>'+side(g.a,g.away)+'</div></div>'+
+ '<div class=preQuoteStrip><span>Últimas cuotas PRE · 1 X 2</span><span>'+preQuoteDisplay(g).map(p=>p?fmt(p.price):'–').join(' · ')+'</span></div>'+
  '<div class=matchStatsTabs aria-label="Periodo de estadísticas">'+statsPeriods.map(([key,label])=>'<button data-stats-period="'+key+'" data-id="'+g.id+'" aria-pressed="'+(period===key)+'"'+(key==='2h'&&!secondStarted?' disabled':'')+'>'+label+'</button>').join('')+'</div><div class=matchStatsBody aria-live=polite>'+
  (authenticated?statsContent(g,period,data,failed):'<div class=matchStatsMessage>Entra a tu cuenta para consultar las estadísticas en vivo.<button data-stats-login>Entrar</button></div>')+'</div></div>'
 }
@@ -1260,7 +1309,7 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
   const byId=new Map(rows.map(g=>[String(g.id),g]))
   for(const el of view.querySelectorAll('.fixture [data-live-quote]')){
    const g=byId.get(el.closest('.fixture').dataset.game)
-   if(g)el.innerHTML=liveQuoteMarkup(g,session?.email===quoteOwner?liveQuotes.get(g.id):null)
+   if(g){const q=session?.email===quoteOwner?liveQuotes.get(g.id):null;el.innerHTML=liveQuoteMarkup(g,q);const event=el.closest('.fixture').querySelector('[data-var-outcome]');if(event)event.innerHTML=reportedVarMarkup(g,q)}
   }
  }
  async function refreshLiveQuotes(){
@@ -1339,6 +1388,7 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  }
  }
  }
+ if(!session){$('boardModel').disabled=true;$('boardModel').setAttribute?.('aria-label','Inicia sesión para consultar pronósticos')}
  const followCount=$('followCount')
  const refreshFollowCount=()=>{followCount.textContent=watch.unavailable?'—':Object.keys(following).length}
  $('allMatches').onclick=()=>{if(matchMode&&!saving){scoreMode='all';openedLeague=null;scoreQuery='';render('games')}}
@@ -1410,7 +1460,7 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  return '<h2 class=favoriteDate>'+esc(favoriteDateLabel(key,today))+'<span class=followBadge>'+total+'</span></h2>'+[...competitions].map(([lid,gs])=>'<div class=favoriteLeagueTitle>'+heading(leagueMeta(gs[0]))+'</div>'+gs.map(matchEntry).join('')).join('')
  }).join('')
  const missing=Object.keys(following).length-all.length
- view.innerHTML=filters+'<p class=favoriteHint>'+(liveQuoteMode()?'Cuotas en vivo · 1 X 2':'Cuotas previas · 1 X 2')+'</p>'+(sections||'<div class=favoriteEmpty>Sin partidos favoritos en este estado.</div>')+(missing>0?'<p>'+missing+' partido(s) guardado(s) no disponibles. Pulsa Actualizar.</p>':'')
+ view.innerHTML=filters+'<p class=favoriteHint>'+(liveQuoteMode()?'1 X 2 · LIVE / PRE':'Cuotas previas · 1 X 2')+'</p>'+(sections||'<div class=favoriteEmpty>Sin partidos favoritos en este estado.</div>')+(missing>0?'<p>'+missing+' partido(s) guardado(s) no disponibles. Pulsa Actualizar.</p>':'')
  bindFixtures(matches,opened)
  if(liveQuoteMode())refreshLiveQuotes()
  }
@@ -1426,7 +1476,7 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  if(scoreMode==='live'&&openedLeague===null){
  const controls='<div class=modebar>'+[['all','Todos'],['live','En vivo'],['pending','Pendientes'],['fav','Ligas favoritas'],['pick','Elegir ligas']].map(([key,label])=>'<button data-mode="'+key+'" aria-pressed="'+(scoreMode===key)+'">'+label+'</button>').join('')+'</div>'
  const groups=liveLeagueGroups(visibleRows,leagueMap,favorites)
- view.innerHTML=controls+'<div class=liveBoardHeading><strong>'+visibleRows.length+' en directo</strong><span>Cuotas en vivo · 1 X 2</span></div>'+(groups.length?groups.map(([lid,gs])=>{const l=leagueMeta(gs[0]);return '<div class=liveLeagueTitle>'+crest(lid,l.name,'leagues')+heading(l)+star(l)+'</div>'+gs.map(matchEntry).join('')}).join(''):'<div class=liveFixtureEmpty>No hay partidos en vivo en esta fecha.</div>')
+ view.innerHTML=controls+'<div class=liveBoardHeading><strong>'+visibleRows.length+' en directo</strong><span>1 X 2 · LIVE / PRE</span></div>'+(groups.length?groups.map(([lid,gs])=>{const l=leagueMeta(gs[0]);return '<div class=liveLeagueTitle>'+crest(lid,l.name,'leagues')+heading(l)+star(l)+'</div>'+gs.map(matchEntry).join('')}).join(''):'<div class=liveFixtureEmpty>No hay partidos en vivo en esta fecha.</div>')
  bindFixtures(visibleRows,opened)
  refreshLiveQuotes()
  return
@@ -1529,9 +1579,14 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  if($('msg').textContent===staleMessage)$('msg').textContent=''
  const map=new Map(updates.map(g=>[g.id,g]))
  let changed=false
+ const refreshPre=[]
  for(const g of rows){
  const n=map.get(g.id)
- if(n&&(n.status!==g.status||n.hg!==g.hg||n.ag!==g.ag||Date.parse(n.kick)!==Date.parse(g.kick))){Object.assign(g,n);changed=true}
+ if(n&&(n.status!==g.status||n.hg!==g.hg||n.ag!==g.ag||Date.parse(n.kick)!==Date.parse(g.kick))){
+ const moved=Date.parse(n.kick)!==Date.parse(g.kick)
+ if(moved){g.prices={};g.preScheduleChangedAt=Date.now()}
+ if(moved||(!isPlaying(g)&&!isDone(g)&&(isPlaying(n)||isDone(n))))refreshPre.push(g)
+ Object.assign(g,n);changed=true}
  else if(n&&(n.elapsed!==g.elapsed||n.added!==g.added)){
  Object.assign(g,n)
  const item=view.querySelector('[data-game="'+g.id+'"]')
@@ -1539,6 +1594,13 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  const fav=view.querySelector('[data-clock="'+g.id+'"]')
  if(fav)fav.textContent=phaseLabel(g)+' ›'
  }
+ }
+ if(refreshPre.length){
+  try{
+   const prices=await loadPublicPrePrices(refreshPre)
+   if(!active())return
+   for(const g of refreshPre)g.prices={...g.prices,...prices.get(g.id)}
+  }catch{/* Existing pre prices remain clearly historical. */}
  }
  if(changed){
  rows.sort((a,b)=>Date.parse(a.kick)-Date.parse(b.kick))
@@ -1578,7 +1640,7 @@ if(v!==version)return
 if(tab==='games'){
 let start=day+'T06:00:00Z',end=new Date(Date.parse(start)+86400000).toISOString()
 const matchMode=scoreMode==='matches'
-const [dailyRows,access,favorites,watch]=await Promise.all([matchMode?[]:api('board?kick=gte.'+start+'&kick=lt.'+end+'&order=kick,id'),session?request('rest/v1/rpc/sc_capacity',{}):null,session?request('rest/v1/rpc/sc_favorites',{}):guestFavorites(),session?request('rest/v1/rpc/sc_watch_list',{}).catch(()=>({unavailable:true})):{}])
+const [dailyRows,access,favorites,watch]=await Promise.all([matchMode?[]:session?api('board?kick=gte.'+start+'&kick=lt.'+end+'&order=kick,id'):loadGuestBoard(start,end,leagues),session?request('rest/v1/rpc/sc_capacity',{}):null,session?request('rest/v1/rpc/sc_favorites',{}):guestFavorites(),session?request('rest/v1/rpc/sc_watch_list',{}).catch(()=>({unavailable:true})):{}])
 if(v!==version)return
 let rows=dailyRows,extraLeagues=[]
 if(matchMode&&session&&!watch.unavailable){
@@ -1762,7 +1824,7 @@ else if(boardModel===cmpModel)g={...g,x:g.cmp_home,y:g.cmp_away,probs:g.cmp_prob
 let league=leagueOverride||leagues.find(l=>l.id===g.lid),s='<article><em>'+esc(league?.country)+' · '+esc(league?.name)+'</em><h2>'+esc(g.home)+' '+(g.hg==null?'vs':g.hg+' – '+g.ag)+' '+esc(g.away)+'</h2><small class=preQuoteKick>'+time(g.kick)+' · <span class=matchClock>'+esc(g.status==='NS'?'Pendiente':phaseLabel(g))+'</span>'+'</small>'
 if(g.status!=='NS')return s+'</article>'
 s+=nextOdds(g.kick)
-s+=(boardModel===consensusModel?(g.probs?consensusInfo(g.consensus_weights):'<p>Se necesitan los cinco modelos disponibles y actualizados.</p>'):'<p>'+(g.probs?(boardModel===cmpModel?'Goles esperados μ ':'λ ')+fmt(g.x)+' / '+fmt(g.y)+' · Muestra en casa y fuera '+g.hn+' / '+g.an+(boardModel===dixonModel&&g.dixon_rho!=null?' · ρ '+Number(g.dixon_rho).toFixed(3):'')+(boardModel===cmpModel&&g.cmp_nu!=null?' · ν '+Number(g.cmp_nu).toFixed(3):''):'Sin muestra completa o inicio pendiente de confirmar')+'</p>')+'<table class=preQuoteTable><colgroup><col><col><col><col></colgroup><tr><th>Selección</th><th>Prob.</th><th>Cuota · Casa</th><th>EV</th></tr>'
+s+=(boardModel===consensusModel?(g.probs?consensusInfo(g.consensus_weights):'<p>Se necesitan los cinco modelos disponibles y actualizados.</p>'):'<p>'+(g.probs?(boardModel===cmpModel?'Goles esperados μ ':'λ ')+fmt(g.x)+' / '+fmt(g.y)+' · Muestra en casa y fuera '+g.hn+' / '+g.an+(boardModel===dixonModel&&g.dixon_rho!=null?' · ρ '+Number(g.dixon_rho).toFixed(3):'')+(boardModel===cmpModel&&g.cmp_nu!=null?' · ν '+Number(g.cmp_nu).toFixed(3):''):(!session?'Inicia sesión para consultar el pronóstico':'Sin muestra completa o inicio pendiente de confirmar'))+'</p>')+'<table class=preQuoteTable><colgroup><col><col><col><col></colgroup><tr><th>Selección</th><th>Prob.</th><th>Cuota · Casa</th><th>EV</th></tr>'
 for(let m of markets){let p=g.probs?.[m],q=g.prices?.[m],age=q?Date.now()-Date.parse(q[2]):NaN,old=q&&(!Number.isFinite(age)||age<0||age>=21600000)
 const value=q&&!old&&p!=null&&Number.isFinite(Number(p))&&Number.isFinite(Number(q[0]))?(p*q[0]-1)*100:''
 const visible=session?'':value
