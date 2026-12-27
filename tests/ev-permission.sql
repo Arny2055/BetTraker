@@ -1,4 +1,4 @@
--- Assertions run after the exact #67 review SQL, always in an isolated transaction.
+-- Assertions run after the exact #67 versioned migration, always in an isolated transaction.
 do $$
 declare
  owner_id constant uuid := '11111111-1111-4111-8111-111111111111';

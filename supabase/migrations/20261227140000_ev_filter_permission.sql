@@ -1,4 +1,4 @@
--- Issue #67 — REVIEW ARTIFACT. Do not apply until promoted to a versioned migration and authorized.
+-- Issue #67 — versioned migration. Apply only after owner authorization.
 -- Existing roles, identities and RPC grants retained. A new permission never implies other premium rights.
 -- Run in a single transaction. Every replacement requires exactly one match; unexpected versions abort.
 create function pg_temp.ev_patch(sig regprocedure, old_text text, new_text text) returns void
