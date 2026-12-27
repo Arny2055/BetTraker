@@ -95,12 +95,14 @@ assert.equal(Object.keys(evBucketLabels).length, 14, 'Must define all 14 canonic
   assert.equal(calls[0].p, 'rest/v1/rpc/sc_bot_ev_filter')
   assert.equal(calls[0].body.operation, 'toggle')
   assert.equal(calls[0].body.enabled, false)
+  assert.equal(calls[0].body.min_profit, 5)
   assert.ok(updated)
 
   // 2. Backtest seed action calls seed_and_enable with server-verified range
   const seedEls = {
     '[data-ev-seed-apply]': { disabled: false, onclick: null },
     '[data-ev-seed-min]': { value: '30' },
+    '[data-ev-seed-profit]': { value: '5' },
     '[data-ev-seed-note]': { textContent: '' },
   }
   const seedRoot = {
@@ -113,14 +115,15 @@ assert.equal(Object.keys(evBucketLabels).length, 14, 'Must define all 14 canonic
     bot,
     { series: [[1, 39, 'O', 0.9, 0.6, 0, 0, 0, 'ok', [1.9, 7.5, 'Bet365']]] },
     { first_day: '2026-12-01', last_day: '2026-12-26', house: '' },
-    { min_sample: 30, revision: 1 },
+    { min_sample: 30, min_profit: 5, revision: 1 },
     () => {},
   )
   await seedEls['[data-ev-seed-apply]'].onclick()
   assert.equal(calls.length, 2)
   assert.equal(calls[1].body.operation, 'seed_and_enable')
   assert.equal(calls[1].body.min_sample, 30)
-  assert.ok(seedEls['[data-ev-seed-note]'].textContent.includes('1 rango(s) activos'))
+  assert.equal(calls[1].body.min_profit, 5)
+  assert.ok(seedEls['[data-ev-seed-note]'].textContent.includes('Profit ≥ 5'))
 
   // 3. SQL migration and rollback invariants
   assert.ok(!/alter\s+table\s+public\.sc_bots/i.test(migration), 'Must NOT add columns to public.sc_bots')
