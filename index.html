@@ -61,8 +61,8 @@ body:has(#scores) header{margin:8px 0 14px}
 .calendar,#scores #today{position:relative;color:#e0edf4;font-size:13px;margin:0;padding:10px 3px;overflow:hidden}
 #scores .calendar input{position:absolute;inset:0;opacity:0;height:100%;width:100%;margin:0;cursor:pointer}
 .calendar input::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:100%;height:100%}
-.modebar{grid-template-columns:repeat(4,1fr)}
-#scores .modebar button{height:44px;font-size:13px;border-bottom:2px solid transparent}
+.modebar{grid-template-columns:repeat(5,minmax(0,1fr))}
+#scores .modebar button{height:44px;min-width:0;font-size:12px;line-height:1.15;border-bottom:2px solid transparent}
 .findLeague{padding:10px 12px;font-size:11px;color:#adbfcb}
 .counts{margin-left:auto;font-size:13px;gap:6px}
 .counts strong{width:26px;text-align:center;color:#c9d6dd}
@@ -97,7 +97,7 @@ body:has(#scores) header{margin:8px 0 14px}
 .playing .phase,.playing strong{color:var(--hot)}
 #scores .fixture article{margin:0 8px 12px;padding:10px;overflow:auto}
 #scores #competitionList>p,#scores #scoreView>p{padding:15px}
-@media(max-width:375px){.fixture>summary{grid-template-columns:minmax(0,1fr) 57px 35px;padding:10px 7px}.side{font-size:14px;gap:5px}.phase{font-size:11px}.findLeague{gap:4px}#scores .modebar button{font-size:12px}}
+@media(max-width:375px){.fixture>summary{grid-template-columns:minmax(0,1fr) 57px 35px;padding:10px 7px}.side{font-size:14px;gap:5px}.phase{font-size:11px}.findLeague{gap:4px}#scores .modebar button{font-size:11px}}
 .matchEntry{position:relative}
 #scores .matchStar{position:absolute;top:13px;left:0;z-index:1;min-width:38px}
 #scores .matchEntry .fixture>summary{padding-left:39px}
@@ -191,7 +191,22 @@ body:has(#scores) header{margin:8px 0 14px}
 #scores .matchWatchDetails{margin:0 8px 12px;padding:0;background:#0a2532;border:1px solid #29414c;border-radius:11px}
 #scores .matchWatchDetails>summary{padding:12px;color:#f4ce59;font-size:13px}
 #scores .matchWatchDetails .watchBox{margin:0}
-@media(max-width:375px){.matchStatsResult{font-size:26px}.matchStatsBody{padding:9px 9px 12px}.matchStatsTeam{font-size:12px}.matchStatsValues{font-size:12px}.matchStatsValues strong{font-size:13px}}
+#scores .matchPrematchDetails{margin:0 8px 12px;padding:0;background:#0a2532;border:1px solid #29414c;border-radius:11px}
+#scores .matchPrematchDetails>summary{padding:12px;color:#59f3c2;font-size:13px;font-weight:650}
+#scores .matchPrematchBody{padding:0 12px 12px}
+#scores .matchPrematchBody h4{margin:12px 0 6px;font-size:12px;letter-spacing:.4px;text-transform:uppercase;color:#b7cbd4}
+#scores .freqTabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:8px 0}
+#scores .freqTabs button{min-height:36px;padding:6px 4px;font-size:12px;border-radius:8px;background:#071b25;border:1px solid #264857;color:#c9d6dd}
+#scores .freqTabs button[aria-pressed="true"]{background:#12394a;border-color:#59f3c2;color:#eafbf6;font-weight:700}
+#scores .preFreqTable{width:100%;table-layout:fixed;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}
+#scores .preFreqTable col:nth-child(1){width:31%}
+#scores .preFreqTable col:nth-child(2){width:19%}
+#scores .preFreqTable col:nth-child(3){width:19%}
+#scores .preFreqTable col:nth-child(4){width:31%}
+#scores .preFreqTable th,#scores .preFreqTable td{padding:7px 3px;vertical-align:middle;overflow-wrap:anywhere}
+#scores .preFreqTable th:first-child,#scores .preFreqTable td:first-child{padding-left:0;text-align:left}
+#scores .preFreqTable th:last-child,#scores .preFreqTable td:last-child{padding-right:0;text-align:right}
+@media(max-width:375px){.matchStatsResult{font-size:26px}.matchStatsBody{padding:9px 9px 12px}.matchStatsTeam{font-size:12px}.matchStatsValues{font-size:12px}.matchStatsValues strong{font-size:13px}#scores .preFreqTable{font-size:11px}#scores .freqTabs button{font-size:11px}}
 :is(#btAnalytics,#btExperiments,#btSearchReport) .btPanel{border-top:1px solid #273b50;padding:10px 0;margin-top:8px}
 :is(#btAnalytics,#btExperiments,#btSearchReport) summary{display:list-item;cursor:pointer;line-height:1.55;padding:5px 0;font-weight:650;overflow-wrap:anywhere}
 :is(#btAnalytics,#btExperiments,#btSearchReport) .btAxis{display:flex;justify-content:space-between;gap:10px;margin:9px 0;font-size:13px;font-variant-numeric:tabular-nums}
@@ -1022,6 +1037,7 @@ function guestFavorites(){try{return JSON.parse(localStorage.getItem(localFavKey
 let openedLeague=null,scoreMode='all',scoreQuery='',favoriteFilter='all',savedScroll=0,stopScores=()=>{}
 const favoriteStates=[['all','Todos'],['live','En vivo'],['pending','Pendientes'],['done','Finalizados']]
 const favoritePending=g=>['NS','TBD'].includes(g.status)
+const scoreModeRows=(rows,mode)=>mode==='pending'?rows.filter(favoritePending):rows
 function favoriteMatches(rows,following,filter='all'){
  return rows.filter(g=>Object.hasOwn(following,g.id)&&(filter==='all'||(filter==='live'&&isPlaying(g))||(filter==='pending'&&favoritePending(g))||(filter==='done'&&isDone(g))))
 }
@@ -1191,7 +1207,7 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  board.classList.toggle('showingFavorites',matchMode)
  board.innerHTML='<div class=followNav><button id=allMatches aria-pressed="'+!matchMode+'">Ligas y partidos</button><button id=followedMatches aria-pressed="'+matchMode+'"><span class=favIcon>★</span> Favoritos <span class=followBadge id=followCount></span></button></div><div class=week>'+dayStrip()+'</div><div class=scoreTools><select id=boardModel aria-label="Modelo de pronóstico">'+availableModels(allowConsensus)+'</select><button id=today>Hoy</button><label class=calendar>Fecha<input aria-label="Elegir fecha" type=date id=day value="'+day+'"></label></div><div id=scoreView></div>'
  const view=$('scoreView')
- const statsCache=new Map(),statsSelection=new Map(),openWatchSettings=new Set(),statsPendingSince=new Map()
+ const statsCache=new Map(),statsSelection=new Map(),openWatchSettings=new Set(),openPrematchPanels=new Set(),statsPendingSince=new Map()
  let statsReading=false,statsFailed=false
  const cacheKey=(fid,kind)=>fid+':'+kind
  const cachedStats=(g,kind)=>statsCache.get(cacheKey(g.id,kind))
@@ -1257,7 +1273,7 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  const count=gs=>'<span class=counts>'+(liveTotal(gs)?'<span class=hot aria-label="'+liveTotal(gs)+' en vivo">'+liveTotal(gs)+'</span>':'')+'<strong>'+gs.length+'</strong></span>'
  function list(){
  const groups=new Map()
- for(const g of rows){if(!groups.has(g.lid))groups.set(g.lid,[]);groups.get(g.lid).push(g)}
+ for(const g of scoreModeRows(rows,scoreMode)){if(!groups.has(g.lid))groups.set(g.lid,[]);groups.get(g.lid).push(g)}
  const norm=t=>t.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
  const items=leagues.map(l=>({...l,region:nation(l.country).name,games:groups.get(l.id)||[]})).filter(l=>{
  if(scoreMode==='live'&&!liveTotal(l.games))return false
@@ -1277,10 +1293,19 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  const fill=()=>{if(el.open&&!el.lastElementChild.childElementCount){
  const g=byId.get(el.dataset.game)
  if(statsEligible(g)){
- const period=statsSelection.get(g.id)||'all',settings=matchSettings(g)
- el.lastElementChild.innerHTML=statsCard(g,leagueMeta(g),period,latestStats(g,period),!!session,statsFailed)+(settings?'<details class=matchWatchDetails'+(openWatchSettings.has(String(g.id))?' open':'')+'><summary>★ Avisos y favoritos</summary>'+settings+'</details>':'')
+ const period=statsSelection.get(g.id)||'all',settings=matchSettings(g),preOpen=openPrematchPanels.has(String(g.id))
+ el.lastElementChild.innerHTML=statsCard(g,leagueMeta(g),period,latestStats(g,period),!!session,statsFailed)+(settings?'<details class=matchWatchDetails'+(openWatchSettings.has(String(g.id))?' open':'')+'><summary>★ Avisos y favoritos</summary>'+settings+'</details>':'')+(session?'<details class=matchPrematchDetails'+(preOpen?' open':'')+'><summary>Pronóstico y frecuencias prepartido</summary><div class=matchPrematchBody data-match-prematch><small>Abre para consultar el pronóstico y las frecuencias congeladas antes del inicio.</small></div></details>':'')
+ const preDetails=el.lastElementChild.querySelector('.matchPrematchDetails')
+ if(preDetails){
+ const loadPre=()=>{if(preDetails.open&&typeof loadMatchPrematch==='function')loadMatchPrematch(el.lastElementChild,g,'started')}
+ preDetails.ontoggle=loadPre
+ if(preOpen)loadPre()
+ }
  queueMicrotask(refreshStats)
- }else {el.lastElementChild.innerHTML=matchSettings(g)+card(g,leagueMeta(g));if(g.status==='NS'&&session)loadPreQuoteQuality(el.lastElementChild,g.id)}
+ }else {
+ el.lastElementChild.innerHTML=matchSettings(g)+card(g,leagueMeta(g))
+ if(g.status==='NS'&&session){loadPreQuoteQuality(el.lastElementChild,g.id);if(typeof loadMatchPrematch==='function')loadMatchPrematch(el.lastElementChild,g,'ns')}
+ }
  }else if(el.open){queueMicrotask(refreshStats);const q=el.lastElementChild.querySelector('[data-pre-quality]');if(q&&session&&q.dataset.state!=='loading'&&(!q.dataset.at||Date.now()-Number(q.dataset.at)>120000))loadPreQuoteQuality(el.lastElementChild,Number(el.dataset.game))}}
  el.ontoggle=fill
  if(opened.has(el.dataset.game)){el.open=true;fill()}
@@ -1307,18 +1332,21 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  const opened=new Set([...view.querySelectorAll('.fixture[open]')].map(el=>el.dataset.game))
  openWatchSettings.clear()
  for(const el of view.querySelectorAll('.fixture[open] .matchWatchDetails[open]'))openWatchSettings.add(el.closest('.fixture').dataset.game)
+ openPrematchPanels.clear()
+ for(const el of view.querySelectorAll('.fixture[open] .matchPrematchDetails[open]'))openPrematchPanels.add(el.closest('.fixture').dataset.game)
  if(matchMode){drawFavoriteMatches(opened);return}
- const league=leagues.find(l=>l.id===openedLeague&&(scoreMode==='pick'||rows.some(g=>g.lid===l.id)))
+ const visibleRows=scoreModeRows(rows,scoreMode)
+ const league=leagues.find(l=>l.id===openedLeague&&(scoreMode==='pick'||visibleRows.some(g=>g.lid===l.id)))
  if(!league){
  openedLeague=null
- view.innerHTML='<div class=modebar>'+[['all','Todos'],['live','En vivo'],['fav','Ligas favoritas'],['pick','Elegir ligas']].map(([key,label])=>'<button data-mode="'+key+'" aria-pressed="'+(scoreMode===key)+'">'+label+'</button>').join('')+'</div><div class=findLeague><input id=filterLeague type=search placeholder="Buscar liga o país" aria-label="Buscar liga o país"><span>En vivo / Total</span>'+count(rows)+'</div><div id=competitionList></div>'
+ view.innerHTML='<div class=modebar>'+[['all','Todos'],['live','En vivo'],['pending','Pendientes'],['fav','Ligas favoritas'],['pick','Elegir ligas']].map(([key,label])=>'<button data-mode="'+key+'" aria-pressed="'+(scoreMode===key)+'">'+label+'</button>').join('')+'</div><div class=findLeague><input id=filterLeague type=search placeholder="Buscar liga o país" aria-label="Buscar liga o país"><span>'+(scoreMode==='pending'?'Pendientes':'En vivo / Total')+'</span>'+count(visibleRows)+'</div><div id=competitionList></div>'
  $('filterLeague').value=scoreQuery
  $('filterLeague').oninput=e=>{scoreQuery=e.target.value;list()}
  list()
  return
  }
- const matches=rows.filter(g=>g.lid===league.id)
- const buckets=[['En vivo',matches.filter(isPlaying)],['Pendientes',matches.filter(g=>['NS','TBD'].includes(g.status))],['Finalizados',matches.filter(isDone)],['Otros estados',matches.filter(g=>!isPlaying(g)&&!isDone(g)&&!['NS','TBD'].includes(g.status))]]
+ const matches=visibleRows.filter(g=>g.lid===league.id)
+ const buckets=[['En vivo',matches.filter(isPlaying)],['Pendientes',matches.filter(favoritePending)],['Finalizados',matches.filter(isDone)],['Otros estados',matches.filter(g=>!isPlaying(g)&&!isDone(g)&&!favoritePending(g))]]
  view.innerHTML='<div class=backline><button data-back>‹ Ligas</button><strong>'+day.split('-').reverse().join('.')+'</strong></div><div class=leagueTitle>'+crest(league.id,league.name,'leagues')+heading(league)+star(league)+'</div>'+
  (matches.length?buckets.map(([name,group])=>group.length?'<h3>'+name+' · '+group.length+'<span>Cuotas previas · 1 X 2</span></h3>'+group.map(matchEntry).join(''):'').join(''):'<p>Sin partidos en esta fecha. Elige otro día en el calendario.</p>')
  bindFixtures(matches,opened)
@@ -1335,6 +1363,13 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  statsSelection.set(g.id,d.statsPeriod)
  item.querySelectorAll('[data-stats-period]').forEach(btn=>btn.setAttribute('aria-pressed',String(btn.dataset.statsPeriod===d.statsPeriod)))
  showStatsPanel(item,g);refreshStats();return
+ }
+ if(d.freqPeriod){
+ const id=Number(d.id),g=rows.find(x=>x.id===id),item=view.querySelector('[data-game="'+id+'"]')
+ if(!g||!item||!['season','5','10','15'].includes(d.freqPeriod))return
+ if(typeof matchFreqPeriod!=='undefined')matchFreqPeriod.set(id,d.freqPeriod)
+ if(typeof loadMatchPrematch==='function')loadMatchPrematch(item.lastElementChild,g,statsEligible(g)?'started':'ns')
+ return
  }
  if(d.matchFilter){favoriteFilter=d.matchFilter;draw();return}
  if('browseMatches' in d){$('allMatches').click();return}
@@ -1411,7 +1446,7 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  }
  if(changed){
  rows.sort((a,b)=>Date.parse(a.kick)-Date.parse(b.kick))
- if(!matchMode&&openedLeague===null){list();view.querySelector('.findLeague .counts').outerHTML=count(rows)}
+ if(!matchMode&&openedLeague===null){list();view.querySelector('.findLeague .counts').outerHTML=count(scoreModeRows(rows,scoreMode))}
  else draw()
  }
  }catch{if(active())$('msg').textContent=staleMessage}
@@ -1538,6 +1573,74 @@ async function loadPreQuoteQuality(root,id){
   if(el.isConnected){el.dataset.state='failed';delete el.dataset.at;el.textContent='No se pudo verificar la calidad de las cuotas. Vuelve a abrir el partido para actualizar.';root.querySelectorAll('td[data-pre-ev]').forEach(x=>paintPreQuoteEv(x,null))}
  }
 }
+const matchPrematchCache=new Map(),matchFreqPeriod=new Map()
+const matchFreqPeriods=[['season','Temp.'],['5','Últ. 5'],['10','Últ. 10'],['15','Últ. 15']]
+function freqRate(scopeObj,market){
+ if(!scopeObj||!(Number(scopeObj.n)>0)||!scopeObj.counts||scopeObj.counts[market]==null)return null
+ const n=Number(scopeObj.n),c=Number(scopeObj.counts[market])
+ return Number.isFinite(n)&&n>0&&Number.isFinite(c)?100*c/n:null
+}
+function matchFrequencyHtml(data,fid,period='season'){
+ const scopes=data?.frequency_snapshot?.scopes||{},bayes=data?.frequency_bayes||null
+ const suf=period==='season'?'':'_'+period
+ const hv=scopes['home_venue'+suf],av=scopes['away_venue'+suf],lg=scopes.league
+ const tabs='<div class=freqTabs role=group aria-label="Periodo de frecuencias">'+matchFreqPeriods.map(([k,t])=>'<button type=button data-freq-period="'+k+'" data-id="'+Number(fid)+'" aria-pressed="'+(period===k)+'">'+t+'</button>').join('')+'</div>'
+ const rows=markets.map(m=>{
+  const bp=bayes?.[m],bText=bp==null||!Number.isFinite(Number(bp))?'—':fmt(Number(bp)*100)+'%'
+  const hp=freqRate(hv,m),ap=freqRate(av,m),lp=freqRate(lg,m)
+  const avg=hp!=null&&ap!=null?fmt((hp+ap)/2)+'%':'—'
+  const triplet=(hp==null?'—':Math.round(hp)+'%')+' · '+(ap==null?'—':Math.round(ap)+'%')+' · '+(lp==null?'—':Math.round(lp)+'%')
+  return '<tr><td>'+esc(labels[m])+'</td><td>'+bText+'</td><td>'+avg+'</td><td>'+triplet+'</td></tr>'
+ }).join('')
+ const src=data?.frequency_source==='captured'?'Captura prepartido':'Cálculo prepartido'
+ const at=data?.frequency_at?' · '+preQuoteTime(data.frequency_at):''
+ return tabs+'<table class=preFreqTable><colgroup><col><col><col><col></colgroup><tr><th>Selección</th><th>Bayes</th><th>50/50</th><th>L · V · Liga</th></tr>'+rows+'</table>'+
+  '<small>Muestra: Local '+Number(hv?.n||0)+' casa · Visita '+Number(av?.n||0)+' fuera · Liga '+Number(lg?.n||0)+'. Bayes usa temporada completa (mín. 4 por condición); 50/50 promedia Local en casa y Visita fuera. '+esc(src+at)+'.</small>'
+}
+function matchPrematchModelHtml(data,modelId){
+ const m=data?.models?.[modelId],prices=data?.prices||{}
+ if(!m?.probs)return '<p><small>Sin pronóstico prepartido archivado para '+esc(modelName(modelId))+'.</small></p>'
+ const meta=(m.observed?'Foto prepartido · '+preQuoteTime(m.observed):'')+(m.home_n!=null&&m.away_n!=null?(m.observed?' · ':'')+'Muestra '+Number(m.home_n)+' / '+Number(m.away_n):'')
+ const rows=markets.map(k=>{
+  const p=m.probs?.[k],q=prices?.[k]
+  const ev=q&&p!=null&&Number.isFinite(Number(p))&&Number.isFinite(Number(q[0]))?(Number(p)*Number(q[0])-1)*100:null
+  return '<tr><td>'+esc(labels[k])+'</td><td>'+(p==null?'—':fmt(Number(p)*100)+'%')+'</td><td>'+(q?fmt(q[0])+'<small>'+esc(q[1]||'')+(q[2]?' · '+time(q[2]):'')+'</small>':'—')+'</td><td class="preQuoteEv '+preQuoteEvClass(ev)+'">'+preQuoteEvText(ev)+'</td></tr>'
+ }).join('')
+ return (meta?'<small>'+esc(meta)+'</small>':'')+'<table class=preQuoteTable><colgroup><col><col><col><col></colgroup><tr><th>Selección</th><th>Prob.</th><th>Últ. cuota</th><th>EV</th></tr>'+rows+'</table>'
+}
+function paintMatchPrematch(root,data,g,mode){
+ const period=matchFreqPeriod.get(g.id)||'season'
+ if(mode==='ns'){
+  const el=root.querySelector('[data-match-freq]')
+  if(!el||!el.isConnected)return
+  el.dataset.state='ready'
+  el.innerHTML=data?matchFrequencyHtml(data,g.id,period):'<small>Sin frecuencias disponibles para este partido.</small>'
+  return
+ }
+ const el=root.querySelector('[data-match-prematch]')
+ if(!el||!el.isConnected)return
+ el.dataset.state='ready'
+ el.innerHTML=data
+  ?'<h4>Pronóstico prepartido · '+esc(modelName(boardModel))+'</h4>'+matchPrematchModelHtml(data,boardModel)+'<h4>Probabilidades de frecuencias prepartido</h4>'+matchFrequencyHtml(data,g.id,period)
+  :'<small>Sin datos prepartido archivados para este partido.</small>'
+}
+async function loadMatchPrematch(root,g,mode){
+ if(!session||!root)return
+ const el=root.querySelector(mode==='ns'?'[data-match-freq]':'[data-match-prematch]')
+ if(!el)return
+ const key=g.id+':'+g.kick+':'+mode,cached=matchPrematchCache.get(key)
+ if(cached&&(mode==='started'||Date.now()-cached.at<300000)){paintMatchPrematch(root,cached.data,g,mode);return}
+ if(el.dataset.state==='loading')return
+ el.dataset.state='loading'
+ el.innerHTML='<small>Consultando datos prepartido…</small>'
+ try{
+  const data=await request('rest/v1/rpc/sc_match_prematch',{target:Number(g.id)})
+  matchPrematchCache.set(key,{data,at:Date.now()})
+  if(el.isConnected)paintMatchPrematch(root,data,g,mode)
+ }catch{
+  if(el.isConnected){el.dataset.state='failed';el.innerHTML='<small>No se pudieron consultar los datos prepartido. Cierra y vuelve a abrir para reintentar.</small>'}
+ }
+}
 function card(g,leagueOverride){
 if(boardModel===forceModel)g={...g,x:g.force_home,y:g.force_away,probs:g.force_probs}
 else if(boardModel===maherModel)g={...g,x:g.maher_home,y:g.maher_away,probs:g.maher_probs,hn:g.maher_home_n,an:g.maher_away_n}
@@ -1552,7 +1655,7 @@ for(let m of markets){let p=g.probs?.[m],q=g.prices?.[m],age=q?Date.now()-Date.p
 const value=q&&!old&&p!=null&&Number.isFinite(Number(p))&&Number.isFinite(Number(q[0]))?(p*q[0]-1)*100:''
 const visible=session?'':value
 s+='<tr data-pre-market="'+m+'" data-pre-seen="'+esc(q?.[2]||'')+'" data-pre-price="'+esc(q?.[0]??'')+'" data-pre-book="'+esc(q?.[1]||'')+'" data-pre-ev="'+esc(value)+'"><td>'+labels[m]+'</td><td>'+(p==null?'—':fmt(p*100)+'%')+'</td><td>'+(q?fmt(q[0])+'<small>'+esc(q[1])+' · Captura '+(Number.isFinite(age)?time(q[2]):'—')+(old?' · vencida':'')+'</small>'+(session?'<small class=preQuoteSource data-pre-source>Verificando fuente…</small>':''):'—')+'</td><td class="preQuoteEv '+preQuoteEvClass(visible)+'" data-pre-ev>'+preQuoteEvText(visible)+'</td></tr>'}
-return s+'</table><small class=preQuoteNote>— Dato no disponible · Mejor cuota por selección</small>'+(session?'<section class="marketGroup preQuotePanel"><h3>Calidad de cuotas prepartido</h3><div data-pre-quality><small>Consultando capturas…</small></div></section>':'<small>Inicia sesión para verificar la fuente y comparar casas.</small>')+'</article>'}
+return s+'</table><small class=preQuoteNote>— Dato no disponible · Mejor cuota por selección</small>'+(session?'<section class="marketGroup preQuotePanel"><h3>Probabilidades de frecuencias</h3><div data-match-freq><small>Consultando frecuencias…</small></div></section><section class="marketGroup preQuotePanel"><h3>Calidad de cuotas prepartido</h3><div data-pre-quality><small>Consultando capturas…</small></div></section>':'<small>Inicia sesión para consultar frecuencias, verificar la fuente y comparar casas.</small>')+'</article>'}
 function validClose(x){
 return !['rescheduled','postponed'].includes(x.eval_state) && x.book===x.close_book && x.clv_pct!=null && x.profit!==0 && Date.parse(x.close_kick)===Date.parse(x.sc_games.kick) && !['CANC','ABD','AWD','WO'].includes(x.sc_games.status)
 }
@@ -2120,7 +2223,7 @@ const coverage='<section><em>COBERTURA</em><p>'+methodName(r)+' · '+esc(r.house
 const info=backtestSelectionSummary(r)
 const experiments='<section id="btExperiments"></section>'
 if(!r.total)return experiments+info+coverage+'<section>'+(r.covered?'Ninguna selección cumplió todos los filtros.':'Aún no hay partidos finalizados con datos compatibles en este periodo.')+'</section>'
-const card=x=>'<article><small>'+date(x.kick)+' · '+time(x.kick)+'</small><h3>'+esc(x.home)+' '+x.hg+' – '+x.ag+' '+esc(x.away)+'</h3><b>'+labels[x.market]+' @ '+fmt(x.price)+'</b> · '+esc(x.book)+'<p>'+(x.prob==null?'Frecuencias históricas · Reglas cumplidas':'Probabilidad '+fmt(x.prob*100)+'% · EV '+signed(x.ev)+'%')+'<br>Resultado '+signed(x.profit*r.stake)+' '+unit+(x.clv==null?'<br>Sin cierre de esta casa':'<br>Cierre @ '+fmt(x.close_price)+' · CLV '+signed(x.clv)+'%')+'</p>'+frequencyEvidence(x,r.frequency_rules)+'<small>Señal simulada · '+date(x.observed)+' a las '+time(x.observed)+(x.slot?' · '+(x.slot/60)+' h antes':'')+'<br>Cuota capturada · '+date(x.seen)+' '+time(x.seen)+'</small>'+movementCard(x)+'</article>'
+const card=x=>'<article><small>'+date(x.kick)+' · '+time(x.kick)+'</small><h3>'+esc(x.home)+' '+x.hg+' – '+x.ag+' '+esc(x.away)+'</h3><b>'+labels[x.market]+' @ '+fmt(x.price)+'</b> · '+esc(x.book)+'<p>'+(x.prob==null?'Frecuencias históricas · Reglas cumplidas':'Probabilidad '+fmt(x.prob*100)+'% · EV '+signed(x.ev)+'%')+'<br>Resultado '+signed(x.profit*r.stake)+' '+unit+(x.clv==null?'<br>Sin cierre de esta casa':'<br>Cierre @ '+fmt(x.close_price)+' · CLV '+signed(x.clv)+'%')+'</p>'+frequencyEvidence(x,r.frequency_rules)+'<small>Señal simulada · '+date(x.observed)+' a las '+time(x.observed)+(x.slot?' · '+(x.slot===5?'5 min antes':(x.slot/60)+' h antes'):'')+'<br>Cuota capturada · '+date(x.seen)+' '+time(x.seen)+'</small>'+movementCard(x)+'</article>'
 const groups=new Map()
 for(const x of r.rows){if(!groups.has(x.market))groups.set(x.market,[]);groups.get(x.market).push(x)}
 const cards=[...groups].sort(([a],[b])=>markets.indexOf(a)-markets.indexOf(b)).map(([m,rows],i)=>'<details class="league"'+(i===0?' open':'')+'><summary><strong>'+esc(labels[m]||m)+'<small>'+rows.length+' señales en esta página</small></strong></summary>'+rows.map(card).join('')+'</details>').join('')
@@ -2657,7 +2760,7 @@ function copilotV2UI(root,modality,displayModel){
     '<div class=cpV2Compare><div><small>Champion actual</small><b>'+esc(displayModel({modality:'prematch',model:x.champion_model}))+'</b>'+pct(b.yield_pct)+' · '+num(b.n)+' confirmadas</div><div><small>Challenger en papel</small><b>'+esc(displayModel({modality:'prematch',model:x.model}))+'</b>'+pct(c.yield_pct)+' · '+num(c.n)+' confirmadas</div></div>'+
     '<small>Comparación en '+num(pair.n)+' partidos comunes · Diferencia '+pct(pair.delta_pct)+' · Límite inferior '+pct(pair.lower_pct)+'</small><p class="'+(superior?'pos':'')+'">'+(superior?'Superioridad prospectiva preliminar; revisar manualmente.':'Sin superioridad prospectiva demostrada.')+'</p><small>Entrenamiento '+num(x.training?.train_n)+' · '+pct(x.training?.train_yield)+' | Tramo final histórico '+num(x.training?.test_n)+' · '+pct(x.training?.test_yield)+'</small>'+
     (x.check_error?'<p class=neg>'+esc(x.check_error==='archive_required'?'Histórico pendiente de recuperación; no se contabiliza como pérdida.':'Evaluación pendiente de repetir.')+'</p>':'')+
-    '<details><summary>Reglas congeladas</summary><small>Probabilidad '+val(x.rules?.pmin)+'–'+val(x.rules?.pmax)+'% · EV '+val(x.rules?.emin)+'–'+val(x.rules?.emax)+'% · Cuota '+val(x.rules?.omin)+'–'+val(x.rules?.omax)+' · '+(x.rules?.scan_mode==='hours'?esc((x.rules.scan_hours||[]).join(', '))+' h':esc(x.rules?.scan_mode||''))+'</small></details></article>'
+    '<details><summary>Reglas congeladas</summary><small>Probabilidad '+val(x.rules?.pmin)+'–'+val(x.rules?.pmax)+'% · EV '+val(x.rules?.emin)+'–'+val(x.rules?.emax)+'% · Cuota '+val(x.rules?.omin)+'–'+val(x.rules?.omax)+' · '+(x.rules?.scan_mode==='hours'?esc(formatScanSlots(x.rules.scan_hours)):esc(x.rules?.scan_mode||''))+'</small></details></article>'
   }
   view.innerHTML='<h3>Champion–Challenger</h3><small>Champion es la configuración actual, no una declaración de superioridad. Los competidores se prueban manteniendo la misma liga, mercado y periodo. Se elige por entrenamiento; la prueba prospectiva usa solo capturas posteriores al registro.</small>'+
    (candidates.length?candidates.map(candidateCard).join(''):'<div class=cpV2Notice>No hay candidatas congeladas. Se requiere completar todas las pruebas previstas del bot y reunir 30 señales de entrenamiento con yield mínimo 3%. Hasta entonces, las comparaciones son investigación.</div>')+
@@ -2880,14 +2983,22 @@ editBot.onclick=()=>edit(b,allowMultiple,allowConsensus,capacity.manage_accounts
 }
 sortCards()
 }
-const scanHours=[48,24,12,6,3,1]
+const scanHours=[48,24,12,6,3,1,0]
+function formatScanSlot(h){return h===0?'5 min':h+' h'}
+function formatScanSlots(list){
+const vals=Array.isArray(list)?list.map(Number):[]
+return scanHours.filter(h=>vals.includes(h)).map(formatScanSlot).join(', ')
+}
 function timing(b){
-if(b.scan_mode==='hours')return 'Revisión a '+scanHours.filter(h=>b.scan_hours.includes(h)).join(', ')+' h del inicio'
+if(b.scan_mode==='hours'){
+const slots=formatScanSlots(b.scan_hours)
+return slots?'Revisión a '+slots+' del inicio':'Horas específicas'
+}
 return b.scan_mode==='window24'?'Cada minuto · De 24 h a 5 min antes':'Cada minuto · De 48 h al inicio'
 }
 function timingControls(b,checks){
 return '<section><h2>Horario de revisión</h2><label>Cuándo revisar cada partido<select name=scan_mode><option value=window24>De 24 h a 5 min antes</option><option value=hours>Horas específicas</option><option value=continuous48>De 48 h al inicio</option></select></label>'+
-'<div id=hourOptions><p>Elige una o varias horas antes del inicio.</p>'+checks('scan_hours',scanHours.map(h=>[h,h+' h antes']))+'</div><small id=timingHelp></small></section>'
+'<div id=hourOptions><p>Elige una o varias capturas antes del inicio.</p>'+checks('scan_hours',scanHours.map(h=>[h,formatScanSlot(h)+' antes']))+'</div><small id=timingHelp></small></section>'
 }
 function bindTiming(f,b){
 const select=f.elements.scan_mode
@@ -2895,7 +3006,7 @@ select.value=b.scan_mode||'window24'
 function changeTiming(){
 const fixed=select.value==='hours'
 $('hourOptions').hidden=!fixed
-$('timingHelp').textContent=fixed?'Se evalúa cada captura elegida una vez, con hasta 10 min de margen para recibirla. Sin cuota nueva no se genera señal.':'Revisión cada minuto con cuotas de menos de 6 horas. Capturas a 48, 42, 36, 30, 24, 18, 12, 6, 3 y 1 h, y a 5 min del inicio.'
+$('timingHelp').textContent=fixed?'Se evalúa cada captura elegida una vez, con hasta 10 min de margen para recibirla (5 min antes solo se evalúa antes del inicio). Sin cuota nueva no se genera señal.':'Revisión cada minuto con cuotas de menos de 6 horas. Capturas a 48, 42, 36, 30, 24, 18, 12, 6, 3 y 1 h, y a 5 min del inicio.'
 }
 select.onchange=changeTiming
 changeTiming()
@@ -3122,7 +3233,7 @@ const readYield=allowYield?bindYield(b):null
 const savedMutes=allowLeagueMute?bindLeagueMutes(f,b,editorLeagues):null
 f.onsubmit=async e=>{e.preventDefault();let d=new FormData(f),o=Object.fromEntries(d);if(savedMutes)o.muted_leagues=savedMutes();else o.muted_leagues=[];if(readYield)Object.assign(o,readYield());else Object.assign(o,{auto_mute:false,mute_sample:50,mute_yield:3,mute_wait:true});o.telegram_muted=d.has('telegram_muted');o.bookmaker=o.bookmaker||null;o.leagues=d.getAll('leagues').map(Number);o.markets=d.getAll('markets')
 o.scan_hours=o.scan_mode==='hours'?d.getAll('scan_hours').map(Number):[]
-try{if(o.scan_mode==='hours'&&!o.scan_hours.length)throw Error('Elige al menos una hora de revisión.')
+try{if(o.scan_mode==='hours'&&!o.scan_hours.length)throw Error('Elige al menos un horario de revisión.')
 if(!o.leagues.length||!o.markets.length)throw Error('Selecciona ligas y mercados.')
 if(o.leagues.length>leagueLimit)throw Error('Tu cuenta permite hasta '+leagueLimit+' ligas por bot. Seleccionaste '+o.leagues.length+'.')
 if(!allowConsensus&&o.model===consensusModel)throw Error('Tu cuenta no tiene permiso para Consensus adaptativo.')
