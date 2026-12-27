@@ -291,6 +291,7 @@ body:has(#scores) header{margin:8px 0 14px}
 #scores .liveLeagueTitle .crest{width:32px;height:32px;border-radius:7px}
 #scores .liveLeagueTitle .lname{line-height:1.2}
 #scores .liveLeagueTitle .lname small{margin-top:3px}
+#scores .liveQuoteUnavailable{white-space:normal;font-size:10px;line-height:1.2;overflow-wrap:anywhere;color:#a9bac7;text-align:right}
 #scores .liveFixtureEmpty{padding:18px 12px;color:#b7cbd4}
 #scores .fixture>summary .side>span:nth-child(2){min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #scores .fixture>summary .side strong{flex:0 0 auto;min-width:1.15em;text-align:right}
@@ -1136,14 +1137,24 @@ function crest(id,name,kind='teams'){
  const fallback=esc(String(name||'?').trim().slice(0,2).toUpperCase())
  return '<span class=crest aria-hidden=true>'+fallback+(Number(id)>0?'<img alt="" loading=lazy referrerpolicy=no-referrer src="https://media.api-sports.io/football/'+kind+'/'+Number(id)+'.png">':'')+'</span>'
 }
-function fixtureLine(g){
+function liveQuoteDisplay(g,q,now=Date.now()){
+ if(!q||Number(q.fid)!==g.id||Date.parse(q.kick)!==Date.parse(g.kick)||!(Date.parse(q.expires_at)>now))return {label:'Sin cuotas',prices:null}
+ if(q.state==='suspended')return {label:'Suspendidas',prices:null}
+ if(q.state!=='available'||!Array.isArray(q.prices)||q.prices.length!==3||!q.prices.every(x=>typeof x==='number'&&Number.isFinite(x)&&x>1))return {label:'Sin cuotas',prices:null}
+ return {label:'Cuotas en vivo 1 X 2',prices:q.prices}
+}
+function liveQuoteMarkup(g,q){
+ const {label,prices}=liveQuoteDisplay(g,q)
+ return prices?prices.map(x=>'<span>'+fmt(x)+'</span>').join(''):'<span class=liveQuoteUnavailable>'+esc(label)+'</span>'
+}
+function fixtureLine(g,liveQuoteMode=false,quote=null){
  const playing=isPlaying(g),done=isDone(g),planned=g.status==='NS'
  const side=(name,id,score,other)=>'<span class="side '+(done&&score>other?'winner':'')+'">'+crest(id,name)+'<span title="'+esc(name)+'">'+esc(name)+'</span><strong>'+(planned?'':score??'–')+'</strong></span>'
- const odds=['1','X','2'].map(m=>{
+ const odds=liveQuoteMode&&playing?liveQuoteMarkup(g,quote):['1','X','2'].map(m=>{
  const q=g.prices?.[m]
  return '<span>'+(q&&(done||playing||Date.now()-Date.parse(q[2])<21600000)?fmt(q[0]):'–')+'</span>'
  }).join('')
- return '<details class="fixture '+(playing?'playing':'')+'" data-game="'+g.id+'"><summary><span class=sides>'+side(g.home,g.h,g.hg,g.ag)+side(g.away,g.a,g.ag,g.hg)+'</span><span class=phase>'+esc(phaseLabel(g))+'</span><span class=quickOdds>'+odds+'</span></summary><div></div></details>'
+ return '<details class="fixture '+(playing?'playing':'')+'" data-game="'+g.id+'"><summary><span class=sides>'+side(g.home,g.h,g.hg,g.ag)+side(g.away,g.a,g.ag,g.hg)+'</span><span class=phase>'+esc(phaseLabel(g))+'</span><span class=quickOdds'+(liveQuoteMode&&playing?' data-live-quote':'')+'>'+odds+'</span></summary><div></div></details>'
 }
 const statsEligible=g=>isPlaying(g)||['FT','AET','PEN'].includes(g.status)
 const statsPeriods=[['all','Partido'],['1h','1er tiempo'],['2h','2do tiempo']]
@@ -1240,9 +1251,34 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  const matchMode=scoreMode==='matches'
  const leagueMap=new Map([...leagues,...extraLeagues].map(l=>[l.id,l]))
  const leagueMeta=g=>leagueMap.get(g.lid)||{id:g.lid,name:'Liga '+g.lid,country:''}
+ const liveQuoteMode=()=>matchMode?favoriteFilter==='live':scoreMode==='live'
+ const liveQuotes=new Map()
+ const quoteOwner=session?.email
+ let quoteReading=false,lastQuoteRead=-Infinity
+ function paintLiveQuotes(){
+  if(!active())return
+  const byId=new Map(rows.map(g=>[String(g.id),g]))
+  for(const el of view.querySelectorAll('.fixture [data-live-quote]')){
+   const g=byId.get(el.closest('.fixture').dataset.game)
+   if(g)el.innerHTML=liveQuoteMarkup(g,session?.email===quoteOwner?liveQuotes.get(g.id):null)
+  }
+ }
+ async function refreshLiveQuotes(){
+  if(!active()||!liveQuoteMode())return
+  paintLiveQuotes()
+  if(!session||session.email!==quoteOwner||document.hidden||!navigator.onLine||quoteReading||!rows.some(isPlaying)||Date.now()-lastQuoteRead<30000)return
+  quoteReading=true;lastQuoteRead=Date.now()
+  try{
+   const data=await request('rest/v1/rpc/sc_live_board_quotes',{})
+   if(!active()||session?.email!==quoteOwner)return
+   liveQuotes.clear()
+   if(Array.isArray(data))for(const q of data)if(Number.isSafeInteger(q?.fid))liveQuotes.set(q.fid,q)
+  }catch{liveQuotes.clear()}
+  finally{quoteReading=false;paintLiveQuotes()}
+ }
  function matchEntry(g){
  const marked=!!following[g.id]
- return '<div class=matchEntry><button class="star matchStar" data-follow="'+g.id+'" aria-label="Seguir '+esc(g.home)+' contra '+esc(g.away)+'" aria-pressed="'+marked+'">'+(marked?'★':'☆')+'</button>'+fixtureLine(g)+'</div>'
+ return '<div class=matchEntry><button class="star matchStar" data-follow="'+g.id+'" aria-label="Seguir '+esc(g.home)+' contra '+esc(g.away)+'" aria-pressed="'+marked+'">'+(marked?'★':'☆')+'</button>'+fixtureLine(g,liveQuoteMode(),session?.email===quoteOwner?liveQuotes.get(g.id):null)+'</div>'
  }
  function matchSettings(g){
  const ev=following[g.id]
@@ -1374,8 +1410,9 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  return '<h2 class=favoriteDate>'+esc(favoriteDateLabel(key,today))+'<span class=followBadge>'+total+'</span></h2>'+[...competitions].map(([lid,gs])=>'<div class=favoriteLeagueTitle>'+heading(leagueMeta(gs[0]))+'</div>'+gs.map(matchEntry).join('')).join('')
  }).join('')
  const missing=Object.keys(following).length-all.length
- view.innerHTML=filters+'<p class=favoriteHint>Cuotas previas · 1 X 2</p>'+(sections||'<div class=favoriteEmpty>Sin partidos favoritos en este estado.</div>')+(missing>0?'<p>'+missing+' partido(s) guardado(s) no disponibles. Pulsa Actualizar.</p>':'')
+ view.innerHTML=filters+'<p class=favoriteHint>'+(liveQuoteMode()?'Cuotas en vivo · 1 X 2':'Cuotas previas · 1 X 2')+'</p>'+(sections||'<div class=favoriteEmpty>Sin partidos favoritos en este estado.</div>')+(missing>0?'<p>'+missing+' partido(s) guardado(s) no disponibles. Pulsa Actualizar.</p>':'')
  bindFixtures(matches,opened)
+ if(liveQuoteMode())refreshLiveQuotes()
  }
  function draw(){
  refreshFollowCount()
@@ -1389,8 +1426,9 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  if(scoreMode==='live'&&openedLeague===null){
  const controls='<div class=modebar>'+[['all','Todos'],['live','En vivo'],['pending','Pendientes'],['fav','Ligas favoritas'],['pick','Elegir ligas']].map(([key,label])=>'<button data-mode="'+key+'" aria-pressed="'+(scoreMode===key)+'">'+label+'</button>').join('')+'</div>'
  const groups=liveLeagueGroups(visibleRows,leagueMap,favorites)
- view.innerHTML=controls+'<div class=liveBoardHeading><strong>'+visibleRows.length+' en directo</strong><span>Cuotas previas · 1 X 2</span></div>'+(groups.length?groups.map(([lid,gs])=>{const l=leagueMeta(gs[0]);return '<div class=liveLeagueTitle>'+crest(lid,l.name,'leagues')+heading(l)+star(l)+'</div>'+gs.map(matchEntry).join('')}).join(''):'<div class=liveFixtureEmpty>No hay partidos en vivo en esta fecha.</div>')
+ view.innerHTML=controls+'<div class=liveBoardHeading><strong>'+visibleRows.length+' en directo</strong><span>Cuotas en vivo · 1 X 2</span></div>'+(groups.length?groups.map(([lid,gs])=>{const l=leagueMeta(gs[0]);return '<div class=liveLeagueTitle>'+crest(lid,l.name,'leagues')+heading(l)+star(l)+'</div>'+gs.map(matchEntry).join('')}).join(''):'<div class=liveFixtureEmpty>No hay partidos en vivo en esta fecha.</div>')
  bindFixtures(visibleRows,opened)
+ refreshLiveQuotes()
  return
  }
  const league=leagues.find(l=>l.id===openedLeague&&(scoreMode==='pick'||visibleRows.some(g=>g.lid===l.id)))
@@ -1480,6 +1518,7 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  const staleMessage='No se actualizaron los marcadores. Pulsa Actualizar.'
  async function tick(){
  if(!active()){stop();return}
+ if(liveQuoteMode())refreshLiveQuotes()
  if(reading||document.hidden||!navigator.onLine)return
  if(matchMode&&!favoriteMatches(rows,following).length)return
  if(!matchMode&&date(Date.now())!==day&&!rows.some(isPlaying))return
