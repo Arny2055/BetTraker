@@ -270,6 +270,9 @@ def main() -> None:
         idx = sys.argv.index("--check-baseline")
         baseline_path = pathlib.Path(sys.argv[idx + 1])
 
+    behavioral = "--match-behavioral" in sys.argv
+    if behavioral and (not seeded or baseline_path is None):
+        raise ValueError("Match behavioral tests require seeded replay and checked baseline")
     names, ok, fails = run_replay(dsn, seeded=seeded)
     mode = "SEEDED" if seeded else "RAW"
     print(f"PG17 REPLAY ({mode}): ok={ok}, fail={len(fails)}, total={len(names)}")
@@ -289,6 +292,13 @@ def main() -> None:
             f"BASELINE CHECK OK: inventory={len(names)}/{baseline.get('expected_total')}, "
             f"ok={ok}, 0 new regressions, 0 changed errors, {len(improved)} improved."
         )
+
+    if behavioral:
+        for name in ("bot-timing-5m.sql", "match-prematch-frequency.sql"):
+            result = psql(dsn, "set plpgsql.check_asserts=on;\n" + (ROOT / "tests" / name).read_text(encoding="utf-8"))
+            if result.returncode != 0:
+                raise RuntimeError(f"FAIL behavioral {name}: {result.stderr}")
+            print(f"PASS behavioral tests/{name} (seeded PG17, assertions on, fixtures rolled back)")
 
 if __name__ == "__main__":
     main()

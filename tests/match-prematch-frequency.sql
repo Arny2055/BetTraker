@@ -41,6 +41,10 @@ begin
   insert into public.sc_games(id, lid, season, kick, status, h, a, home, away, hg, ag)
   values (-9830, 39, 2026, v_kick + interval '1 minute', 'FT', -9801, -9890, 'HomeX', 'Opp', 0, 0);
 
+  -- Started before the target, but its final score is not evidence known at target kickoff.
+  insert into public.sc_games(id, lid, season, kick, status, h, a, home, away, hg, ag)
+  values (-9831, 39, 2026, v_kick - interval '1 minute', 'FT', -9801, -9890, 'HomeX', 'Opp', 0, 0);
+
   -- Target started (live 2H) match and target upcoming (NS) match
   insert into public.sc_games(id, lid, season, kick, status, h, a, home, away, hg, ag)
   values
@@ -68,14 +72,24 @@ begin
     'consensus_v1 must be hidden when allow_consensus = false';
   assert (v_res -> 'prices' -> '1' ->> 0)::numeric = 2.05,
     'Must return last pre-kickoff quote';
-  assert v_res ->> 'frequency_source' = 'computed',
-    'Should compute pre-kickoff frequency snapshot when capture has no frequency_snapshot';
-  assert (v_res -> 'frequency_snapshot' -> 'scopes' -> 'home_venue' ->> 'n')::int = 4,
-    'Post-kickoff match (-9830) must NOT leak into home_venue count';
-  assert (v_res -> 'frequency_snapshot' -> 'scopes' -> 'home_venue' -> 'counts' ->> 'O')::int = 4,
-    'All 4 pre-kickoff home matches were 2-1 (Over 2.5)';
-  assert (v_res -> 'frequency_bayes' ->> 'O')::numeric > 0.5,
-    'Must compute Bayesian frequency probability for Over 2.5';
+  assert v_res ->> 'frequency_source' = 'no_evidence',
+    'Never reconstruct a historical frequency snapshot without a frozen capture';
+  assert v_res -> 'frequency_snapshot' = 'null'::jsonb;
+  assert v_res -> 'frequency_bayes' = 'null'::jsonb;
+  assert v_res -> 'frequency_at' = 'null'::jsonb;
+
+  -- A genuine frozen capture retains the original counts even if later results appear.
+  update scanner.odds_checks set frequency_snapshot =
+    jsonb_build_object('version',2,'at',v_pre_at,'scopes',jsonb_build_object(
+      'home_venue',jsonb_build_object('n',4,'counts',jsonb_build_object('1',4,'X',0,'2',0,'O',4,'U',0,'Y',4,'N',0)),
+      'away_venue',jsonb_build_object('n',4,'counts',jsonb_build_object('1',0,'X',0,'2',4,'O',4,'U',0,'Y',4,'N',0)),
+      'league',jsonb_build_object('n',8,'counts',jsonb_build_object('1',4,'X',0,'2',4,'O',8,'U',0,'Y',8,'N',0))
+    ))
+  where fid = -9800 and kickoff = v_kick;
+  v_res := scanner.match_prematch_snapshot(-9800, false);
+  assert v_res ->> 'frequency_source' = 'captured';
+  assert (v_res -> 'frequency_snapshot' -> 'scopes' -> 'home_venue' ->> 'n')::int = 4;
+  assert (v_res -> 'frequency_bayes' ->> 'O')::numeric > 0.5;
 
   -- 3. Live match WITH consensus permission
   v_res_cons := scanner.match_prematch_snapshot(-9800, true);
@@ -85,6 +99,7 @@ begin
   -- 4. Upcoming NS match returns computed frequencies without scanning market_history
   v_ns_res := scanner.match_prematch_snapshot(-9805, false);
   assert v_ns_res ->> 'status' = 'NS';
+  assert v_ns_res ->> 'frequency_source' = 'computed_current';
   assert v_ns_res -> 'models' = '{}'::jsonb, 'NS match leaves Poisson models to sc_board';
   assert (v_ns_res -> 'frequency_bayes' ->> '1')::numeric between 0 and 1,
     'NS match must return valid Bayesian frequency probability';
