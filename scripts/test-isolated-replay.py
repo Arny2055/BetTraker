@@ -354,7 +354,7 @@ def main() -> None:
         )
 
     if behavioral:
-        for name in ("bot-timing-5m.sql", "match-prematch-frequency.sql", "backtest-perf-timeout.sql", "live-negative-ev.sql"):
+        for name in ("bot-timing-5m.sql", "match-prematch-frequency.sql", "backtest-perf-timeout.sql", "live-negative-ev.sql", "bot-ev-profit-filter.sql"):
             result = psql(dsn, "set plpgsql.check_asserts=on;\n" + (ROOT / "tests" / name).read_text(encoding="utf-8"))
             if result.returncode != 0:
                 raise RuntimeError(f"FAIL behavioral {name}: {result.stderr}")

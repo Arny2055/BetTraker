@@ -53,7 +53,7 @@ assert.equal(Object.keys(evBucketLabels).length, 14, 'Must define all 14 canonic
 ;(async () => {
   // 1. Render panel with active & muted EV buckets
   const elements = {
-    '[data-ev-min]': { value: '30' },
+    '[data-ev-min]': { value: '1' },
     '[data-ev-toggle]': { disabled: false, onclick: null },
     '[data-ev-clear]': { disabled: false, onclick: null },
     '[data-ev-note]': { textContent: '' },
@@ -96,12 +96,14 @@ assert.equal(Object.keys(evBucketLabels).length, 14, 'Must define all 14 canonic
   assert.equal(calls[0].body.operation, 'toggle')
   assert.equal(calls[0].body.enabled, false)
   assert.equal(calls[0].body.min_profit, 5)
+  assert.equal(calls[0].body.min_sample, 30)
+  assert.ok(rootEl.innerHTML.includes('data-ev-min min=30'))
   assert.ok(updated)
 
   // 2. Backtest seed action calls seed_and_enable with server-verified range
   const seedEls = {
     '[data-ev-seed-apply]': { disabled: false, onclick: null },
-    '[data-ev-seed-min]': { value: '30' },
+    '[data-ev-seed-min]': { value: '1' },
     '[data-ev-seed-profit]': { value: '5' },
     '[data-ev-seed-note]': { textContent: '' },
   }
@@ -120,6 +122,7 @@ assert.equal(Object.keys(evBucketLabels).length, 14, 'Must define all 14 canonic
   )
   await seedEls['[data-ev-seed-apply]'].onclick()
   assert.equal(calls.length, 2)
+  assert.ok(seedRoot.innerHTML.includes('data-ev-seed-min min=30'))
   assert.equal(calls[1].body.operation, 'seed_and_enable')
   assert.equal(calls[1].body.min_sample, 30)
   assert.equal(calls[1].body.min_profit, 5)
