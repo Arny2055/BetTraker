@@ -354,13 +354,32 @@ def main() -> None:
         )
 
     if behavioral:
-        for name in ("bot-timing-5m.sql", "match-prematch-frequency.sql", "backtest-perf-timeout.sql"):
+        for name in ("bot-timing-5m.sql", "match-prematch-frequency.sql", "backtest-perf-timeout.sql", "live-negative-ev.sql"):
             result = psql(dsn, "set plpgsql.check_asserts=on;\n" + (ROOT / "tests" / name).read_text(encoding="utf-8"))
             if result.returncode != 0:
                 raise RuntimeError(f"FAIL behavioral {name}: {result.stderr}")
             print(f"PASS behavioral tests/{name} (seeded PG17, assertions on, fixtures rolled back)")
         verify_backtest_rollbacks(dsn, snapshots)
         verify_r2_backtest_rollback_path(dsn, snapshots)
+        rollback_ev = (ROOT / "docs/proposals/live-negative-ev-rollback.sql").read_text(encoding="utf-8")
+        negative = psql(dsn, "begin; update scanner.live_paper_bots set min_ev=-1;\n" + rollback_ev + "\nrollback;")
+        if negative.returncode == 0 or "Negative EV configurations exist; rollback refused" not in negative.stderr:
+            raise RuntimeError("EV rollback failed to refuse negative configured thresholds")
+        restored = psql(dsn, "begin;\n" + rollback_ev + "\n" + """
+do $check$
+begin
+ assert position('p_min_ev not between 0 and 100' in pg_get_functiondef('public.sc_live_paper_config_v3(text,numeric,text,boolean,numeric,integer,integer,numeric,numeric,timestamptz)'::regprocedure))>0;
+ begin
+   update scanner.live_paper_bots set min_ev=-1;
+   raise exception 'Rollback did not restore nonnegative restriction';
+ exception when check_violation then null; end;
+end $check$;
+rollback;
+""")
+        if restored.returncode != 0:
+            raise RuntimeError(f"EV rollback verification failed: {restored.stderr}")
+        print("PASS live EV rollback: restriction restored; negative configurations refuse rollback")
+
 
 if __name__ == "__main__":
     main()
