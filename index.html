@@ -1991,16 +1991,69 @@ function yieldComparison(b,ps,stake,unit){
  const line=(label,fn)=>'<div style="display:grid;grid-template-columns:1.15fr repeat(3,1fr);gap:4px;padding:7px 0;border-bottom:1px solid #8099aa33;font-size:clamp(11px,3vw,14px);overflow-wrap:anywhere"><span>'+label+'</span>'+metrics.map((m,i)=>'<span style="text-align:right">'+fn(m,i)+'</span>').join('')+'</div>'
  return intro+line('Grupo',(_,i)=>['Evaluados','Premium','Silenciados'][i])+line('Picks',(_,i)=>rows[i].length)+line('Liquidados',m=>m.n)+line('Aciertos',m=>m.n?fmt(100*m.wins/m.n)+'%':'—')+line('Profit ('+esc(unit)+')',m=>m.n?signed(m.profit):'—')+line('Yield',m=>m.roi)+line('Pendientes',m=>m.pending)+line('Anulados',m=>m.voided)+'<p><small>Desde '+date(evaluated.reduce((d,p)=>p.created<d?p.created:d,evaluated[0].created))+' · '+(eligible.length-evaluated.length)+' sin clasificación, solo en el total del bot. El yield y los aciertos excluyen pendientes y anulados.</small></p>'
 }
+// Compare only picks with a recorded first EV gate decision; never reapply today's ranges.
+function evProfitKey(p){return JSON.stringify([String(p.fid),p.market,p.entry_kick])}
+function evProfitGroups(ps,decisions){
+ const byKey=new Map(decisions.map(d=>[evProfitKey(d),d])),evaluated=[],pass=[],silent=[]
+ for(const p of ps){
+  const d=byKey.get(evProfitKey(p))
+  if(!d||!['pass','silent'].includes(d.decision)||p.model!==d.model||p.book!==d.book||p.seen!==d.seen||
+    Number(p.price)!==Number(d.price)||(p.ev==null)!==(d.ev==null)||(p.ev!=null&&Number(p.ev)!==Number(d.ev)))continue
+  evaluated.push(p);(d.decision==='pass'?pass:silent).push(p)
+ }
+ return {evaluated,pass,silent,unknown:ps.length-evaluated.length}
+}
+function evProfitInterval(ev){
+ if(ev==null||!Number.isFinite(Number(ev)))return 'unknown'
+ const n=Number(ev),cuts=[-30,-20,-15,-10,-5,-3,0,3,5,10,15,20,30],keys=Object.keys(evBucketLabels)
+ const i=cuts.findIndex(c=>n<c);return keys[i<0?cuts.length:i]
+}
+function evStrategyProfit(b,ps,decisions,stake,unit,openRisk){
+ const title='<h3>Profit · Estrategia EV rentable</h3>'
+ if(decisions===null)return title+'<small>Consultando decisiones reales del filtro EV…</small>'
+ if(decisions===false)return title+'<small role=status>No se pudo consultar la evidencia del filtro EV. Actualiza para reintentar.</small>'
+ const g=evProfitGroups(ps,decisions),rows=[g.evaluated,g.pass,g.silent],m=rows.map(r=>stats(r,stake))
+ const intro=title+'<small>Comparación prospectiva a stake fijo sobre señales con primer dictamen EV registrado. Una decisión autorizada no confirma envío por Telegram. No incluye simulaciones de Backtesting.</small>'
+ if(!g.evaluated.length)return intro+'<p>Esperando señales evaluadas por el filtro EV. '+g.unknown+' señales sin clasificación verificable; no se atribuyen a la estrategia.</p>'
+ const line=(label,fn)=>'<div style="display:grid;grid-template-columns:1.15fr repeat(3,1fr);gap:4px;padding:7px 0;border-bottom:1px solid #8099aa33;font-size:clamp(11px,3vw,14px);overflow-wrap:anywhere"><span>'+label+'</span>'+m.map((v,i)=>'<span style="text-align:right">'+fn(v,i)+'</span>').join('')+'</div>'
+ const settled=g.silent.filter(p=>!['rescheduled','postponed'].includes(p.eval_state)&&p.profit!=null&&Number(p.profit)!==0)
+ const avoided=-settled.filter(p=>Number(p.profit)<0).reduce((n,p)=>n+Number(p.profit),0)*stake,omitted=settled.filter(p=>Number(p.profit)>0).reduce((n,p)=>n+Number(p.profit),0)*stake
+ const intervals=new Map(),admittedSet=new Set(g.pass)
+ for(const p of g.evaluated){const key=evProfitInterval(p.ev);if(!intervals.has(key))intervals.set(key,[]);intervals.get(key).push(p)}
+ const ordered=[...Object.keys(evBucketLabels),'unknown'].filter(k=>intervals.has(k))
+ const breakdown='<details><summary>Rendimiento por rango de EV</summary><div class=btScopeRows>'+ordered.map(k=>{
+  const p=intervals.get(k),all=stats(p,stake),admitted=stats(p.filter(x=>admittedSet.has(x)),stake)
+  return '<div class=btScopeRow><span><strong>'+esc(evBucketLabels[k]||'Sin EV')+'</strong><small>'+all.n+' liquidadas · '+admitted.n+' autorizadas liquidadas</small></span><span><small>Original '+(all.n?signed(all.profit)+' '+esc(unit):'—')+' · '+all.roi+'</small><strong>EV '+(admitted.n?signed(admitted.profit)+' '+esc(unit):'—')+'</strong><small>'+admitted.roi+'</small></span></div>'
+ }).join('')+'</div></details>'
+ return intro+line('Grupo',(_,i)=>['Original','Autorizadas','Silenciadas'][i])+line('Señales',(_,i)=>rows[i].length)+line('Liquidadas',v=>v.n)+line('Profit ('+esc(unit)+')',v=>v.n?signed(v.profit):'—')+line('Yield',v=>v.roi)+line('Acierto',v=>v.n?fmt(100*v.wins/v.n)+'%':'—')+line('Pendientes',v=>v.pending)+line('Anuladas',v=>v.voided)+
+ '<p>Mejora simulada frente a la misma muestra: <strong>'+(m[0].n?signed(m[1].profit-m[0].profit)+' '+esc(unit):'—')+'</strong><br>Pérdidas evitadas '+fmt(avoided)+' '+esc(unit)+' · Ganancias omitidas '+fmt(omitted)+' '+esc(unit)+'</p>'+
+ '<small>'+g.unknown+' señales sin clasificación verificable, solo en total del bot. Las decisiones no se recalculan si cambian los rangos.</small>'+breakdown+
+ '<h4>Original · muestra evaluada</h4>'+profitEvolutionPanel({key:'ev-original',picks:g.evaluated},stake,unit,openRisk)+
+ '<h4>Estrategia EV · autorizadas</h4>'+profitEvolutionPanel({key:'ev-pass',picks:g.pass},stake,unit,openRisk)
+}
+async function loadEvProfitDecisions(bot,alive){
+ const rows=[];let cursor={}
+ for(;;){
+  const batch=await request('rest/v1/rpc/sc_bot_ev_profit',{target:bot.id,...cursor})
+  if(!alive())return null
+  if(!Array.isArray(batch)||batch.length>500)throw Error('Respuesta EV inválida')
+  rows.push(...batch);if(batch.length<500)return rows
+  const last=batch[batch.length-1],next={after_fid:last.fid,after_market:last.market,after_kick:last.entry_kick}
+  if(JSON.stringify(next)===JSON.stringify(cursor)||next.after_fid==null||!next.after_market||!next.after_kick)throw Error('Cursor EV inválido')
+  cursor=next
+ }
+}
 function profitPanel(b,ps){
 const area=$('detail')
 area.innerHTML='<section><h3>Stake fijo por señal</h3><form id=stakeForm><div class=row><label>Stake<input name=amount type=number inputmode=decimal min=0.01 max=999999999999.99 step=0.01 required value="'+b.stake+'"></label><label>Medida<select name=unit><option value=u>Unidades</option><option value=MXN>Pesos MXN</option></select></label></div><button class=on>Guardar stake</button> <small role=status id=stakeNotice></small></form><p>Simulación con el mismo stake para todo el historial de este bot. Las señales pendientes, anuladas, aplazadas y reprogramadas quedan fuera del ROI.</p></section><section id=totals></section>'
 const form=$('stakeForm'),notice=$('stakeNotice'),out=$('totals')
 form.elements.unit.value=b.stake_unit
+let evDecisions=null
 function preview(){
 const amount=form.elements.amount.valueAsNumber,unit=form.elements.unit.value
 if(!form.checkValidity()){out.textContent='Elige un stake positivo con hasta dos decimales.';return}
 const s=stats(ps,amount),openRisk=new Set([...out.querySelectorAll('details[data-profit-risk][open]')].map(d=>d.dataset.profitRisk))
-out.innerHTML='<em>PROFIT NETO · TOTAL DEL BOT</em><h2>'+signed(s.profit)+' '+unit+'</h2><p>ROI '+s.roi+' · Total apostado '+fmt(s.total)+' '+unit+'</p><p>'+s.wins+' ganadas · '+s.losses+' perdidas<br>'+s.pending+' pendientes · '+s.voided+' anuladas<br>'+s.postponed+' aplazadas · '+s.rescheduled+' reprogramadas</p>'+yieldComparison(b,ps,amount,unit)+clvSummary(ps)+marketBreakdown(b,ps,amount,unit,true,true,openRisk)
+out.innerHTML='<em>PROFIT NETO · TOTAL DEL BOT</em><h2>'+signed(s.profit)+' '+unit+'</h2><p>ROI '+s.roi+' · Total apostado '+fmt(s.total)+' '+unit+'</p><p>'+s.wins+' ganadas · '+s.losses+' perdidas<br>'+s.pending+' pendientes · '+s.voided+' anuladas<br>'+s.postponed+' aplazadas · '+s.rescheduled+' reprogramadas</p>'+yieldComparison(b,ps,amount,unit)+(b.canEvFilter&&b.model!==pureFrequency?evStrategyProfit(b,ps,evDecisions,amount,unit,openRisk):'')+clvSummary(ps)+marketBreakdown(b,ps,amount,unit,true,true,openRisk)
 }
 form.oninput=()=>{notice.textContent='Vista previa';preview()}
 form.onsubmit=async e=>{
@@ -2017,6 +2070,9 @@ Object.assign(b,saved[0]);notice.textContent='Stake guardado'
 finally{fields.forEach(f=>f.disabled=false)}
 }
 preview()
+if(b.canEvFilter&&b.model!==pureFrequency){
+ loadEvProfitDecisions(b,()=>out.isConnected).then(rows=>{if(out.isConnected&&rows!==null){evDecisions=rows;preview()}}).catch(()=>{if(out.isConnected){evDecisions=false;preview()}})
+}
 }
 // Use the same fixed-stake accounting as the existing Profit view.
 function leaguePerformanceData(bot,picks,catalog){
@@ -3182,7 +3238,7 @@ async function botList(v){
  bindBotSectionNav()
  if(capacity.manage_accounts===true)app.append(copilotShadowPanel(v))
  let all=[]
- for(let i=0;bs.length;i+=500){let page=await api('picks?select=bot,fid,market,price,book,prob,ev,created,model:rules->>model,frequency_rules:rules->frequency_rules,frequency_snapshot:rules->frequency_snapshot,yield_decision:rules->>yield_decision,profit,entry_kick,eval_state,rescheduled_to,close_price,close_book,close_at,close_kick,clv_pct,sc_games(lid,home,away,kick,hg,ag,status)&order=created.desc,bot,fid,market,entry_kick&limit=500&offset='+i);if(v!==version)return;all.push(...page);if(page.length<500)break}
+ for(let i=0;bs.length;i+=500){let page=await api('picks?select=bot,fid,market,price,book,prob,ev,created,seen,model:rules->>model,frequency_rules:rules->frequency_rules,frequency_snapshot:rules->frequency_snapshot,yield_decision:rules->>yield_decision,profit,entry_kick,eval_state,rescheduled_to,close_price,close_book,close_at,close_kick,clv_pct,sc_games(lid,home,away,kick,hg,ag,status)&order=created.desc,bot,fid,market,entry_kick&limit=500&offset='+i);if(v!==version)return;all.push(...page);if(page.length<500)break}
  if(v!==version)return
  for(const bot of bs){bot.access=access;bot.canCompare=access.comparisons===true;bot.canYield=access.yield_filter===true;bot.canCopilot=capacity.manage_accounts===true;bot.canEvFilter=access.ev_filter===true}
  if(reviewing){
