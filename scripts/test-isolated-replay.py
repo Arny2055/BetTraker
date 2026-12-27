@@ -209,12 +209,18 @@ def verify_r2_backtest_rollback_path(dsn: str, snapshots: dict) -> None:
     assert backtest_snapshot(dsn, corrected_prefix + full_rollback, "rollback;") == original
     print("PASS archive-aware R2 patch and both exact rollback paths (synthetic view; no RPC parity claim)")
 
-def run_replay(dsn: str, seeded: bool, snapshots: dict | None = None) -> tuple[list[str], int, list[tuple[str, str, str]]]:
+def run_replay(dsn: str, seeded: bool, snapshots: dict | None = None, isolated_names: set[str] | None = None) -> tuple[list[str], int, list[tuple[str, str, str]]]:
     assert_empty_ephemeral_db(dsn)
     stub = psql(dsn, FIXTURES.read_text(encoding="utf-8"))
     if stub.returncode != 0:
         sys.exit(f"Stub load failed:\n{stub.stderr}")
     files = sorted(MIGRATIONS.glob("*.sql"))
+    if isolated_names:
+        if not isolated_names <= {f.name for f in files}:
+            raise ValueError("Missing dedicated fixture migration")
+        for name in sorted(isolated_names):
+            print(f"DEFERRED historical replay {name}: exact file must pass dedicated behavioral suite")
+        files = [f for f in files if f.name not in isolated_names]
     names = [f.name for f in files]
     ok = 0
     fails: list[tuple[str, str, str]] = []
@@ -332,8 +338,17 @@ def main() -> None:
     behavioral = "--match-behavioral" in sys.argv
     if behavioral and (not seeded or baseline_path is None):
         raise ValueError("Match behavioral tests require seeded replay and checked baseline")
+    baseline = json.loads(baseline_path.read_text(encoding="utf-8")) if baseline_path is not None else {}
+    isolated_names = {entry["file"] for entry in baseline.get("isolated_migrations", [])}
+    if baseline_path is not None:
+        if isolated_names != {"20261227140000_ev_filter_permission.sql"}:
+            raise ValueError("Dedicated fixture migration inventory mismatch")
+        if not behavioral:
+            raise ValueError("Dedicated fixture migrations require behavioral suite")
+        if isolated_names & set(baseline["expected_migrations"]):
+            raise ValueError("Migration cannot belong to both replay inventories")
     snapshots = {} if behavioral else None
-    names, ok, fails = run_replay(dsn, seeded=seeded, snapshots=snapshots)
+    names, ok, fails = run_replay(dsn, seeded=seeded, snapshots=snapshots, isolated_names=isolated_names)
     mode = "SEEDED" if seeded else "RAW"
     print(f"PG17 REPLAY ({mode}): ok={ok}, fail={len(fails)}, total={len(names)}")
     for name, cat, line in fails:
@@ -379,6 +394,32 @@ rollback;
         if restored.returncode != 0:
             raise RuntimeError(f"EV rollback verification failed: {restored.stderr}")
         print("PASS live EV rollback: restriction restored; negative configurations refuse rollback")
+        # #67: exact versioned file, synthetic predecessor, mandatory independent rollback tests.
+        permission_sql = (ROOT / "tests" / "ev-permission-fixture.sql").read_text(encoding="utf-8")
+        permission_sql += "\n" + """create temp table ev_original as select p.oid,pg_get_functiondef(p.oid) as ddl,p.proacl,p.proconfig,p.proowner from pg_proc p where p.oid in ('scanner.has_access(uuid,text)'::regprocedure,'scanner.account_access_json(uuid)'::regprocedure,'scanner.bot_access_ok(public.sc_bots)'::regprocedure,'public.sc_owner_permissions(uuid,bigint,jsonb)'::regprocedure,'public.sc_backtest_prices(uuid,date,date,text,integer)'::regprocedure,'public.sc_bot_ev_filter(uuid,text,boolean,integer,date,date,text,bigint,numeric)'::regprocedure,'scanner.ev_range_silent(public.sc_bots,text,numeric)'::regprocedure);"""
+        permission_sql += "\n" + (MIGRATIONS / "20261227140000_ev_filter_permission.sql").read_text(encoding="utf-8")
+        permission_sql += "\n" + (ROOT / "tests" / "ev-permission.sql").read_text(encoding="utf-8")
+        prefix = "begin; set plpgsql.check_asserts=on;\n" + permission_sql
+        rollback_permission = (ROOT / "docs/proposals/ev-filter-permission-rollback.sql").read_text(encoding="utf-8")
+        permission_result = psql(dsn, prefix + "\nrollback;")
+        if permission_result.returncode:
+            raise RuntimeError(f"FAIL #67 permission behavior: {permission_result.stderr}")
+        refused = psql(dsn, prefix + "\n" + rollback_permission + "\nrollback;")
+        if refused.returncode == 0 or "EV grants exist; rollback refused" not in refused.stderr:
+            raise RuntimeError(f"FAIL #67 rollback guard: {refused.stderr}")
+        revoke = """select set_config('test.ev_uid','11111111-1111-4111-8111-111111111111',true);
+select public.sc_owner_permissions('33333333-3333-4333-8333-333333333333',1,'{"vip":true,"consensus":false,"frequency":false,"league_profit":false,"comparisons":false,"yield_filter":false,"league_mutes":false,"ev_filter":false}'::jsonb);"""
+        restored = psql(dsn, prefix + "\n" + revoke + "\n" + rollback_permission + "\n" + """do $$ begin
+assert (select count(*) from ev_original)=7;
+assert not exists(select 1 from ev_original o left join pg_proc p on p.oid=o.oid where p.oid is null or pg_get_functiondef(p.oid) is distinct from o.ddl or p.proacl is distinct from o.proacl or p.proconfig is distinct from o.proconfig or p.proowner is distinct from o.proowner);
+assert not exists(select 1 from information_schema.columns where table_schema='scanner' and table_name='account_access' and column_name='ev_filter');
+assert not (select active from public.sc_bots where id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaa0067');
+assert (select enabled and seed_signature like 'v2:%' from scanner.bot_ev_filter where bot='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaa0067');
+end $$;""" + "\nrollback;")
+        if restored.returncode:
+            raise RuntimeError(f"FAIL #67 rollback restoration: {restored.stderr}")
+        print("PASS #67 EV permission: exact migration, revocation, rollback guard, original definitions/ACL/config, retained paused bot and seed")
+        print(f"FULL INVENTORY: {len(names)} ordinary replay + {len(isolated_names)} dedicated migration verified; not a clean install claim")
 
 
 if __name__ == "__main__":
