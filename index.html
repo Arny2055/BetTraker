@@ -2120,7 +2120,7 @@ const coverage='<section><em>COBERTURA</em><p>'+methodName(r)+' · '+esc(r.house
 const info=backtestSelectionSummary(r)
 const experiments='<section id="btExperiments"></section>'
 if(!r.total)return experiments+info+coverage+'<section>'+(r.covered?'Ninguna selección cumplió todos los filtros.':'Aún no hay partidos finalizados con datos compatibles en este periodo.')+'</section>'
-const card=x=>'<article><small>'+date(x.kick)+' · '+time(x.kick)+'</small><h3>'+esc(x.home)+' '+x.hg+' – '+x.ag+' '+esc(x.away)+'</h3><b>'+labels[x.market]+' @ '+fmt(x.price)+'</b> · '+esc(x.book)+'<p>'+(x.prob==null?'Frecuencias históricas · Reglas cumplidas':'Probabilidad '+fmt(x.prob*100)+'% · EV '+signed(x.ev)+'%')+'<br>Resultado '+signed(x.profit*r.stake)+' '+unit+(x.clv==null?'<br>Sin cierre de esta casa':'<br>Cierre @ '+fmt(x.close_price)+' · CLV '+signed(x.clv)+'%')+'</p>'+frequencyEvidence(x,r.frequency_rules)+'<small>Señal simulada · '+date(x.observed)+' a las '+time(x.observed)+(x.slot?' · '+(x.slot/60)+' h antes':'')+'<br>Cuota capturada · '+date(x.seen)+' '+time(x.seen)+'</small>'+movementCard(x)+'</article>'
+const card=x=>'<article><small>'+date(x.kick)+' · '+time(x.kick)+'</small><h3>'+esc(x.home)+' '+x.hg+' – '+x.ag+' '+esc(x.away)+'</h3><b>'+labels[x.market]+' @ '+fmt(x.price)+'</b> · '+esc(x.book)+'<p>'+(x.prob==null?'Frecuencias históricas · Reglas cumplidas':'Probabilidad '+fmt(x.prob*100)+'% · EV '+signed(x.ev)+'%')+'<br>Resultado '+signed(x.profit*r.stake)+' '+unit+(x.clv==null?'<br>Sin cierre de esta casa':'<br>Cierre @ '+fmt(x.close_price)+' · CLV '+signed(x.clv)+'%')+'</p>'+frequencyEvidence(x,r.frequency_rules)+'<small>Señal simulada · '+date(x.observed)+' a las '+time(x.observed)+(x.slot?' · '+(x.slot===5?'5 min antes':(x.slot/60)+' h antes'):'')+'<br>Cuota capturada · '+date(x.seen)+' '+time(x.seen)+'</small>'+movementCard(x)+'</article>'
 const groups=new Map()
 for(const x of r.rows){if(!groups.has(x.market))groups.set(x.market,[]);groups.get(x.market).push(x)}
 const cards=[...groups].sort(([a],[b])=>markets.indexOf(a)-markets.indexOf(b)).map(([m,rows],i)=>'<details class="league"'+(i===0?' open':'')+'><summary><strong>'+esc(labels[m]||m)+'<small>'+rows.length+' señales en esta página</small></strong></summary>'+rows.map(card).join('')+'</details>').join('')
@@ -2657,7 +2657,7 @@ function copilotV2UI(root,modality,displayModel){
     '<div class=cpV2Compare><div><small>Champion actual</small><b>'+esc(displayModel({modality:'prematch',model:x.champion_model}))+'</b>'+pct(b.yield_pct)+' · '+num(b.n)+' confirmadas</div><div><small>Challenger en papel</small><b>'+esc(displayModel({modality:'prematch',model:x.model}))+'</b>'+pct(c.yield_pct)+' · '+num(c.n)+' confirmadas</div></div>'+
     '<small>Comparación en '+num(pair.n)+' partidos comunes · Diferencia '+pct(pair.delta_pct)+' · Límite inferior '+pct(pair.lower_pct)+'</small><p class="'+(superior?'pos':'')+'">'+(superior?'Superioridad prospectiva preliminar; revisar manualmente.':'Sin superioridad prospectiva demostrada.')+'</p><small>Entrenamiento '+num(x.training?.train_n)+' · '+pct(x.training?.train_yield)+' | Tramo final histórico '+num(x.training?.test_n)+' · '+pct(x.training?.test_yield)+'</small>'+
     (x.check_error?'<p class=neg>'+esc(x.check_error==='archive_required'?'Histórico pendiente de recuperación; no se contabiliza como pérdida.':'Evaluación pendiente de repetir.')+'</p>':'')+
-    '<details><summary>Reglas congeladas</summary><small>Probabilidad '+val(x.rules?.pmin)+'–'+val(x.rules?.pmax)+'% · EV '+val(x.rules?.emin)+'–'+val(x.rules?.emax)+'% · Cuota '+val(x.rules?.omin)+'–'+val(x.rules?.omax)+' · '+(x.rules?.scan_mode==='hours'?esc((x.rules.scan_hours||[]).join(', '))+' h':esc(x.rules?.scan_mode||''))+'</small></details></article>'
+    '<details><summary>Reglas congeladas</summary><small>Probabilidad '+val(x.rules?.pmin)+'–'+val(x.rules?.pmax)+'% · EV '+val(x.rules?.emin)+'–'+val(x.rules?.emax)+'% · Cuota '+val(x.rules?.omin)+'–'+val(x.rules?.omax)+' · '+(x.rules?.scan_mode==='hours'?esc(formatScanSlots(x.rules.scan_hours)):esc(x.rules?.scan_mode||''))+'</small></details></article>'
   }
   view.innerHTML='<h3>Champion–Challenger</h3><small>Champion es la configuración actual, no una declaración de superioridad. Los competidores se prueban manteniendo la misma liga, mercado y periodo. Se elige por entrenamiento; la prueba prospectiva usa solo capturas posteriores al registro.</small>'+
    (candidates.length?candidates.map(candidateCard).join(''):'<div class=cpV2Notice>No hay candidatas congeladas. Se requiere completar todas las pruebas previstas del bot y reunir 30 señales de entrenamiento con yield mínimo 3%. Hasta entonces, las comparaciones son investigación.</div>')+
@@ -2880,14 +2880,22 @@ editBot.onclick=()=>edit(b,allowMultiple,allowConsensus,capacity.manage_accounts
 }
 sortCards()
 }
-const scanHours=[48,24,12,6,3,1]
+const scanHours=[48,24,12,6,3,1,0]
+function formatScanSlot(h){return h===0?'5 min':h+' h'}
+function formatScanSlots(list){
+const vals=Array.isArray(list)?list.map(Number):[]
+return scanHours.filter(h=>vals.includes(h)).map(formatScanSlot).join(', ')
+}
 function timing(b){
-if(b.scan_mode==='hours')return 'Revisión a '+scanHours.filter(h=>b.scan_hours.includes(h)).join(', ')+' h del inicio'
+if(b.scan_mode==='hours'){
+const slots=formatScanSlots(b.scan_hours)
+return slots?'Revisión a '+slots+' del inicio':'Horas específicas'
+}
 return b.scan_mode==='window24'?'Cada minuto · De 24 h a 5 min antes':'Cada minuto · De 48 h al inicio'
 }
 function timingControls(b,checks){
 return '<section><h2>Horario de revisión</h2><label>Cuándo revisar cada partido<select name=scan_mode><option value=window24>De 24 h a 5 min antes</option><option value=hours>Horas específicas</option><option value=continuous48>De 48 h al inicio</option></select></label>'+
-'<div id=hourOptions><p>Elige una o varias horas antes del inicio.</p>'+checks('scan_hours',scanHours.map(h=>[h,h+' h antes']))+'</div><small id=timingHelp></small></section>'
+'<div id=hourOptions><p>Elige una o varias capturas antes del inicio.</p>'+checks('scan_hours',scanHours.map(h=>[h,formatScanSlot(h)+' antes']))+'</div><small id=timingHelp></small></section>'
 }
 function bindTiming(f,b){
 const select=f.elements.scan_mode
@@ -2895,7 +2903,7 @@ select.value=b.scan_mode||'window24'
 function changeTiming(){
 const fixed=select.value==='hours'
 $('hourOptions').hidden=!fixed
-$('timingHelp').textContent=fixed?'Se evalúa cada captura elegida una vez, con hasta 10 min de margen para recibirla. Sin cuota nueva no se genera señal.':'Revisión cada minuto con cuotas de menos de 6 horas. Capturas a 48, 42, 36, 30, 24, 18, 12, 6, 3 y 1 h, y a 5 min del inicio.'
+$('timingHelp').textContent=fixed?'Se evalúa cada captura elegida una vez, con hasta 10 min de margen para recibirla (5 min antes solo se evalúa antes del inicio). Sin cuota nueva no se genera señal.':'Revisión cada minuto con cuotas de menos de 6 horas. Capturas a 48, 42, 36, 30, 24, 18, 12, 6, 3 y 1 h, y a 5 min del inicio.'
 }
 select.onchange=changeTiming
 changeTiming()
@@ -3122,7 +3130,7 @@ const readYield=allowYield?bindYield(b):null
 const savedMutes=allowLeagueMute?bindLeagueMutes(f,b,editorLeagues):null
 f.onsubmit=async e=>{e.preventDefault();let d=new FormData(f),o=Object.fromEntries(d);if(savedMutes)o.muted_leagues=savedMutes();else o.muted_leagues=[];if(readYield)Object.assign(o,readYield());else Object.assign(o,{auto_mute:false,mute_sample:50,mute_yield:3,mute_wait:true});o.telegram_muted=d.has('telegram_muted');o.bookmaker=o.bookmaker||null;o.leagues=d.getAll('leagues').map(Number);o.markets=d.getAll('markets')
 o.scan_hours=o.scan_mode==='hours'?d.getAll('scan_hours').map(Number):[]
-try{if(o.scan_mode==='hours'&&!o.scan_hours.length)throw Error('Elige al menos una hora de revisión.')
+try{if(o.scan_mode==='hours'&&!o.scan_hours.length)throw Error('Elige al menos un horario de revisión.')
 if(!o.leagues.length||!o.markets.length)throw Error('Selecciona ligas y mercados.')
 if(o.leagues.length>leagueLimit)throw Error('Tu cuenta permite hasta '+leagueLimit+' ligas por bot. Seleccionaste '+o.leagues.length+'.')
 if(!allowConsensus&&o.model===consensusModel)throw Error('Tu cuenta no tiene permiso para Consensus adaptativo.')
