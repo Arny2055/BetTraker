@@ -116,6 +116,6 @@ begin
   assert scanner.ev_range_silent(v_bot,v_bot.model,7.5), 'Future confirmation cannot count';
   update scanner.bot_ev_filter set seed_signature='legacy' where bot=v_bot.id;
   assert not (scanner.bot_ev_filter_status(v_bot)->>'seed_valid')::boolean;
-end $;
+end $$;
 
 rollback;
