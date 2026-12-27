@@ -4,6 +4,7 @@ begin;
 -- The seeded replay lacks some production archive DDL; create the minimal
 -- identical record layout for synthetic R2 data, rolled back below.
 alter table scanner.market_history add column if not exists home_n bigint, add column if not exists away_n bigint;
+alter table scanner.odds_checks add column if not exists book_prices jsonb;
 create table if not exists scanner.r2_blocks(t timestamptz, model text, kick timestamptz, payload text);
 
 do $$

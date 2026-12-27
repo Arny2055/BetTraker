@@ -182,6 +182,33 @@ def verify_backtest_rollbacks(dsn: str, snapshots: dict) -> None:
             raise RuntimeError(f"FAIL rollback {rollback_name}: definition, privileges or configuration differ")
         print(f"PASS rollback {rollback_name}: exact pre-migration definitions, ACLs and config; transaction rolled back")
 
+def verify_r2_backtest_rollback_path(dsn: str, snapshots: dict) -> None:
+    # The replay does not contain the deployed history_all view. Exercise the
+    # identical archive-aware function text using a synthetic view in a rolled
+    # back transaction; behavioral row parity is tested separately.
+    base_name = "20261227015000_backtest_perf_and_timeout.sql"
+    parity_name = "20261227025500_backtest_archive_parity.sql"
+    sig = "public.sc_backtest_prices(uuid,date,date,text,integer)"
+    rollback_dir = ROOT / "docs" / "proposals"
+    full_rollback = (rollback_dir / "backtest-perf-and-timeout-rollback.sql").read_text(encoding="utf-8")
+    parity_rollback = (rollback_dir / "backtest-archive-parity-rollback.sql").read_text(encoding="utf-8")
+    base_ddl = snapshots[base_name][sig]["ddl"].replace("scanner.market_history", "scanner.history_all")
+    prefix = ("begin;\n" + full_rollback
+              + "\ncreate view scanner.history_all as select * from scanner.market_history;\n"
+              + base_ddl + ";\n")
+    original = backtest_snapshot(dsn, prefix, "rollback;")
+    base_patch = (MIGRATIONS / base_name).read_text(encoding="utf-8")
+    parity_patch = (MIGRATIONS / parity_name).read_text(encoding="utf-8")
+    patched = backtest_snapshot(dsn, prefix + base_patch, "rollback;")
+    corrected_prefix = prefix + base_patch + parity_patch
+    corrected = backtest_snapshot(dsn, corrected_prefix, "rollback;")
+    assert "scanner.r2_history_for_kicks(" in corrected[sig]["ddl"]
+    assert "can_frequency or b.model=" in corrected[sig]["ddl"]
+    assert "when can_frequency and p.frequency_snapshot is null" not in corrected[sig]["ddl"]
+    assert backtest_snapshot(dsn, corrected_prefix + parity_rollback, "rollback;") == patched
+    assert backtest_snapshot(dsn, corrected_prefix + full_rollback, "rollback;") == original
+    print("PASS archive-aware R2 patch and both exact rollback paths (synthetic view; no RPC parity claim)")
+
 def run_replay(dsn: str, seeded: bool, snapshots: dict | None = None) -> tuple[list[str], int, list[tuple[str, str, str]]]:
     assert_empty_ephemeral_db(dsn)
     stub = psql(dsn, FIXTURES.read_text(encoding="utf-8"))
@@ -333,6 +360,7 @@ def main() -> None:
                 raise RuntimeError(f"FAIL behavioral {name}: {result.stderr}")
             print(f"PASS behavioral tests/{name} (seeded PG17, assertions on, fixtures rolled back)")
         verify_backtest_rollbacks(dsn, snapshots)
+        verify_r2_backtest_rollback_path(dsn, snapshots)
 
 if __name__ == "__main__":
     main()
