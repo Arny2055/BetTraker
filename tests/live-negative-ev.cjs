@@ -1,0 +1,17 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const h = fs.readFileSync(require('node:path').join(__dirname,'..','index.html'),'utf8');
+const code = h.match(/function negateEvInput\(input\)\{[^\n]+\}/)[0];
+const ctx = {Event: class {constructor(type){this.type=type}}};
+vm.createContext(ctx);vm.runInContext(code,ctx);
+let changes=0;
+const input={value:'5.25',get valueAsNumber(){return Number(this.value)},dispatchEvent(e){assert.equal(e.type,'change');changes++}};
+ctx.negateEvInput(input);assert.equal(input.value,'-5.25');
+ctx.negateEvInput(input);assert.equal(input.value,'5.25');assert.equal(changes,2);
+input.value='not-a-number';ctx.negateEvInput(input);assert.equal(input.value,'not-a-number');
+assert.ok(h.includes("field('min_ev','EV mínimo (%)',-100,100,0.01)"));
+assert.ok(h.includes('data-ev-sign=emin')&&h.includes('data-ev-sign=emax'));
+assert.ok(h.includes("p_min_ev:rules.min_ev"));
+assert.ok(h.includes("['e','EV (%)',0,1000]"),'default remains unchanged');
+console.log('PASS signed EV entry and defaults');
