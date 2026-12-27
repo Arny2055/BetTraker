@@ -1994,14 +1994,16 @@ function yieldComparison(b,ps,stake,unit){
 // Compare only picks with a recorded first EV gate decision; never reapply today's ranges.
 function evProfitKey(p){return JSON.stringify([String(p.fid),p.market,p.entry_kick])}
 function evProfitGroups(ps,decisions){
- const byKey=new Map(decisions.map(d=>[evProfitKey(d),d])),evaluated=[],pass=[],silent=[]
+ const byKey=new Map(decisions.map(d=>[evProfitKey(d),d])),evaluated=[],pass=[],silent=[],first=[],firstPass=[],firstSilent=[]
  for(const p of ps){
   const d=byKey.get(evProfitKey(p))
   if(!d||!['pass','silent'].includes(d.decision)||p.model!==d.model||p.book!==d.book||p.seen!==d.seen||
     Number(p.price)!==Number(d.price)||(p.ev==null)!==(d.ev==null)||(p.ev!=null&&Number(p.ev)!==Number(d.ev)))continue
-  evaluated.push(p);(d.decision==='pass'?pass:silent).push(p)
+  first.push(p);(d.decision==='pass'?firstPass:firstSilent).push(p)
+  if(!['pass','silent'].includes(d.last_decision)||d.last_revision==null||!d.last_decided_at)continue
+  evaluated.push(p);(d.last_decision==='pass'?pass:silent).push(p)
  }
- return {evaluated,pass,silent,unknown:ps.length-evaluated.length}
+ return {evaluated,pass,silent,first,firstPass,firstSilent,firstOnly:first.length-evaluated.length,unknown:ps.length-first.length}
 }
 function evProfitInterval(ev){
  if(ev==null||!Number.isFinite(Number(ev)))return 'unknown'
@@ -2013,8 +2015,11 @@ function evStrategyProfit(b,ps,decisions,stake,unit,openRisk){
  if(decisions===null)return title+'<small>Consultando decisiones reales del filtro EV…</small>'
  if(decisions===false)return title+'<small role=status>No se pudo consultar la evidencia del filtro EV. Actualiza para reintentar.</small>'
  const g=evProfitGroups(ps,decisions),rows=[g.evaluated,g.pass,g.silent],m=rows.map(r=>stats(r,stake))
- const intro=title+'<small>Comparación prospectiva a stake fijo sobre señales con primer dictamen EV registrado. Una decisión autorizada no confirma envío por Telegram. No incluye simulaciones de Backtesting.</small>'
- if(!g.evaluated.length)return intro+'<p>Esperando señales evaluadas por el filtro EV. '+g.unknown+' señales sin clasificación verificable; no se atribuyen a la estrategia.</p>'
+ const intro=title+'<small>Comparación prospectiva a stake fijo según el último dictamen EV observado, no necesariamente definitivo. Una decisión autorizada no confirma envío por Telegram. No incluye simulaciones de Backtesting.</small>'
+ const firstMetrics=[g.first,g.firstPass,g.firstSilent].map(r=>stats(r,stake))
+ const firstPanel=g.first.length?'<details><summary>Primera evaluación EV · '+g.first.length+' señales</summary><small>Muestra histórica de primeras evaluaciones (incluye '+g.firstOnly+' sin último dictamen registrado). No representa el último dictamen.</small><div class=btScopeRows>'+firstMetrics.map((v,i)=>'<div class=btScopeRow><span>'+['Bot original · misma muestra','Autorizadas inicialmente','Silenciadas inicialmente'][i]+'</span><strong>'+(v.n?signed(v.profit)+' '+esc(unit):'—')+' · '+v.n+' liquidadas</strong></div>').join('')+'</div></details>':''
+ const coverage='<small>'+g.unknown+' señales sin clasificación verificable · '+g.firstOnly+' solo con primera evaluación; no se incluyen en la comparación del último dictamen. No se reconstruyen decisiones pasadas.</small>'
+ if(!g.evaluated.length)return intro+'<p>Esperando señales con último dictamen EV registrado.</p>'+coverage+firstPanel
  const line=(label,fn)=>'<div style="display:grid;grid-template-columns:1.15fr repeat(3,1fr);gap:4px;padding:7px 0;border-bottom:1px solid #8099aa33;font-size:clamp(11px,3vw,14px);overflow-wrap:anywhere"><span>'+label+'</span>'+m.map((v,i)=>'<span style="text-align:right">'+fn(v,i)+'</span>').join('')+'</div>'
  const settled=g.silent.filter(p=>!['rescheduled','postponed'].includes(p.eval_state)&&p.profit!=null&&Number(p.profit)!==0)
  const avoided=-settled.filter(p=>Number(p.profit)<0).reduce((n,p)=>n+Number(p.profit),0)*stake,omitted=settled.filter(p=>Number(p.profit)>0).reduce((n,p)=>n+Number(p.profit),0)*stake
@@ -2025,11 +2030,11 @@ function evStrategyProfit(b,ps,decisions,stake,unit,openRisk){
   const p=intervals.get(k),all=stats(p,stake),admitted=stats(p.filter(x=>admittedSet.has(x)),stake)
   return '<div class=btScopeRow><span><strong>'+esc(evBucketLabels[k]||'Sin EV')+'</strong><small>'+all.n+' liquidadas · '+admitted.n+' autorizadas liquidadas</small></span><span><small>Original '+(all.n?signed(all.profit)+' '+esc(unit):'—')+' · '+all.roi+'</small><strong>EV '+(admitted.n?signed(admitted.profit)+' '+esc(unit):'—')+'</strong><small>'+admitted.roi+'</small></span></div>'
  }).join('')+'</div></details>'
- return intro+line('Grupo',(_,i)=>['Original','Autorizadas','Silenciadas'][i])+line('Señales',(_,i)=>rows[i].length)+line('Liquidadas',v=>v.n)+line('Profit ('+esc(unit)+')',v=>v.n?signed(v.profit):'—')+line('Yield',v=>v.roi)+line('Acierto',v=>v.n?fmt(100*v.wins/v.n)+'%':'—')+line('Pendientes',v=>v.pending)+line('Anuladas',v=>v.voided)+
- '<p>Mejora simulada frente a la misma muestra: <strong>'+(m[0].n?signed(m[1].profit-m[0].profit)+' '+esc(unit):'—')+'</strong><br>Pérdidas evitadas '+fmt(avoided)+' '+esc(unit)+' · Ganancias omitidas '+fmt(omitted)+' '+esc(unit)+'</p>'+
- '<small>'+g.unknown+' señales sin clasificación verificable, solo en total del bot. Las decisiones no se recalculan si cambian los rangos.</small>'+breakdown+
- '<h4>Original · muestra evaluada</h4>'+profitEvolutionPanel({key:'ev-original',picks:g.evaluated},stake,unit,openRisk)+
- '<h4>Estrategia EV · autorizadas</h4>'+profitEvolutionPanel({key:'ev-pass',picks:g.pass},stake,unit,openRisk)
+ return intro+line('Grupo',(_,i)=>['Bot original · misma muestra','Autorizadas · último EV','Silenciadas · último EV'][i])+line('Señales',(_,i)=>rows[i].length)+line('Liquidadas',v=>v.n)+line('Profit ('+esc(unit)+')',v=>v.n?signed(v.profit):'—')+line('Yield',v=>v.roi)+line('Acierto',v=>v.n?fmt(100*v.wins/v.n)+'%':'—')+line('Pendientes',v=>v.pending)+line('Anuladas',v=>v.voided)+
+ '<p>Mejora simulada frente a la misma muestra: <strong>'+(m[0].n?signed(m[1].profit-m[0].profit)+' '+esc(unit):'—')+'</strong><br>Pérdidas evitadas '+fmt(avoided)+' '+esc(unit)+' · Ganancias omitidas '+fmt(omitted)+' '+esc(unit)+'<br><small>Resultado contrafactual de la muestra; no equivale a ahorro real.</small></p>'+
+ coverage+firstPanel+breakdown+
+ '<h4>Bot original · misma muestra</h4>'+profitEvolutionPanel({key:'ev-original',picks:g.evaluated},stake,unit,openRisk)+
+ '<h4>Estrategia EV · último dictamen autorizado</h4>'+profitEvolutionPanel({key:'ev-pass',picks:g.pass},stake,unit,openRisk)
 }
 async function loadEvProfitDecisions(bot,alive){
  const rows=[];let cursor={}
