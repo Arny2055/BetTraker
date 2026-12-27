@@ -152,7 +152,37 @@ def compare_baseline(
 
     return regressions, changed, improved
 
-def run_replay(dsn: str, seeded: bool) -> tuple[list[str], int, list[tuple[str, str, str]]]:
+# Function definitions, ACLs and configuration before each migration; used only
+# in the already guarded disposable replay. No application data is collected.
+BACKTEST_SNAPSHOT_SQL = """
+select jsonb_object_agg(sig, case when p.oid is null then null else
+    jsonb_build_object('ddl',pg_get_functiondef(p.oid),'acl',p.proacl,'owner',p.proowner) end)
+from (values ('public.sc_backtest_prices(uuid,date,date,text,integer)'),
+             ('public.sc_compare_six(uuid,date,date,text)'),
+             ('public.sc_compare_frequency(uuid,date,date,text)'),
+             ('scanner.archive_start_for(text,text)'),
+             ('scanner.r2_history_for_kicks(text,text[],timestamp with time zone[],boolean)')) v(sig)
+left join pg_proc p on p.oid=to_regprocedure(sig);
+"""
+
+def backtest_snapshot(dsn: str, prefix: str = "", suffix: str = "") -> dict:
+    r = psql(dsn, prefix + "\n" + BACKTEST_SNAPSHOT_SQL + "\n" + suffix, tuples_only=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"Backtest rollback verification failed: {r.stderr}")
+    return json.loads(next(line for line in r.stdout.splitlines() if line.startswith("{")))
+
+def verify_backtest_rollbacks(dsn: str, snapshots: dict) -> None:
+    for migration, rollback_name in (
+        ("20261227025500_backtest_archive_parity.sql", "backtest-archive-parity-rollback.sql"),
+        ("20261227015000_backtest_perf_and_timeout.sql", "backtest-perf-and-timeout-rollback.sql"),
+    ):
+        rollback_sql = (ROOT / "docs" / "proposals" / rollback_name).read_text(encoding="utf-8")
+        actual = backtest_snapshot(dsn, "begin;\n" + rollback_sql, "rollback;")
+        if actual != snapshots[migration]:
+            raise RuntimeError(f"FAIL rollback {rollback_name}: definition, privileges or configuration differ")
+        print(f"PASS rollback {rollback_name}: exact pre-migration definitions, ACLs and config; transaction rolled back")
+
+def run_replay(dsn: str, seeded: bool, snapshots: dict | None = None) -> tuple[list[str], int, list[tuple[str, str, str]]]:
     assert_empty_ephemeral_db(dsn)
     stub = psql(dsn, FIXTURES.read_text(encoding="utf-8"))
     if stub.returncode != 0:
@@ -167,6 +197,8 @@ def run_replay(dsn: str, seeded: bool) -> tuple[list[str], int, list[tuple[str, 
             if sr.returncode != 0:
                 sys.stderr.write(f"FAIL seed for {f.name}: {sr.stderr.strip()}\n")
                 sys.exit(1)
+        if snapshots is not None and f.name in ("20261227015000_backtest_perf_and_timeout.sql", "20261227025500_backtest_archive_parity.sql"):
+            snapshots[f.name] = backtest_snapshot(dsn)
         r = psql(dsn, f.read_text(encoding="utf-8", errors="ignore"), single_tx=True)
         if r.returncode == 0:
             ok += 1
@@ -273,7 +305,8 @@ def main() -> None:
     behavioral = "--match-behavioral" in sys.argv
     if behavioral and (not seeded or baseline_path is None):
         raise ValueError("Match behavioral tests require seeded replay and checked baseline")
-    names, ok, fails = run_replay(dsn, seeded=seeded)
+    snapshots = {} if behavioral else None
+    names, ok, fails = run_replay(dsn, seeded=seeded, snapshots=snapshots)
     mode = "SEEDED" if seeded else "RAW"
     print(f"PG17 REPLAY ({mode}): ok={ok}, fail={len(fails)}, total={len(names)}")
     for name, cat, line in fails:
@@ -294,11 +327,12 @@ def main() -> None:
         )
 
     if behavioral:
-        for name in ("bot-timing-5m.sql", "match-prematch-frequency.sql"):
+        for name in ("bot-timing-5m.sql", "match-prematch-frequency.sql", "backtest-perf-timeout.sql"):
             result = psql(dsn, "set plpgsql.check_asserts=on;\n" + (ROOT / "tests" / name).read_text(encoding="utf-8"))
             if result.returncode != 0:
                 raise RuntimeError(f"FAIL behavioral {name}: {result.stderr}")
             print(f"PASS behavioral tests/{name} (seeded PG17, assertions on, fixtures rolled back)")
+        verify_backtest_rollbacks(dsn, snapshots)
 
 if __name__ == "__main__":
     main()
