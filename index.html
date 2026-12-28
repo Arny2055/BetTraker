@@ -3338,6 +3338,81 @@ function bindPossibleBotFilter(button,status,cards,alive,owner){
  updateButton()
  if(possibleBotFilterPreference.enabled)enable()
 }
+function evTodayGroups(pages,now=Date.now()){
+ const today=date(now),groups=new Map(),conflicts=new Set()
+ for(const page of pages){
+  if(date(page.as_of)!==today)throw Error('La fecha cambió')
+  if(!page.bot)continue
+  for(const r of page.rows){
+   if(r.day!==0||date(r.kick)!==today||Date.parse(r.kick)<=now)continue
+   if(!Number.isSafeInteger(r.fid)||!labels[r.market]||r.prob==null||r.ev==null||r.price==null||![r.prob,r.ev,r.price].every(x=>Number.isFinite(Number(x))))throw Error('Datos no válidos')
+   const kick=Date.parse(r.kick)
+   if(!groups.has(r.fid))groups.set(r.fid,{...r,kickMs:kick,entries:new Map()})
+   const group=groups.get(r.fid)
+   if(group.kickMs!==kick){conflicts.add(r.fid);continue}
+   const key=page.bot.id+'|'+r.market
+   const previous=group.entries.get(key)
+   if(!previous||Date.parse(r.seen)>Date.parse(previous.seen))group.entries.set(key,{...r,bot:page.bot})
+  }
+ }
+ for(const fid of conflicts)groups.delete(fid)
+ return {matches:[...groups.values()].sort((a,b)=>a.kickMs-b.kickMs||a.fid-b.fid),conflicts:conflicts.size}
+}
+async function loadEvToday(alive,maxPages,progress,lookup=after=>request('rest/v1/rpc/sc_ev_possibles_today',{after_bot:after})){
+ const pages=[]
+ let after=null
+ for(let i=0;i<maxPages&&alive();i++){
+  const page=await lookup(after)
+  if(!alive())return null
+  if(!page||!Number.isFinite(Date.parse(page.as_of))||!Array.isArray(page.rows)||(!page.bot&&(page.rows.length||page.next!=null))||(page.bot&&(!page.bot.id||typeof page.bot.name!=='string'||(after&&page.bot.id<=after)))||(page.next!=null&&page.next!==page.bot?.id))throw Error('Respuesta no válida')
+  if(pages.length&&date(page.as_of)!==date(pages[0].as_of))throw Error('La fecha cambió')
+  pages.push(page)
+  progress(pages.filter(p=>p.bot).length)
+  if(page.next==null)return pages
+  after=page.next
+ }
+ if(!alive())return null
+ throw Error('Consulta incompleta')
+}
+function evTodayMarkup(result){
+ return result.matches.map(g=>{
+  const league=leagues.find(l=>l.id===g.lid)
+  const entries=[...g.entries.values()].sort((a,b)=>a.bot.name.localeCompare(b.bot.name)||a.market.localeCompare(b.market))
+  return '<article><small>'+esc(league?.name||'')+' · '+time(g.kick)+'</small><h3>'+esc(g.home)+' vs '+esc(g.away)+'</h3>'+entries.map(r=>'<div class=btScopeRow><span><strong>'+esc(r.bot.name)+'</strong><small>'+esc(labels[r.market])+' · '+esc(r.book)+' · Cuota '+fmt(r.price)+'</small><small>Captura '+time(r.seen)+(r.bucket?' · Rango '+esc(evBucketLabels[r.bucket]||r.bucket):'')+'</small></span><span><strong>EV '+signed(r.ev)+'%</strong><small>Prob. '+fmt(Number(r.prob)*100)+'%</small></span></div>').join('')+'<small>Posible · Sin señal registrada</small></article>'
+ }).join('')
+}
+function bindEvToday(panel,alive,maxPages){
+ const status=panel.querySelector('[data-ev-today-status]'),out=panel.querySelector('[data-ev-today-rows]'),refresh=panel.querySelector('[data-ev-today-refresh]'),count=panel.querySelector('[data-ev-today-count]')
+ let busy=false,loaded=false,revision=0,checkedAt=0
+ async function load(){
+  if(!alive()||!panel.open||busy)return
+  busy=true;loaded=false;refresh.disabled=true;out.innerHTML='';count.textContent='';status.textContent='Consultando bots con filtro EV…'
+  const run=++revision,current=()=>alive()&&panel.open&&revision===run
+  // Serialize with the existing visibility filter; no queries on closed panels.
+  const task=possibleBotFilterQueue.catch(()=>{}).then(()=>loadEvToday(current,maxPages,n=>{if(current())status.textContent='Consultando bots con filtro EV · '+n+' revisados…'}))
+  possibleBotFilterQueue=task
+  try{
+   const pages=await task
+   if(!current()||!pages)return
+   const grouped=evTodayGroups(pages),n=pages.filter(p=>p.bot).length
+   count.textContent=grouped.matches.length+' '+(grouped.matches.length===1?'partido':'partidos')
+   status.textContent=(n?'Consulta '+date(pages[pages.length-1].as_of)+' '+time(pages[pages.length-1].as_of)+' · '+n+' bots con filtro activo.':'No hay bots activos con filtro EV habilitado.')+(grouped.conflicts?' '+grouped.conflicts+' partidos cambiaron de horario; actualiza para confirmarlos.':'')
+   out.innerHTML=evTodayMarkup(grouped)||(n?'<p>Sin posibles partidos de hoy con datos vigentes.</p>':'')
+   loaded=true;checkedAt=Date.now()
+  }catch{
+   if(current()){status.textContent='No se pudo completar la consulta. Actualiza para volver a intentar.';out.innerHTML='';loaded=true;checkedAt=Date.now()}
+  }finally{
+   busy=false
+   if(alive()){refresh.disabled=false;if(panel.open&&!loaded)load()}
+  }
+ }
+ refresh.onclick=load
+ panel.ontoggle=()=>{
+  if(!panel.open){revision++;return}
+  if(!loaded||date(checkedAt)!==date(Date.now())||Date.now()-checkedAt>60000)load()
+ }
+ if(panel.open)load()
+}
 async function botList(v){
  if(!session)return accountPage()
  const [capacity,preBots]=await Promise.all([request('rest/v1/rpc/sc_capacity',{}),botSection==='pre'?api('bots?order=name'):null])
@@ -3410,6 +3485,11 @@ sortCards()
  if(bs.length){
   const button=$('botPossibleFilter'),status=$('botPossibleFilterStatus'),owner=session?.email
   bindPossibleBotFilter(button,status,cards,()=>version===v&&session?.email===owner&&button.isConnected,owner)
+  if(access.ev_filter===true){
+   app.querySelector('section').insertAdjacentHTML('afterend','<details class="league dayGroup" id=evTodayPanel><summary><strong>Posibles EV de hoy<small>Bots con filtro EV activo</small></strong><b data-ev-today-count></b></summary><section><div class=row><small>Cuotas vigentes almacenadas · No son señales oficiales.</small><button type=button data-ev-today-refresh>Actualizar</button></div><p role=status data-ev-today-status>Abre para consultar los partidos de hoy.</p><div data-ev-today-rows></div></section></details>')
+   const evToday=$('evTodayPanel')
+   bindEvToday(evToday,()=>version===v&&session?.email===owner&&evToday.isConnected,bs.length+1)
+  }
  }
 }
 const scanHours=[48,24,12,6,3,1,0]
