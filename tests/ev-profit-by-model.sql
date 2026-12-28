@@ -12,7 +12,7 @@ create table scanner.bot_ev_decisions(bot uuid,fid int,market text,entry_kick ti
   primary key(bot,fid,market,entry_kick));
 create table public.sc_picks(bot uuid,fid int,market text,entry_kick timestamptz,rules jsonb,price numeric,book text,ev numeric,seen timestamptz,
   profit numeric,eval_state text,primary key(bot,fid,market,entry_kick));
-create table scanner.alerts(bot uuid,fid int,market text,kick timestamptz,model text,price numeric,book text,ev numeric,seen timestamptz,state text,sent_at timestamptz);
+create table scanner.alerts(bot uuid,fid int,market text,kick timestamptz,model text,price numeric,book text,ev numeric,seen timestamptz,state text,sent_at timestamptz,message_id bigint);
 create function scanner.verified_account() returns uuid language sql stable as $$ select nullif(current_setting('test.uid',true),'')::uuid $$;
 create function scanner.has_access(who uuid,feature text) returns boolean language sql stable as $$
   select who is not null and feature='ev_filter' and coalesce(current_setting('test.ev_access',true),'')<>'denied'
@@ -52,10 +52,11 @@ select bot,fid,market,case when fid=22 then entry_kick+interval '1d' else entry_
  case when fid=9 then price+1 else price end,case when fid=20 then 'Other' else book end,
  case when fid=21 then ev+1 else ev end,seen,
  case when fid=8 then 'failed' else 'sent' end,
- case when fid=14 then decided_at-interval '1s' when fid=18 then null else decided_at+interval '1s' end
+ case when fid=14 then decided_at-interval '1s' when fid=18 then null else decided_at+interval '1s' end,1
 from scanner.bot_ev_decisions where fid<>15;
 -- EXISTS must never multiply a pick if a redundant delivery is present in a fixture.
 insert into scanner.alerts select * from scanner.alerts where fid=1;
+__EV_MODEL_PROFIT_ACK__
 set role authenticated;
 select set_config('test.uid','20000000-0000-0000-0000-000000000001',false);
 do $$ declare result jsonb; geo jsonb; cmp jsonb;
@@ -85,6 +86,40 @@ do $$ begin
  assert has_function_privilege('authenticated','public.sc_ev_profit_by_model()','execute');
  assert not has_table_privilege('authenticated','scanner.alerts','select');
  assert not has_table_privilege('authenticated','scanner.bot_ev_decisions','select');
+end $$;
+-- Both redundant alert records for fid=1 are missing a valid acknowledgement.
+update scanner.alerts set message_id=null where fid=1;
+update scanner.alerts set message_id=0 where ctid=(select ctid from scanner.alerts where fid=1 order by ctid limit 1);
+set role authenticated;
+select set_config('test.uid','20000000-0000-0000-0000-000000000001',false);
+do $$ declare geo jsonb;
+begin
+ select r into geo from jsonb_array_elements(public.sc_ev_profit_by_model()->'rows') r where r->>'model'='geo_poisson_v1';
+ assert (geo->>'sent')::int=6 and (geo->>'wins')::int=1 and (geo->>'profit')::numeric=-.5,geo::text;
+end $$;
+reset role;
+-- Roll back only the acknowledgement change: original count and ACL are retained.
+__EV_MODEL_PROFIT_ACK_ROLLBACK__
+set role authenticated;
+do $$ declare geo jsonb;
+begin
+ select r into geo from jsonb_array_elements(public.sc_ev_profit_by_model()->'rows') r where r->>'model'='geo_poisson_v1';
+ assert (geo->>'sent')::int=7 and (geo->>'wins')::int=2 and (geo->>'profit')::numeric=.3,geo::text;
+end $$;
+reset role;
+-- One valid duplicate is sufficient, not two deliveries.
+update scanner.alerts set message_id=42 where ctid=(select ctid from scanner.alerts where fid=1 order by ctid limit 1);
+__EV_MODEL_PROFIT_ACK__
+set role authenticated;
+do $$ declare geo jsonb;
+begin
+ select r into geo from jsonb_array_elements(public.sc_ev_profit_by_model()->'rows') r where r->>'model'='geo_poisson_v1';
+ assert (geo->>'sent')::int=7 and (geo->>'profit')::numeric=.3,geo::text;
+end $$;
+reset role;
+do $$ begin
+ assert not has_function_privilege('anon','public.sc_ev_profit_by_model()','execute');
+ assert has_function_privilege('authenticated','public.sc_ev_profit_by_model()','execute');
 end $$;
 update public.sc_bots set markets=array['Y'] where right(id::text,1)='1';
 update public.sc_bots set active=false where right(id::text,1)='9';
