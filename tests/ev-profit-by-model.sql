@@ -92,35 +92,35 @@ update scanner.alerts set message_id=null where fid=1;
 update scanner.alerts set message_id=0 where ctid=(select ctid from scanner.alerts where fid=1 order by ctid limit 1);
 set role authenticated;
 select set_config('test.uid','20000000-0000-0000-0000-000000000001',false);
-do $ declare geo jsonb;
+do $$ declare geo jsonb;
 begin
  select r into geo from jsonb_array_elements(public.sc_ev_profit_by_model()->'rows') r where r->>'model'='geo_poisson_v1';
  assert (geo->>'sent')::int=6 and (geo->>'wins')::int=1 and (geo->>'profit')::numeric=-.5,geo::text;
-end $;
+end $$;
 reset role;
 -- Roll back only the acknowledgement change: original count and ACL are retained.
 __EV_MODEL_PROFIT_ACK_ROLLBACK__
 set role authenticated;
-do $ declare geo jsonb;
+do $$ declare geo jsonb;
 begin
  select r into geo from jsonb_array_elements(public.sc_ev_profit_by_model()->'rows') r where r->>'model'='geo_poisson_v1';
  assert (geo->>'sent')::int=7 and (geo->>'wins')::int=2 and (geo->>'profit')::numeric=.3,geo::text;
-end $;
+end $$;
 reset role;
 -- One valid duplicate is sufficient, not two deliveries.
 update scanner.alerts set message_id=42 where ctid=(select ctid from scanner.alerts where fid=1 order by ctid limit 1);
 __EV_MODEL_PROFIT_ACK__
 set role authenticated;
-do $ declare geo jsonb;
+do $$ declare geo jsonb;
 begin
  select r into geo from jsonb_array_elements(public.sc_ev_profit_by_model()->'rows') r where r->>'model'='geo_poisson_v1';
  assert (geo->>'sent')::int=7 and (geo->>'profit')::numeric=.3,geo::text;
-end $;
+end $$;
 reset role;
-do $ begin
+do $$ begin
  assert not has_function_privilege('anon','public.sc_ev_profit_by_model()','execute');
  assert has_function_privilege('authenticated','public.sc_ev_profit_by_model()','execute');
-end $;
+end $$;
 update public.sc_bots set markets=array['Y'] where right(id::text,1)='1';
 update public.sc_bots set active=false where right(id::text,1)='9';
 set role authenticated;
