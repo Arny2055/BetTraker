@@ -3406,13 +3406,15 @@ function bindEvToday(panel,alive,maxPages){
   stopTimer()
   if(!alive()){deactivate();snapshot=null;return}
   if(!panel.open||!snapshot)return
-  const pages=snapshot,now=Date.now()
+  const {pages}=snapshot,now=Date.now()
   if(date(pages[0].as_of)!==date(now)){
    snapshot=null;out.innerHTML='';count.textContent=''
    status.textContent='Consulta vencida al cambiar de día. Actualiza para consultar los partidos de hoy.'
    return
   }
-  const grouped=evTodayGroups(pages,now),n=pages.filter(p=>p.bot).length
+  // A cached snapshot can only lose candidates; never resurrect conflicts or expired games.
+  const grouped=snapshot.grouped??=evTodayGroups(pages,now),n=pages.filter(p=>p.bot).length
+  grouped.matches=grouped.matches.filter(g=>g.kickMs>now)
   count.textContent=grouped.matches.length+' '+(grouped.matches.length===1?'partido':'partidos')
   status.textContent=(n?'Consulta '+date(pages[pages.length-1].as_of)+' '+time(pages[pages.length-1].as_of)+' · '+n+' bots con filtro activo.':'No hay bots activos con filtro EV habilitado.')+(grouped.conflicts?' '+grouped.conflicts+' partidos cambiaron de horario; actualiza para confirmarlos.':'')
   out.innerHTML=evTodayMarkup(grouped)||(n?'<p>Sin posibles partidos de hoy con datos vigentes.</p>':'')
@@ -3441,7 +3443,7 @@ function bindEvToday(panel,alive,maxPages){
   try{
    const pages=await task
    if(!current()||!pages)return
-   snapshot=pages;render()
+   snapshot={pages};render()
    loaded=true;checkedAt=Date.now()
   }catch{
    if(current()){snapshot=null;stopTimer();status.textContent='No se pudo completar la consulta. Actualiza para volver a intentar.';out.innerHTML='';count.textContent='';loaded=true;checkedAt=Date.now()}
