@@ -73,7 +73,7 @@ from public.sc_board g cross join unnest(array['O','U']) m where not (g.id=19 an
 insert into scanner.odds_checks
 select g.id, case when g.id=8 then g.kick-interval '2 hours' else g.kick end,
  180,case when g.id=7 then now()-interval '7 hours' else now()-interval '1 minute' end,null,
- false,null,
+ g.id=18,case when g.id=18 then now()-interval '7 hours' end,
  jsonb_build_object('Best',jsonb_build_object('O',case when g.id=11 then 1.6 else 1.8 end,'U',2.1))
  || case when g.id=3 then '{}'::jsonb else '{"Fixed":{"O":1.85,"U":2.3}}'::jsonb end,
  null,jsonb_build_object('pass',g.id<>13,'bayes',jsonb_build_object('O',.6,'U',.4)),g.kick-interval '3 hours',now()
