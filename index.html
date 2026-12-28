@@ -391,8 +391,9 @@ body:has(#tabs #bots.on):not(:has(#scores)) header{margin:8px 0 14px}
 :where(body:has(#tabs #bots.on):not(:has(#scores))) #app #botSectionNav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:10px 0;padding:5px;background:#061d29;border:1px solid #234654;border-radius:10px}
 :where(body:has(#tabs #bots.on):not(:has(#scores))) #app #botSectionNav button{min-width:0;min-height:44px;padding:8px 5px;font-size:14px}
 :where(body:has(#tabs #bots.on):not(:has(#scores))) #app #returnBots{margin:0 0 9px}
-:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #reviewNav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin:9px 0 12px;padding:6px;background:#061d29;border:1px solid #183845;border-radius:10px}
-:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #reviewNav:has(button[data-view=leagueProfit]){grid-template-columns:repeat(5,minmax(0,1fr))}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #reviewNav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;margin:9px 0 12px;padding:6px;background:#061d29;border:1px solid #183845;border-radius:10px}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #reviewNav:has(button[data-view=leagueProfit]){grid-template-columns:repeat(6,minmax(0,1fr))}
+@media(max-width:559px){:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #reviewNav,:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #reviewNav:has(button[data-view=leagueProfit]){grid-template-columns:repeat(3,minmax(0,1fr))}}
 :where(body:has(#tabs #bots.on):not(:has(#scores))) #app #reviewNav button{padding:8px 3px;font-size:11px;min-height:44px;border-radius:7px;white-space:normal;overflow-wrap:anywhere;font-weight:650}
 :where(body:has(#tabs #bots.on):not(:has(#scores))) #app #reviewNav button:last-child{grid-column:auto}
 :where(body:has(#tabs #bots.on):not(:has(#scores))) #app #reviewNav button.on{background:#17433f;color:#72ffda;border-color:#478c80}
@@ -2858,6 +2859,38 @@ if(open)opened=true
 return '<details class="league dayGroup"'+(open?' open':'')+'><summary><strong>'+name+'<small>'+label+'</small></strong><b>'+items.length+(items.length===1?' señal':' señales')+'</b></summary>'+(items.map(x=>pickCard(x,b)).join('')||'<p style="margin:0 15px 15px">Sin señales para este día.</p>')+'</details>'
 }).join('')
 }
+function possibleCard(row){
+ const league=leagues.find(l=>l.id===row.lid)
+ return '<article><small>'+esc(league?.name||'')+' · '+date(row.kick)+' · '+time(row.kick)+'</small><h3>'+esc(row.home)+' vs '+esc(row.away)+'</h3><b>'+esc(labels[row.market])+' @ '+fmt(row.price)+'</b> · '+esc(row.book)+'<p>'+(row.prob==null?'Frecuencias históricas · Reglas cumplidas':'Probabilidad '+fmt(row.prob*100)+'% · EV '+signed(row.ev)+'%')+'</p><small>Cuota capturada · '+date(row.seen)+' '+time(row.seen)+'</small><p>Posible · Sin señal registrada</p></article>'
+}
+function possibleDays(rows,asOf){
+ const groups=[[],[],[]]
+ for(const row of rows){
+  if(Number.isInteger(row.day)&&row.day>=0&&row.day<=2&&Date.parse(row.kick)>Date.parse(asOf))groups[row.day].push(row)
+ }
+ const base=Date.parse(date(asOf)+'T12:00:00Z')
+ let opened=false
+ return ['Hoy','Mañana','Pasado mañana'].map((name,i)=>{
+  const items=groups[i].sort((a,b)=>Date.parse(a.kick)-Date.parse(b.kick)||a.fid-b.fid||a.market.localeCompare(b.market))
+  const label=new Date(base+i*86400000).toLocaleDateString('es-MX',{timeZone:zone,weekday:'long',day:'numeric',month:'long'})
+  const open=!opened&&items.length>0
+  if(open)opened=true
+  return '<details class="league dayGroup"'+(open?' open':'')+'><summary><strong>'+name+'<small>'+label+'</small></strong><b>'+items.length+(items.length===1?' posible':' posibles')+'</b></summary>'+(items.map(possibleCard).join('')||'<p style="margin:0 15px 15px">Sin posibles señales con datos vigentes.</p>')+'</details>'
+ }).join('')
+}
+async function possiblePanel(root,b,alive,refresh){
+ root.innerHTML='<p role=status>Consultando posibles señales…</p>'
+ try{
+  const data=await request('rest/v1/rpc/sc_bot_possibles',{target:b.id})
+  if(!alive())return
+  if(!data||!['ok','paused'].includes(data.state)||!Array.isArray(data.rows)||!Number.isFinite(Date.parse(data.as_of)))throw Error('Respuesta no válida')
+  root.innerHTML='<section><div class=row><strong>Posibles señales</strong><button type=button data-possible-refresh>Actualizar</button></div><small>Consulta del '+date(data.as_of)+' a las '+time(data.as_of)+' · Cuotas almacenadas. No son señales oficiales y pueden cambiar cuando se revise el bot.</small>'+(data.state==='paused'?'<p>El bot está pausado o no dispone de los permisos necesarios.</p>':'')+'</section>'+possibleDays(data.rows,data.as_of)
+ }catch{
+  if(!alive())return
+  root.innerHTML='<section><p role=status>No se pudieron consultar las posibles señales. Vuelve a intentar.</p><button type=button data-possible-refresh>Actualizar</button></section>'
+ }
+ root.querySelector('[data-possible-refresh]').onclick=refresh
+}
 function muteControl(){
 return '<div class=muteBox><button type=button class=muteToggle></button><small role=status></small></div>'
 }
@@ -2887,16 +2920,23 @@ update()
 function botStatusBadge(active){return '<span class="botStatus '+(active?'isActive':'isPaused')+'">'+(active?'ACTIVO':'PAUSADO')+'</span>'}
 function review(b,ps,view='next'){
 reviewing={id:b.id,view}
-app.innerHTML='<button id=returnBots>← Mis bots</button><section>'+botStatusBadge(b.active)+'<h2>'+esc(b.name)+'</h2><small>'+b.leagues.length+' ligas · '+b.markets.map(m=>labels[m]).join(' · ')+'</small><p>'+methodName(b)+' · '+timing(b)+'</p><small>Cuotas · '+esc(bookmakerName(b))+'</small>'+muteControl()+'</section><nav id=reviewNav><button data-view=past>Historial</button><button data-view=next>Próximos</button><button data-view=profit>Profit</button>'+(b.access?.league_profit?'<button data-view=leagueProfit>Por liga</button>':'')+'<button data-view=backtest>Backtesting</button></nav><div id=detail></div>'
+app.innerHTML='<button id=returnBots>← Mis bots</button><section>'+botStatusBadge(b.active)+'<h2>'+esc(b.name)+'</h2><small>'+b.leagues.length+' ligas · '+b.markets.map(m=>labels[m]).join(' · ')+'</small><p>'+methodName(b)+' · '+timing(b)+'</p><small>Cuotas · '+esc(bookmakerName(b))+'</small>'+muteControl()+'</section><nav id=reviewNav><button data-view=past>Historial</button><button data-view=next>Próximos</button><button data-view=possible>Posibles</button><button data-view=profit>Profit</button>'+(b.access?.league_profit?'<button data-view=leagueProfit>Por liga</button>':'')+'<button data-view=backtest>Backtesting</button></nav><div id=detail></div>'
 bindMute(app,b)
 $('returnBots').onclick=()=>{reviewing=null;render('bots')}
+let viewRevision=0
+const owner=session?.email, reviewState=reviewing, reviewVersion=version
 function show(which){
+const revision=++viewRevision
 if(which==='leagueProfit'&&!b.access?.league_profit)which='profit'
 reviewing.view=which
 for(const btn of $('reviewNav').children)btn.className=btn.dataset.view===which?'on':''
 if(which==='profit')return profitPanel(b,ps)
 if(which==='leagueProfit')return leagueProfitPanel(b,ps)
 if(which==='backtest')return backtestPanel(b)
+if(which==='possible'){
+ const root=$('detail')
+ return possiblePanel(root,b,()=>revision===viewRevision&&reviewing===reviewState&&version===reviewVersion&&session?.email===owner&&root.isConnected,()=>render('bots'))
+}
 const future=which==='next',rows=ps.filter(x=>upcoming(x)===future)
 if(future){
 $('detail').innerHTML='<p>Cuotas registradas al detectar cada señal</p>'+upcomingDays(rows,b)
