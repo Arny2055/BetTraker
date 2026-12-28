@@ -87,9 +87,9 @@ insert into scanner.bt_league_scope values ('10000000-0000-0000-0000-00000000000
 
 -- #82: batch today-only API reuses original RPC for each permitted bot.
 create table scanner.bot_ev_filter(bot uuid primary key,enabled boolean not null);
-create function scanner.has_access(who uuid,feature text) returns boolean language sql stable as $
+create function scanner.has_access(who uuid,feature text) returns boolean language sql stable as $$
  select who is not null and feature='ev_filter' and coalesce(current_setting('test.ev_access',true),'')<>'denied'
-$;
+$$;
 __EV_TODAY__
 insert into public.sc_bots
 select ('10000000-0000-0000-0000-0000000000'||suffix)::uuid,owner,
@@ -105,7 +105,7 @@ select id, right(id::text,2)<>'03' from public.sc_bots where right(id::text,2)<>
 insert into scanner.bt_league_scope values ('10000000-0000-0000-0000-000000000009','{"O":[1,2,3,5]}');
 set role authenticated;
 select set_config('test.uid','20000000-0000-0000-0000-000000000001',false);
-do $ declare first_page jsonb; second_page jsonb; empty_page jsonb;
+do $$ declare first_page jsonb; second_page jsonb; empty_page jsonb;
 begin
  first_page:=public.sc_ev_possibles_today();
  assert first_page->'bot'->>'id'='10000000-0000-0000-0000-000000000001';
@@ -133,32 +133,32 @@ begin
  perform set_config('test.uid','20000000-0000-0000-0000-000000000002',false);
  assert public.sc_ev_possibles_today()->'bot'->>'id'='10000000-0000-0000-0000-000000000002';
  perform set_config('test.uid','20000000-0000-0000-0000-000000000001',false);
-end $;
+end $$;
 reset role;
-do $ begin
+do $$ begin
  assert not has_function_privilege('anon','public.sc_ev_possibles_today(uuid)','execute');
  assert has_function_privilege('authenticated','public.sc_ev_possibles_today(uuid)','execute');
  assert not has_table_privilege('authenticated','scanner.bot_ev_filter','select');
-end $;
+end $$;
 insert into public.sc_picks select '10000000-0000-0000-0000-000000000001',id,'O',kick from public.sc_board where id=1;
 set role authenticated;
-do $ begin
+do $$ begin
  assert public.sc_ev_possibles_today()->'rows'='[]'::jsonb,'Already registered signal must be excluded';
-end $;
+end $$;
 reset role;
 delete from public.sc_picks where bot='10000000-0000-0000-0000-000000000001' and fid=1;
 update scanner.bot_ev_filter set enabled=false where bot='10000000-0000-0000-0000-000000000001';
 set role authenticated;
-do $ begin
+do $$ begin
  assert public.sc_ev_possibles_today()->'bot'->>'id'='10000000-0000-0000-0000-000000000009','Disabled bot skipped after change';
-end $;
+end $$;
 reset role;
 __EV_TODAY_ROLLBACK__
-do $ begin
+do $$ begin
  assert to_regprocedure('public.sc_ev_possibles_today(uuid)') is null;
  assert to_regprocedure('public.sc_bot_possibles(uuid)') is not null;
  assert (select count(*) from public.sc_picks)=3;
-end $;
+end $$;
 
 -- Actual RPC executed as authenticated, with no direct access to private fixture tables.
 set role authenticated;
