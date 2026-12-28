@@ -3381,11 +3381,58 @@ function evTodayMarkup(result){
   return '<article><small>'+esc(league?.name||'')+' · '+time(g.kick)+'</small><h3>'+esc(g.home)+' vs '+esc(g.away)+'</h3>'+entries.map(r=>'<div class=btScopeRow><span><strong>'+esc(r.bot.name)+'</strong><small>'+esc(labels[r.market])+' · '+esc(r.book)+' · Cuota '+fmt(r.price)+'</small><small>Captura '+time(r.seen)+(r.bucket?' · Rango '+esc(evBucketLabels[r.bucket]||r.bucket):'')+'</small></span><span><strong>EV '+signed(r.ev)+'%</strong><small>Prob. '+fmt(Number(r.prob)*100)+'%</small></span></div>').join('')+'<small>Posible · Sin señal registrada</small></article>'
  }).join('')
 }
+// Calculate local midnight using the same timezone as the server-day display.
+function evTodayDayEnd(now){
+ const today=date(now)
+ let lo=now,hi=now+36*60*60*1000
+ while(hi-lo>1){
+  const mid=Math.floor((lo+hi)/2)
+  if(date(mid)===today)lo=mid
+  else hi=mid
+ }
+ return hi
+}
 function bindEvToday(panel,alive,maxPages){
  const status=panel.querySelector('[data-ev-today-status]'),out=panel.querySelector('[data-ev-today-rows]'),refresh=panel.querySelector('[data-ev-today-refresh]'),count=panel.querySelector('[data-ev-today-count]')
- let busy=false,loaded=false,revision=0,checkedAt=0
+ let busy=false,loaded=false,revision=0,checkedAt=0,snapshot=null,timer=null,observer=null
+ function stopTimer(){if(timer!==null){clearTimeout(timer);timer=null}}
+ function deactivate(){
+  stopTimer()
+  if(observer){observer.disconnect();observer=null}
+  document.removeEventListener('visibilitychange',revalidate)
+  window.removeEventListener('focus',revalidate)
+ }
+ function render(){
+  stopTimer()
+  if(!alive()){deactivate();snapshot=null;return}
+  if(!panel.open||!snapshot)return
+  const pages=snapshot,now=Date.now()
+  if(date(pages[0].as_of)!==date(now)){
+   snapshot=null;out.innerHTML='';count.textContent=''
+   status.textContent='Consulta vencida al cambiar de día. Actualiza para consultar los partidos de hoy.'
+   return
+  }
+  const grouped=evTodayGroups(pages,now),n=pages.filter(p=>p.bot).length
+  count.textContent=grouped.matches.length+' '+(grouped.matches.length===1?'partido':'partidos')
+  status.textContent=(n?'Consulta '+date(pages[pages.length-1].as_of)+' '+time(pages[pages.length-1].as_of)+' · '+n+' bots con filtro activo.':'No hay bots activos con filtro EV habilitado.')+(grouped.conflicts?' '+grouped.conflicts+' partidos cambiaron de horario; actualiza para confirmarlos.':'')
+  out.innerHTML=evTodayMarkup(grouped)||(n?'<p>Sin posibles partidos de hoy con datos vigentes.</p>':'')
+  const next=Math.min(evTodayDayEnd(now),grouped.matches[0]?.kickMs??Infinity)
+  timer=setTimeout(revalidate,Math.max(1,next-Date.now()))
+ }
+ function revalidate(){
+  if(!alive()){deactivate();snapshot=null;return}
+  if(panel.open&&snapshot)render()
+ }
+ function activate(){
+  if(observer)return
+  document.addEventListener('visibilitychange',revalidate)
+  window.addEventListener('focus',revalidate)
+  observer=new MutationObserver(()=>{if(!alive()){deactivate();snapshot=null}})
+  observer.observe(document.body,{childList:true,subtree:true})
+ }
  async function load(){
   if(!alive()||!panel.open||busy)return
+  stopTimer();snapshot=null
   busy=true;loaded=false;refresh.disabled=true;out.innerHTML='';count.textContent='';status.textContent='Consultando bots con filtro EV…'
   const run=++revision,current=()=>alive()&&panel.open&&revision===run
   // Serialize with the existing visibility filter; no queries on closed panels.
@@ -3394,13 +3441,10 @@ function bindEvToday(panel,alive,maxPages){
   try{
    const pages=await task
    if(!current()||!pages)return
-   const grouped=evTodayGroups(pages),n=pages.filter(p=>p.bot).length
-   count.textContent=grouped.matches.length+' '+(grouped.matches.length===1?'partido':'partidos')
-   status.textContent=(n?'Consulta '+date(pages[pages.length-1].as_of)+' '+time(pages[pages.length-1].as_of)+' · '+n+' bots con filtro activo.':'No hay bots activos con filtro EV habilitado.')+(grouped.conflicts?' '+grouped.conflicts+' partidos cambiaron de horario; actualiza para confirmarlos.':'')
-   out.innerHTML=evTodayMarkup(grouped)||(n?'<p>Sin posibles partidos de hoy con datos vigentes.</p>':'')
+   snapshot=pages;render()
    loaded=true;checkedAt=Date.now()
   }catch{
-   if(current()){status.textContent='No se pudo completar la consulta. Actualiza para volver a intentar.';out.innerHTML='';loaded=true;checkedAt=Date.now()}
+   if(current()){snapshot=null;stopTimer();status.textContent='No se pudo completar la consulta. Actualiza para volver a intentar.';out.innerHTML='';count.textContent='';loaded=true;checkedAt=Date.now()}
   }finally{
    busy=false
    if(alive()){refresh.disabled=false;if(panel.open&&!loaded)load()}
@@ -3408,10 +3452,13 @@ function bindEvToday(panel,alive,maxPages){
  }
  refresh.onclick=load
  panel.ontoggle=()=>{
-  if(!panel.open){revision++;return}
+  if(!panel.open){revision++;deactivate();return}
+  if(!alive()){deactivate();return}
+  activate()
   if(!loaded||date(checkedAt)!==date(Date.now())||Date.now()-checkedAt>60000)load()
+  else revalidate()
  }
- if(panel.open)load()
+ if(panel.open){activate();load()}
 }
 // Verified deliveries, not the counterfactual EV comparison shown inside a bot.
 function evModelProfitMarkup(result){
