@@ -3263,6 +3263,81 @@ function copilotShadowPanel(v,modality='prematch'){
  return panel
 }
 
+// Visual-only filter: no bot settings, saves or provider calls. A failed preview stays visible.
+let possibleBotFilterPreference={owner:null,enabled:false}
+let possibleBotFilterQueue=Promise.resolve()
+function possibleBotResponse(data){
+ if(!data||!['ok','paused'].includes(data.state)||!Array.isArray(data.rows)||!Number.isFinite(Date.parse(data.as_of)))return 'unknown'
+ if(!data.rows.length)return 'none'
+ if(data.state==='paused')return 'unknown'
+ return data.rows.some(row=>row&&Number.isInteger(row.day)&&row.day>=0&&row.day<=2&&Date.parse(row.kick)>Date.parse(data.as_of))?'some':'unknown'
+}
+function setPossibleBotHidden(card,hidden){
+ card.possibleHidden=hidden
+ card.node.hidden=hidden
+ card.node.style.display=hidden?'none':''
+}
+async function checkBotPossibles(cards,alive,onResult,lookup=bot=>request('rest/v1/rpc/sc_bot_possibles',{target:bot.id})){
+ let next=0
+ async function worker(){
+  while(alive()&&next<cards.length){
+   const card=cards[next++]
+   let result='unknown'
+   if(card.bot.active===false)result='none' // A paused bot has no possible official signals.
+   else try{result=possibleBotResponse(await lookup(card.bot))}catch{}
+   if(!alive())return
+   onResult(card,result)
+  }
+ }
+ // Two simultaneous reads at most; stop scheduling work when the view is abandoned.
+ await Promise.all([worker(),worker()])
+}
+function bindPossibleBotFilter(button,status,cards,alive,owner){
+ if(possibleBotFilterPreference.owner!==owner)possibleBotFilterPreference={owner,enabled:false}
+ let enabled=false,pending=null,revision=0
+ function updateButton(){
+  button.textContent=enabled?'Mostrar todos los bots':'Ocultar bots sin posibles'
+  button.setAttribute('aria-pressed',String(enabled))
+  button.classList.toggle('on',enabled)
+  button.disabled=!enabled&&pending!==null
+ }
+ function showAll(){
+  enabled=false;revision++;possibleBotFilterPreference.enabled=false
+  cards.forEach(card=>setPossibleBotHidden(card,false))
+  status.textContent='Hoy, mañana y pasado mañana.'
+  updateButton()
+ }
+ async function enable(){
+  if(pending||!alive())return
+  enabled=true;possibleBotFilterPreference.enabled=true
+  const run=++revision,current=()=>alive()&&enabled&&revision===run
+  let done=0,hidden=0,unknown=0
+  updateButton()
+  status.textContent='Consultando posibles · 0 de '+cards.length+' bots…'
+  // A cancelled/previous list may still have in-flight reads. Queue the new batch
+  // after those settle so navigation cannot multiply the concurrency limit.
+  const task=possibleBotFilterQueue.catch(()=>{}).then(()=>checkBotPossibles(cards,current,(card,result)=>{
+   done++
+   if(result==='none'){setPossibleBotHidden(card,true);hidden++}
+   else if(result==='unknown')unknown++
+   status.textContent='Consultando posibles · '+done+' de '+cards.length+' bots…'
+  }))
+  pending=task;possibleBotFilterQueue=task
+  try{
+   await task
+   if(current())status.textContent=(cards.length-hidden===0?'Ningún bot con posibles para hoy, mañana o pasado mañana.':(cards.length-hidden)+' de '+cards.length+' bots visibles · '+hidden+' sin posibles ocultos.')+(unknown?' '+unknown+' sin confirmar; siguen visibles.':'')
+  }catch{
+   if(current()){cards.forEach(card=>setPossibleBotHidden(card,false));status.textContent='No se pudo completar el filtro. Todos los bots siguen visibles.'}
+  }finally{
+   pending=null
+   if(alive())updateButton()
+  }
+ }
+ button.onclick=()=>enabled?showAll():enable()
+ status.textContent='Hoy, mañana y pasado mañana.'
+ updateButton()
+ if(possibleBotFilterPreference.enabled)enable()
+}
 async function botList(v){
  if(!session)return accountPage()
  const [capacity,preBots]=await Promise.all([request('rest/v1/rpc/sc_capacity',{}),botSection==='pre'?api('bots?order=name'):null])
@@ -3279,7 +3354,7 @@ async function botList(v){
  if(v!==version)return
  const full=bs.length>=capacity.bot_limit,allowMultiple=capacity.allow_multi_selection===true,allowConsensus=capacity.allow_consensus===true
  const access=capacity.permissions||{},activeCount=bs.filter(x=>x.active).length
- app.innerHTML='<section><div class=row><h2>Mis bots</h2><button class=on id=add disabled>+ Crear bot</button></div>'+botSectionNav(capacity)+'<small>Cuenta · '+esc(session.email)+'<br>'+(capacity.manage_accounts?'Administrador':access.vip?'BETAGS VIP':'BETAGS básico')+' · '+(allowMultiple?'Selecciones múltiples':'Una selección por bot')+'<br>Mis bots · '+bs.length+' de '+capacity.bot_limit+' lugares ocupados.<br>'+(full?'Elimina un bot para crear otro. Los pausados y silenciados también cuentan.':'Cada bot usa su horario de revisión y las cuotas disponibles.')+'</small></section><p role=status id=botListStatus>Consultando historial…</p>'
+ app.innerHTML='<section><div class=row><h2>Mis bots</h2><button class=on id=add disabled>+ Crear bot</button></div>'+botSectionNav(capacity)+'<small>Cuenta · '+esc(session.email)+'<br>'+(capacity.manage_accounts?'Administrador':access.vip?'BETAGS VIP':'BETAGS básico')+' · '+(allowMultiple?'Selecciones múltiples':'Una selección por bot')+'<br>Mis bots · '+bs.length+' de '+capacity.bot_limit+' lugares ocupados.<br>'+(full?'Elimina un bot para crear otro. Los pausados y silenciados también cuentan.':'Cada bot usa su horario de revisión y las cuotas disponibles.')+'</small>'+(bs.length?'<div class=row style="margin-top:10px"><button type=button id=botPossibleFilter aria-pressed=false disabled>Ocultar bots sin posibles</button></div><small role=status id=botPossibleFilterStatus></small>':'')+'</section><p role=status id=botListStatus>Consultando historial…</p>'
  bindBotSectionNav()
  if(capacity.manage_accounts===true)app.append(copilotShadowPanel(v))
  let all=[]
@@ -3299,7 +3374,7 @@ async function botList(v){
  const cards=[]
  function sortCards(){
  const rank=b=>!b.active?2:b.telegram_muted?1:0
- for(const card of [...cards].sort((a,b)=>rank(a.bot)-rank(b.bot)))app.append(card.node)
+ for(const card of [...cards].sort((a,b)=>rank(a.bot)-rank(b.bot))){setPossibleBotHidden(card,card.possibleHidden===true);app.append(card.node)}
  }
 for(let b of bs){
 let ps=all.filter(x=>x.bot===b.id),el=document.createElement('article'),needsSelection=!allowMultiple&&b.markets.length!==1,needsPermission=botNeedsPermission(b,access),activeLimit=!b.active&&activeCount>=capacity.bot_limit
@@ -3332,6 +3407,10 @@ openBot.onclick=()=>review(b,ps)
 editBot.onclick=()=>edit(b,allowMultiple,allowConsensus,capacity.manage_accounts===true,access);toggleBot.disabled=!b.active&&(needsSelection||needsPermission||activeLimit);toggleBot.onclick=async()=>{try{await api('bots?id=eq.'+b.id,{active:!b.active},'PATCH');render()}catch(e){error(e)}}
 }
 sortCards()
+ if(bs.length){
+  const button=$('botPossibleFilter'),status=$('botPossibleFilterStatus'),owner=session?.email
+  bindPossibleBotFilter(button,status,cards,()=>version===v&&session?.email===owner&&button.isConnected,owner)
+ }
 }
 const scanHours=[48,24,12,6,3,1,0]
 function formatScanSlot(h){return h===0?'5 min':h+' h'}
