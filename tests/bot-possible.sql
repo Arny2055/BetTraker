@@ -84,6 +84,82 @@ insert into public.sc_picks select '10000000-0000-0000-0000-000000000002',id,'O'
 insert into public.sc_picks select '10000000-0000-0000-0000-000000000001',id,'O',kick-interval '1 day' from public.sc_board where id=3;
 insert into scanner.bt_league_scope values ('10000000-0000-0000-0000-000000000001','{"O":[1,2,3,5]}');
 
+
+-- #82: batch today-only API reuses original RPC for each permitted bot.
+create table scanner.bot_ev_filter(bot uuid primary key,enabled boolean not null);
+create function scanner.has_access(who uuid,feature text) returns boolean language sql stable as $$
+ select who is not null and feature='ev_filter' and coalesce(current_setting('test.ev_access',true),'')<>'denied'
+$$;
+__EV_TODAY__
+insert into public.sc_bots
+select ('10000000-0000-0000-0000-0000000000'||suffix)::uuid,owner,
+ case when suffix='05' then now() end,suffix<>'04',
+ case when suffix='06' then 'no_permission' else 'Extra '||suffix end,
+ case when suffix='08' then 'frequency_pure_v1' else model end,
+ leagues,muted_leagues,markets,scan_mode,scan_hours,bookmaker,pmin,pmax,emin,emax,omin,omax,frequency_rules,mode,auto_mute
+from public.sc_bots cross join unnest(array['03','04','05','06','07','08','09']) suffix
+where id='10000000-0000-0000-0000-000000000001';
+-- 03 disabled; 04 paused; 05 deleted; 06 no access; 07 no config; 08 pure; 09 eligible.
+insert into scanner.bot_ev_filter
+select id, right(id::text,2)<>'03' from public.sc_bots where right(id::text,2)<>'07';
+insert into scanner.bt_league_scope values ('10000000-0000-0000-0000-000000000009','{"O":[1,2,3,5]}');
+set role authenticated;
+select set_config('test.uid','20000000-0000-0000-0000-000000000001',false);
+do $$ declare first_page jsonb; second_page jsonb; empty_page jsonb;
+begin
+ first_page:=public.sc_ev_possibles_today();
+ assert first_page->'bot'->>'id'='10000000-0000-0000-0000-000000000001';
+ assert first_page->>'next'='10000000-0000-0000-0000-000000000001';
+ assert jsonb_array_length(first_page->'rows')=1;
+ assert first_page->'rows'->0->>'fid'='1';
+ assert first_page->'rows'->0->>'day'='0';
+ assert first_page->'rows'->0->>'bucket'='low';
+ second_page:=public.sc_ev_possibles_today((first_page->>'next')::uuid);
+ assert second_page->'bot'->>'id'='10000000-0000-0000-0000-000000000009';
+ assert second_page->>'next' is null;
+ assert second_page->'rows'->0->>'fid'='1';
+ -- An arbitrary cursor cannot select another account's bot.
+ empty_page:=public.sc_ev_possibles_today('10000000-0000-0000-0000-000000000099');
+ assert empty_page->>'bot' is null and empty_page->'rows'='[]'::jsonb;
+ perform set_config('test.ev_access','denied',false);
+ begin
+   perform public.sc_ev_possibles_today(); raise exception 'Permission denial failed';
+ exception when insufficient_privilege then null; end;
+ perform set_config('test.ev_access','allowed',false);
+ perform set_config('test.uid','',false);
+ begin
+   perform public.sc_ev_possibles_today(); raise exception 'Unauthenticated call succeeded';
+ exception when insufficient_privilege then null; end;
+ perform set_config('test.uid','20000000-0000-0000-0000-000000000002',false);
+ assert public.sc_ev_possibles_today()->'bot'->>'id'='10000000-0000-0000-0000-000000000002';
+ perform set_config('test.uid','20000000-0000-0000-0000-000000000001',false);
+end $$;
+reset role;
+do $$ begin
+ assert not has_function_privilege('anon','public.sc_ev_possibles_today(uuid)','execute');
+ assert has_function_privilege('authenticated','public.sc_ev_possibles_today(uuid)','execute');
+ assert not has_table_privilege('authenticated','scanner.bot_ev_filter','select');
+end $$;
+insert into public.sc_picks select '10000000-0000-0000-0000-000000000001',id,'O',kick from public.sc_board where id=1;
+set role authenticated;
+do $$ begin
+ assert public.sc_ev_possibles_today()->'rows'='[]'::jsonb,'Already registered signal must be excluded';
+end $$;
+reset role;
+delete from public.sc_picks where bot='10000000-0000-0000-0000-000000000001' and fid=1;
+update scanner.bot_ev_filter set enabled=false where bot='10000000-0000-0000-0000-000000000001';
+set role authenticated;
+do $$ begin
+ assert public.sc_ev_possibles_today()->'bot'->>'id'='10000000-0000-0000-0000-000000000009','Disabled bot skipped after change';
+end $$;
+reset role;
+__EV_TODAY_ROLLBACK__
+do $$ begin
+ assert to_regprocedure('public.sc_ev_possibles_today(uuid)') is null;
+ assert to_regprocedure('public.sc_bot_possibles(uuid)') is not null;
+ assert (select count(*) from public.sc_picks)=3;
+end $$;
+
 -- Actual RPC executed as authenticated, with no direct access to private fixture tables.
 set role authenticated;
 select set_config('test.uid','20000000-0000-0000-0000-000000000001',false);
