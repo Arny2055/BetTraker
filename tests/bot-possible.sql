@@ -1,4 +1,5 @@
 -- Synthetic isolated database only. Stubs assert delegation to existing filter helpers.
+begin;
 create schema scanner;
 do $$ begin
   if not exists(select 1 from pg_roles where rolname='anon') then create role anon; end if;
@@ -138,3 +139,4 @@ do $$ begin
  exception when insufficient_privilege then null; end;
 end $$;
 reset role;
+rollback;
