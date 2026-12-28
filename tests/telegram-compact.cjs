@@ -33,16 +33,29 @@ assert.equal(msg,[
  '🏆 Liga de prueba, País','🆚 <b>Local &amp; &lt;A&gt; – Visitante</b>',
  '📅 '+day+' · <b>06:00</b>','','🎯 Mercado · <b>Victoria local</b>',
  '📊 Probabilidad · <b>52.50%</b>','','💰 Cuota justa BETAGS · <b>1.90</b>',
- '🏦 Casa de prueba · <b>1.60</b>','','🤖 <b>BETAGS</b> · Bot de prueba'
+ '🏦 Casa de prueba · <b>1.60</b>','🔴 Valor esperado (EV) · <b>-16.00%</b>','','📐 Modelo · <b>Poisson Conway-Maxwell</b>','🤖 <b>BETAGS</b> · Bot de prueba'
 ].join('\n'))
-assert.equal(message({...pick,ev:99,model:'maher_poisson_v1',league_profit:null}),msg)
+assert.equal(message({...pick,league_profit:null}),msg)
+assert.match(message({...pick,ev:99,model:'maher_poisson_v1'}),/🟢 Valor esperado \(EV\) · <b>\+99\.00%<\/b>/)
+assert.match(message({...pick,ev:0}),/⚪ Valor esperado \(EV\) · <b>0\.00%<\/b>/)
+assert.match(message({...pick,ev:'-12.345'}),/<b>-12\.35%<\/b>/)
+for(const ev of [null,undefined,'', ' ', 'NaN',Infinity,false]){
+ assert.match(message({...pick,ev}),/EV\) · No disponible/)
+}
+for(const [model,label] of Object.entries({geo_poisson_v1:'Poisson geométrico',force_poisson_v1:'Poisson de fuerzas',maher_poisson_v1:'Poisson Maher',dixon_coles_poisson_v1:'Poisson Dixon-Coles',cmp_poisson_v1:'Poisson Conway-Maxwell',consensus_v1:'Consensus adaptativo',frequency_bayes_v1:'Frecuencia bayesiana',frequency_pure_v1:'Frecuencia pura'})){
+ assert.ok(message({...pick,model}).includes('Modelo · <b>'+label+'</b>'))
+}
+assert.ok(message({...pick,model:'new<&>'}).includes('Modelo · <b>new&lt;&amp;&gt;</b>'))
+assert.ok(message({...pick,model:null}).includes('Modelo · <b>No disponible</b>'))
+assert.ok(message({...pick,model:'constructor'}).includes('Modelo · <b>constructor</b>'))
 for (const [market,label] of Object.entries({'1':'Victoria local','X':'Empate','2':'Victoria visitante',O:'Over 2.5',U:'Under 2.5',Y:'Ambos anotan · Sí',N:'Ambos anotan · No'})) {
  assert.ok(message({...pick,market}).includes('Mercado · <b>'+label+'</b>'))
 }
 for(const pure of [{...pick,prob:null},{...pick,model:'frequency_pure_v1'}]){
  const text=message(pure)
  assert.match(text,/Frecuencias históricas · Reglas cumplidas/)
- assert.doesNotMatch(text,/Probabilidad|Cuota justa|Modelo|Profit|EV/)
+ assert.doesNotMatch(text,/Probabilidad|Cuota justa|Profit|EV/)
+ assert.match(text,/Modelo · <b>/)
  assert.match(text,/1\.60/)
 }
 assert.match(message({...pick,kick:'2026-12-29T04:00:00Z'}),/28.*22:00/)
