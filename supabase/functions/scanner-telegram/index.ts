@@ -9,43 +9,25 @@ const labels:Record<string,string>={'1':'Victoria local','X':'Empate','2':'Victo
 function html(value:unknown){
  return String(value??'').replace(/[\r\n\t]+/g,' ').trim().replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
 }
-function leagueProfitLines(p:any):string[]{
- const data=p.league_profit
- if(!data||!data.market)return []
- function line(title:string,s:any){
-  const n=Number(s?.n),profit=Number(s?.profit),yieldPct=Number(s?.yield)
-  if(!Number.isSafeInteger(n)||n<=0||s?.profit==null||s?.yield==null||!Number.isFinite(profit)||!Number.isFinite(yieldPct))return '📈 '+title+' · Sin muestra liquidada'
-  const fmt=(v:number)=>(v>0?'+':'')+v.toFixed(2)
-  const emoji=profit>0?'🟢':profit<0?'🔴':'⚪'
-  return emoji+' '+title+' · <b>'+fmt(profit)+' u</b> · Yield '+fmt(yieldPct)+'% · '+n+' '+(n===1?'señal':'señales')
- }
- return [line('Profit liga · '+html(labels[p.market]??p.market),data.market),'  Historial liquidado del bot/modelo · Stake fijo 1 u']
-}
 function message(p:any){
  const date=new Date(p.kick)
  const zone='America/Mexico_City'
  const when=new Intl.DateTimeFormat('es-MX',{timeZone:zone,weekday:'short',day:'numeric',month:'short',year:'numeric'}).format(date)
  const time=new Intl.DateTimeFormat('es-MX',{timeZone:zone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(date)
  const pure=p.prob==null||p.model==='frequency_pure_v1'
- const prob=Number(p.prob),ev=Number(p.ev)
+ const prob=Number(p.prob)
  const fair=prob>0?(1/prob).toFixed(2):'—'
- const value=(ev>0?'+':'')+ev.toFixed(2)+'%'
- const indicator=ev>0?'🟢':ev<0?'🔴':'⚪'
  return [
   '🏆 '+html(p.league)+', '+html(p.country),
   '🆚 <b>'+html(p.home)+' – '+html(p.away)+'</b>',
   '📅 '+when+' · <b>'+time+'</b>',
-  '📍 Hora de Aguascalientes',
   '',
   '🎯 Mercado · <b>'+html(labels[p.market]??p.market)+'</b>',
   ...(pure?['📊 Frecuencias históricas · Reglas cumplidas']:['📊 Probabilidad · <b>'+(100*prob).toFixed(2)+'%</b>']),
   '',
   ...(pure?[]:['💰 Cuota justa BETAGS · <b>'+fair+'</b>']),
   '🏦 '+html(p.book)+' · <b>'+Number(p.price).toFixed(2)+'</b>',
-  ...(pure?[]:[indicator+' Valor esperado (EV) · <b>'+value+'</b>']),
   '',
-  '📐 Modelo · '+(p.model==='frequency_pure_v1'?'Frecuencia pura':p.model==='frequency_bayes_v1'?'Frecuencia bayesiana':p.model==='consensus_v1'?'Consensus adaptativo':p.model==='cmp_poisson_v1'?'Poisson Conway-Maxwell':p.model==='dixon_coles_poisson_v1'?'Poisson Dixon-Coles':p.model==='maher_poisson_v1'?'Poisson Maher':p.model==='force_poisson_v1'?'Poisson de fuerzas':'Poisson geométrico'),
-  ...(p.league_profit?['',...leagueProfitLines(p)]:[]),
   '🤖 <b>BETAGS</b> · '+html(p.bot)
  ].join('\n')
 }
@@ -65,9 +47,9 @@ function agendaMessage(p:any){
  const status:Record<string,string>={won:'✅ Ganada',lost:'❌ Perdida',void:'⚪ Anulada',live:'🔴 En vivo',pending:'⏳ Pendiente'}
  const lines=['📅 BETAGS PRO · Agenda diaria',day+' · Parte '+p.page,'Hora de México · '+p.rows.length+' señales','']
  for(const r of p.rows){
-  const ev=Number(r.ev), prob=Number(r.prob)
+  const prob=Number(r.prob)
   lines.push(time.format(new Date(r.kick))+' | '+short(r.home,42)+' – '+short(r.away,42))
-  lines.push(short(labels[r.market]??r.market,24)+' · '+Number(r.price).toFixed(2)+(r.prob==null?' · Frecuencia pura':' · '+(prob*100).toFixed(1)+'% · EV '+(ev>0?'+':'')+ev.toFixed(1)+'%'))
+  lines.push(short(labels[r.market]??r.market,24)+' · '+Number(r.price).toFixed(2)+(r.prob==null?' · Frecuencia pura':' · '+(prob*100).toFixed(1)+'%'))
   lines.push((status[r.outcome]??'⏳ Pendiente')+(r.score?' ('+short(r.score,12)+')':'')+' · '+short(r.bot,30)+' · '+short(r.book,23),'')
  }
  return lines.join('\n')
