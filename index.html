@@ -3413,6 +3413,49 @@ function bindEvToday(panel,alive,maxPages){
  }
  if(panel.open)load()
 }
+// Verified deliveries, not the counterfactual EV comparison shown inside a bot.
+function evModelProfitMarkup(result){
+ if(!result||!Number.isFinite(Date.parse(result.as_of))||!Number.isSafeInteger(result.bot_count)||result.bot_count<0||!Array.isArray(result.rows))throw Error('Respuesta EV inválida')
+ const keys=['sent','wins','losses','voids','pending','excluded'],seen=new Set(),total={profit:0,...Object.fromEntries(keys.map(k=>[k,0]))}
+ for(const r of result.rows){
+  if(!r||typeof r.model!=='string'||!r.model||seen.has(r.model)||!keys.every(k=>Number.isSafeInteger(r[k])&&r[k]>=0)||!Number.isFinite(r.profit)||
+     r.sent!==r.wins+r.losses+r.voids+r.pending+r.excluded||!r.sent||!result.bot_count)throw Error('Respuesta EV inválida')
+  seen.add(r.model)
+  keys.forEach(k=>total[k]+=r[k]);total.profit+=r.profit
+ }
+ const modelLabel=m=>[geoModel,forceModel,maherModel,dixonModel,cmpModel,consensusModel,bayesFrequency].includes(m)?modelName(m):m
+ const metrics=r=>{
+  const n=r.wins+r.losses
+  return '<p class=selectionNumbers><span class="'+(r.profit<0?'neg':'pos')+'">Profit '+signed(r.profit)+' u</span><span>Yield '+(n?signed(r.profit/n*100)+'%':'—')+'</span></p><p>'+r.sent+' enviadas · '+n+' liquidadas · '+r.wins+' ganadas · '+r.losses+' perdidas</p><small>'+r.pending+' pendientes · '+r.voids+' anuladas'+(r.excluded?' · '+r.excluded+' fuera de evaluación':'')+'</small>'
+ }
+ if(!result.rows.length)return {count:0,html:'<p>'+(result.bot_count?'Sin alertas enviadas con evidencia EV para los mercados vigentes.':'No hay bots activos con filtro EV habilitado.')+'</p>'}
+ return {count:total.sent,html:'<article><h3>Profit total EV</h3>'+metrics(total)+'</article>'+[...result.rows].sort((a,b)=>b.profit-a.profit||a.model.localeCompare(b.model)).map(r=>'<article><h3>'+esc(modelLabel(r.model))+'</h3>'+metrics(r)+'</article>').join('')}
+}
+function bindEvModelProfit(panel,alive,lookup=()=>request('rest/v1/rpc/sc_ev_profit_by_model',{})){
+ const status=panel.querySelector('[data-ev-model-status]'),out=panel.querySelector('[data-ev-model-rows]'),refresh=panel.querySelector('[data-ev-model-refresh]'),count=panel.querySelector('[data-ev-model-count]')
+ let busy=false,revision=0
+ async function load(){
+  if(!alive()||!panel.open||busy)return
+  busy=true;refresh.disabled=true;out.innerHTML='';count.textContent='';status.textContent='Consultando alertas EV enviadas…'
+  const run=++revision,current=()=>alive()&&panel.open&&revision===run
+  try{
+   const result=await lookup()
+   if(!current())return
+   const view=evModelProfitMarkup(result)
+   count.textContent=view.count+' '+(view.count===1?'alerta':'alertas')
+   status.textContent=result.bot_count+' bots activos con filtro EV · Consulta '+date(result.as_of)+' '+time(result.as_of)
+   out.innerHTML=view.html
+  }catch{
+   if(current()){status.textContent='No se pudo consultar el Profit EV. Actualiza para volver a intentar.';out.innerHTML='';count.textContent=''}
+  }finally{
+   busy=false
+   if(alive()){refresh.disabled=false;if(panel.open&&revision!==run)load()}
+  }
+ }
+ refresh.onclick=load
+ panel.ontoggle=()=>{if(!panel.open){revision++;return}load()}
+ if(panel.open)load()
+}
 async function botList(v){
  if(!session)return accountPage()
  const [capacity,preBots]=await Promise.all([request('rest/v1/rpc/sc_capacity',{}),botSection==='pre'?api('bots?order=name'):null])
@@ -3489,6 +3532,9 @@ sortCards()
    app.querySelector('section').insertAdjacentHTML('afterend','<details class="league dayGroup" id=evTodayPanel><summary><strong>Posibles EV de hoy<small>Bots con filtro EV activo</small></strong><b data-ev-today-count></b></summary><section><div class=row><small>Cuotas vigentes almacenadas · No son señales oficiales.</small><button type=button data-ev-today-refresh>Actualizar</button></div><p role=status data-ev-today-status>Abre para consultar los partidos de hoy.</p><div data-ev-today-rows></div></section></details>')
    const evToday=$('evTodayPanel')
    bindEvToday(evToday,()=>version===v&&session?.email===owner&&evToday.isConnected,bs.length+1)
+   evToday.insertAdjacentHTML('afterend','<details class="league dayGroup" id=evModelProfitPanel><summary><strong>Profit EV por modelo<small>Bots y mercados activos</small></strong><b data-ev-model-count></b></summary><section><div class=row><small>Alertas realmente enviadas · Stake fijo 1 u</small><button type=button data-ev-model-refresh>Actualizar</button></div><p role=status data-ev-model-status>Abre para consultar el Profit EV.</p><small>Solo selecciones vigentes con filtro EV habilitado. Yield excluye pendientes, anuladas y fuera de evaluación. No incluye Backtesting.</small><div data-ev-model-rows></div></section></details>')
+   const evModelProfit=$('evModelProfitPanel')
+   bindEvModelProfit(evModelProfit,()=>version===v&&session?.email===owner&&evModelProfit.isConnected)
   }
  }
 }
