@@ -9,6 +9,17 @@ const labels:Record<string,string>={'1':'Victoria local','X':'Empate','2':'Victo
 function html(value:unknown){
  return String(value??'').replace(/[\r\n\t]+/g,' ').trim().replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
 }
+const models:Record<string,string>={'geo_poisson_v1':'Poisson geométrico','force_poisson_v1':'Poisson de fuerzas','maher_poisson_v1':'Poisson Maher','dixon_coles_poisson_v1':'Poisson Dixon-Coles','cmp_poisson_v1':'Poisson Conway-Maxwell','consensus_v1':'Consensus adaptativo','frequency_pure_v1':'Frecuencia pura','frequency_bayes_v1':'Frecuencia bayesiana'};
+function modelLabel(value:unknown){
+ const key=typeof value==='string'?value.trim():''
+ return key?(Object.hasOwn(models,key)?models[key]:key):'No disponible'
+}
+function evLine(value:unknown){
+ const ev=typeof value==='number'||(typeof value==='string'&&value.trim()!=='')?Number(value):NaN
+ if(!Number.isFinite(ev))return '⚪ Valor esperado (EV) · No disponible'
+ const indicator=ev>0?'🟢':ev<0?'🔴':'⚪'
+ return indicator+' Valor esperado (EV) · <b>'+(ev>0?'+':'')+ev.toFixed(2)+'%</b>'
+}
 function message(p:any){
  const date=new Date(p.kick)
  const zone='America/Mexico_City'
@@ -27,7 +38,9 @@ function message(p:any){
   '',
   ...(pure?[]:['💰 Cuota justa BETAGS · <b>'+fair+'</b>']),
   '🏦 '+html(p.book)+' · <b>'+Number(p.price).toFixed(2)+'</b>',
+  ...(pure?[]:[evLine(p.ev)]),
   '',
+  '📐 Modelo · <b>'+html(modelLabel(p.model))+'</b>',
   '🤖 <b>BETAGS</b> · '+html(p.bot)
  ].join('\n')
 }
