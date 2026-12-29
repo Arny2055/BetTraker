@@ -2779,7 +2779,18 @@ const evBucketLabels={
  '-10_-5':'-10% a < -5%','-5_-3':'-5% a < -3%','-3_0':'-3% a < 0%','0_3':'0% a < 3%','3_5':'3% a < 5%',
  '5_10':'5% a < 10%','10_15':'10% a < 15%','15_20':'15% a < 20%','20_30':'20% a < 30%','gte_30':'Desde 30%'
 }
-function renderEvFilterPanel(root,b,status,onUpdate){
+function filterBacktestRange(b,result,period,dimension){
+ if(!result?.total||result.model!==b.model||!period?.first_day||!period?.last_day
+  ||(period.house||null)!==(b.bookmaker||null)||(result.house||null)!==(b.bookmaker||null))return null
+ const valid=(result.series||[]).some(v=>{
+  if(!Array.isArray(v)||v[3]==null||Number(v[3])===0||v[5]==null||v[6]==null||v[7]==null
+   ||!(Number(v[6])<Number(v[5])&&Number(v[5])<Number(v[7])))return false
+  const x=dimension==='prob'?v[4]:dimension==='odds'?v[9]?.[0]:v[9]?.[1]
+  return x!=null&&Number.isFinite(Number(x))&&(dimension==='prob'?Number(x)>=0&&Number(x)<=1:dimension==='odds'?Number(x)>1:true)
+ })
+ return valid?{first_day:period.first_day,last_day:period.last_day,house:period.house||''}:null
+}
+function renderEvFilterPanel(root,b,status,onUpdate,backtest=null){
  if(!root?.isConnected)return
  if(b.model===pureFrequency){root.innerHTML='';return}
  if(!status){root.innerHTML='<small>Consultando filtro automático por rangos de EV…</small>';return}
@@ -2792,7 +2803,8 @@ function renderEvFilterPanel(root,b,status,onUpdate){
  }).join('')
  root.innerHTML='<div class="btScopeState"><strong class="'+(status.enabled?'pos':'')+'">Filtro automático por rangos de EV · '+(status.enabled?'Activo':'Inactivo')+'</strong>'+
   '<p><small>Envía alertas por Telegram solo en los rangos de EV con <b>≥ '+minSample+' señales</b>, <b>Profit ≥ '+minProfit+' '+unit+'</b> y <b>Yield &gt; 0%</b>. Los picks siguen guardándose para actualizar los rangos en automático.</small></p>'+
-  '<div class="row btScopeFilters"><label>Muestra mínima<input type=number data-ev-min min=30 max=5000 step=1 value="'+minSample+'"></label><label>Profit mínimo ('+unit+')<input type=number data-ev-profit min=0 max=100000000 step=0.5 value="'+minProfit+'"></label><button type=button class="'+(status.enabled?'':'on')+'" data-ev-toggle>'+(status.enabled?'Desactivar filtro EV':'Activar filtro EV')+'</button></div>'+
+  '<div class="row btScopeFilters"><label>Muestra mínima<input type=number data-ev-min min=30 max=5000 step=1 value="'+minSample+'"></label><label>Profit mínimo ('+unit+')<input type=number data-ev-profit min=0 max=100000000 step=0.5 value="'+minProfit+'"></label><button type=button class="'+(status.enabled?'':'on')+'" data-ev-toggle>'+(status.enabled?'Desactivar filtro EV':backtest?'Activar EV con este Backtesting':'Activar filtro EV')+'</button></div>'+
+  (backtest?'<small>Backtesting disponible · '+esc(backtest.first_day)+' — '+esc(backtest.last_day)+'. '+(status.enabled?'Puedes actualizar el historial de EV sin desactivar el filtro.':'Al activar EV se guardará y utilizará este historial.')+'</small>'+(status.enabled?'<button type=button class=on data-ev-use-backtest>Usar este Backtesting para EV</button>':''):'')+
   (status.seed_valid?'<small>Semilla de Backtesting activa: '+esc(status.seed_first_day)+' — '+esc(status.seed_last_day)+' (las señales reales posteriores se suman sin duplicar). <button type=button data-ev-clear style="min-height:30px;padding:4px 8px;margin-left:4px">Quitar semilla</button></small>':status.seed_cutoff?'<small>Historial anterior conservado, pero no validado para la estrategia actual. Ejecuta el Backtesting de nuevo antes de usarlo. <button type=button data-ev-clear>Quitar semilla</button></small>':'<small>Sin semilla de Backtesting. Ejecuta un Backtesting abajo para cargar historial inicial en bots nuevos.</small>')+
   (buckets.length?'<details'+(status.enabled?' open':'')+'><summary>Rangos de EV evaluados ('+activeBuckets.length+' activos de '+buckets.length+')</summary><div class=btScopeRows>'+rows+'</div></details>':'<small>Aún no hay señales liquidadas con EV para este modelo.</small>')+
   '<small data-ev-note role=status></small></div>'
@@ -2802,10 +2814,26 @@ function renderEvFilterPanel(root,b,status,onUpdate){
   const mp=Math.max(0,Number(profitInput?.value??5))
   toggleBtn.disabled=true;note.textContent='Guardando regla de EV…'
   try{
-   const saved=await request('rest/v1/rpc/sc_bot_ev_filter',{target:b.id,operation:'toggle',enabled:!status.enabled,min_sample:n,min_profit:mp,expected_revision:status.revision})
+   const seed=!status.enabled&&backtest
+   const saved=await request('rest/v1/rpc/sc_bot_ev_filter',{target:b.id,operation:seed?'seed_and_enable':'toggle',enabled:!status.enabled,min_sample:n,min_profit:mp,expected_revision:status.revision,...(seed?backtest:{})})
    if(!root.isConnected)return
    onUpdate(saved)
+   const savedNote=root.querySelector('[data-ev-note]')
+   if(savedNote)savedNote.textContent=seed?'Historial de Backtesting aplicado. '+(saved.buckets||[]).filter(x=>x.active).length+' rango(s) rentables.':'Configuración EV guardada.'
   }catch(e){if(root.isConnected){note.textContent=e.message||'No se pudo actualizar el filtro EV.';toggleBtn.disabled=false}}
+ }
+ const applyBtn=root.querySelector('[data-ev-use-backtest]')
+ if(applyBtn)applyBtn.onclick=async()=>{
+  const n=Math.max(30,Math.min(5000,Math.round(Number(minInput.value)||30)))
+  const mp=Math.max(0,Number(profitInput?.value??5))
+  applyBtn.disabled=true;toggleBtn.disabled=true;note.textContent='Guardando historial de EV…'
+  try{
+   const saved=await request('rest/v1/rpc/sc_bot_ev_filter',{target:b.id,operation:'seed_and_enable',min_sample:n,min_profit:mp,expected_revision:status.revision,...backtest})
+   if(!root.isConnected)return
+   onUpdate(saved)
+   const savedNote=root.querySelector('[data-ev-note]')
+   if(savedNote)savedNote.textContent='Historial de Backtesting aplicado. '+(saved.buckets||[]).filter(x=>x.active).length+' rango(s) rentables.'
+  }catch(e){if(root.isConnected){note.textContent=e.message||'No se pudo cargar EV.';applyBtn.disabled=false;toggleBtn.disabled=false}}
  }
  if(clearBtn)clearBtn.onclick=async()=>{
   if(!confirm('¿Quitar el historial semilla de Backtesting? El filtro seguirá evaluando solo los picks reales del bot.'))return
@@ -2817,16 +2845,19 @@ function renderEvFilterPanel(root,b,status,onUpdate){
   }catch(e){if(root.isConnected){note.textContent=e.message||'No se pudo quitar la semilla.';clearBtn.disabled=false}}
  }
 }
-function renderEvFilterBacktestAction(root,b,result,range,status,onUpdate){
+function renderEvFilterBacktestAction(root,b,result,range,getStatus,onUpdate){
  if(!root?.isConnected)return
  if(b.model===pureFrequency){root.innerHTML='';return}
+ const status=getStatus()
  const unit=esc(b.stake_unit||'u'),minSample=Math.max(30,Number(status?.min_sample??30)),minProfit=Number(status?.min_profit??5)
- const hasEv=(result.series||[]).some(v=>Array.isArray(v[9])&&v[9][1]!=null)
+ const hasEv=Boolean(filterBacktestRange(b,result,range,'ev'))
  root.innerHTML='<h3>Usar este Backtesting para el filtro automático de EV</h3><small>Carga el historial de rangos de EV de este periodo ('+esc(range.first_day)+' — '+esc(range.last_day)+') y activa el envío automático solo para los rangos con ≥ '+minSample+' señales, Profit ≥ '+minProfit+' '+unit+' y Yield &gt; 0%. Los picks reales posteriores se sumarán automáticamente sin duplicar.</small>'+
-  (!hasEv?'<p><small>Este backtesting no contiene señales con EV disponible.</small></p>':'')+
+  (!hasEv?'<p><small>Este Backtesting no contiene señales de EV confirmadas y compatibles con la casa del bot.</small></p>':'')+
   '<div class="row btScopeFilters"><label>Muestra mínima<input type=number data-ev-seed-min min=30 max=5000 step=1 value="'+minSample+'"></label><label>Profit mínimo ('+unit+')<input type=number data-ev-seed-profit min=0 max=100000000 step=0.5 value="'+minProfit+'"></label><button type=button class=on data-ev-seed-apply '+(hasEv?'':'disabled')+'>Aplicar historial EV y activar</button></div><small data-ev-seed-note role=status></small>'
  const btn=root.querySelector('[data-ev-seed-apply]'),minIn=root.querySelector('[data-ev-seed-min]'),profitIn=root.querySelector('[data-ev-seed-profit]'),note=root.querySelector('[data-ev-seed-note]')
  btn.onclick=async()=>{
+  if(!hasEv)return
+  const status=getStatus()
   if(status?.revision==null){note.textContent='Actualiza el bot para consultar la revisión del filtro EV.';return}
   const n=Math.max(30,Math.min(5000,Math.round(Number(minIn.value)||30)))
   const mp=Math.max(0,Number(profitIn?.value??5))
@@ -2844,7 +2875,7 @@ function renderEvFilterBacktestAction(root,b,result,range,status,onUpdate){
 
 function bindBotBands(root,b){
  if(!root||!b.canEvFilter)return ()=>{}
- let state,range=null,busy=false
+ let state,rangesForSeed={},backtestCompleted=false,busy=false
  const dims=b.model===pureFrequency?['odds']:['prob','odds']
  const caption=d=>d==='prob'?'probabilidad':'cuota'
  const combination=v=>['Original','EV','Probabilidad','EV + Probabilidad','Cuota','EV + Cuota','Probabilidad + Cuota','Los tres'][v]
@@ -2870,7 +2901,7 @@ function bindBotBands(root,b){
     '<div class="row"><button type=button data-do="toggle" class="'+(c.enabled?'':'on')+'">'+(c.enabled?'Desactivar':'Activar')+' filtro de '+name+'</button>'+
     (c.enabled?'<button type=button data-do="save">Guardar límites</button>':'')+'</div>'+
     (c.cutoff?'<p><small>'+(c.valid?'Historial inicial hasta '+esc(date(c.cutoff))+' · '+esc(time(c.cutoff)):'Semilla incompatible con las reglas actuales')+'</small> <button type=button data-do="clear">Quitar semilla</button></p>':'<p><small>Sin historial inicial. Puedes usar las señales reales o cargar un Backtesting.</small></p>')+
-    '<button type=button data-do="seed" hidden>Aplicar historial de '+name+' y activar</button>'+
+    '<button type=button class=on data-do="seed" hidden>Aplicar historial de '+name+' y activar</button>'+
     '<small role=status data-message></small>'+
     (!observed.length&&c.enabled?'<p><small>Ningún rango elegible todavía. Usa el historial de Backtesting o espera señales reales liquidadas.</small></p>':'')+
     (ranges.length?'<details data-band-ranges'+(c.enabled?' open':'')+'><summary>Rangos de '+name+' evaluados ('+ranges.filter(x=>x.ok).length+' activos de '+ranges.length+')</summary><div class=btScopeRows>'+ranges.map(x=>'<div class=btScopeRow><span><strong>'+esc(labels[x.m]||x.m)+' · '+bandLabel(d,x.k)+'</strong><small>'+n(x)+' señales'+(Number(x.bt)?' ('+Number(x.bt)+' BT + '+Number(x.live)+' reales)':'')+' · '+(x.ok?'<span class=pos>'+(c.enabled?'Enviando si cumple los demás filtros':'Rango rentable')+'</span>':(c.enabled?'Silenciado':'No rentable')+' · '+reason(x))+'</small></span><span class="'+(Number(x.profit)>0?'pos':'neg')+'"><strong>'+amount(x.profit)+'</strong><small>Yield '+(x.y==null?'—':fmt(x.y)+'%')+'</small></span></div>').join('')+'</div></details>':'<small>Sin señales liquidadas compatibles. Los rangos sin muestra suficiente no se habilitan.</small>')+'</div>'
@@ -2881,8 +2912,11 @@ function bindBotBands(root,b){
  }
  function showSeed(){
   for(const btn of root.querySelectorAll('[data-do=seed]')){
-   btn.hidden=!range
-   if(range)btn.textContent='Usar Backtesting del '+range.first_day+' al '+range.last_day+' y activar '+caption(btn.closest('[data-band]').dataset.band)
+   const box=btn.closest('[data-band]'),d=box.dataset.band,range=rangesForSeed[d],c=state?.config?.[d]||{}
+   btn.hidden=!range||!c.enabled
+   if(range)btn.textContent='Usar este Backtesting para '+caption(d)
+   const toggle=box.querySelector('[data-do=toggle]')
+   if(toggle)toggle.textContent=c.enabled?'Desactivar filtro de '+caption(d):range?'Activar '+caption(d)+' con este Backtesting':backtestCompleted?'Activar '+caption(d)+' sin nuevo historial':'Activar filtro de '+caption(d)
   }
  }
  root.onclick=async e=>{
@@ -2891,25 +2925,27 @@ function bindBotBands(root,b){
   const box=btn.closest('[data-band]'),d=box.dataset.band,c=state.config[d]||{},action=btn.dataset.do
   const min=box.querySelector('[data-count]'),profit=box.querySelector('[data-net]'),note=box.querySelector('[data-message]')
   const off=action==='toggle'&&c.enabled
+  const range=rangesForSeed[d],seed=action==='seed'||(action==='toggle'&&!off&&Boolean(range))
   if(!off&&action!=='clear'&&(!min.reportValidity()||!profit.reportValidity()))return
   if(action==='seed'&&!range)return
   if(action==='clear'&&!confirm('¿Quitar la semilla y conservar el historial real?'))return
-  const args={target:b.id,dim_name:d,op:action==='toggle'?'save':action,turn_on:!off,
+  const args={target:b.id,dim_name:d,op:seed?'seed':action==='toggle'?'save':action,turn_on:!off,
     minimum:off||action==='clear'?c.minimum:min.valueAsNumber,profit_min:off||action==='clear'?c.profit_min:profit.valueAsNumber,
-    expected:c.revision??0,signature:state.signature,...(action==='seed'?range:{})}
+    expected:c.revision??0,signature:state.signature,...(seed?range:{})}
   busy=true;btn.disabled=true;note.textContent='Verificando en el servidor…'
   try{
    const next=await request('rest/v1/rpc/sc_bot_bands',args)
    if(!root.isConnected)return
    state=next;draw()
-   root.querySelector('[data-band="'+d+'"] [data-message]').textContent='Configuración guardada.'
+   root.querySelector('[data-band="'+d+'"] [data-message]').textContent=seed?'Historial de Backtesting aplicado. '+(next.config[d]?.ranges||[]).filter(x=>x.ok).length+' rango(s) rentables.':'Configuración guardada.'
   }catch(err){note.textContent=err.message||'Error al guardar. Actualiza el bot.'}
   finally{busy=false;btn.disabled=false}
  }
  root.textContent='Consultando filtros de rangos…'
  request('rest/v1/rpc/sc_bot_bands',{target:b.id}).then(s=>{state=s;draw()}).catch(()=>{if(root.isConnected)root.textContent='No se pudieron cargar los filtros de rangos. Vuelve a abrir el bot.'})
  return (result,period)=>{
-  range=result?.total&&result.model===b.model&&((period.house||null)===(b.bookmaker||null))?{first_day:period.first_day,last_day:period.last_day,house:period.house||''}:null
+  backtestCompleted=Boolean(result)
+  rangesForSeed=Object.fromEntries(dims.map(d=>[d,filterBacktestRange(b,result,period,d)]))
   showSeed()
  }
 }
@@ -2923,9 +2959,9 @@ loadBookmakers(houses,b.bookmaker,items=>{
  hint.textContent='La selección inicial es '+bookmakerName(b)+'. Cambiar de casa aquí solo afecta esta simulación. El EV y el CLV se calculan con las cuotas de la casa elegida.'+(items===null?' No se pudo cargar la lista de otras casas.':'')
 })
 const setBandSeed=bindBotBands($('btBandsControl'),b)
-let seq=0,scopeStatus=null,draft=null,evFilterStatus=null
+let seq=0,scopeStatus=null,draft=null,evFilterStatus=null,evBacktest=null
 const scopeState=$('btScopeState'),evFilterState=$('btEvFilterState')
-function drawEvFilter(){renderEvFilterPanel(evFilterState,b,evFilterStatus,s=>{evFilterStatus=s;drawEvFilter()})}
+function drawEvFilter(){if(!b.canEvFilter||b.model===pureFrequency)return;renderEvFilterPanel(evFilterState,b,evFilterStatus,s=>{evFilterStatus=s;drawEvFilter()},evBacktest)}
 if(b.canEvFilter&&b.model!==pureFrequency){
  request('rest/v1/rpc/sc_bot_ev_filter',{target:b.id,operation:'get'}).then(s=>{if(evFilterState.isConnected&&(!evFilterStatus||Number(s.revision)>=Number(evFilterStatus.revision))){evFilterStatus=s;drawEvFilter()}}).catch(()=>{if(evFilterState.isConnected)evFilterState.textContent='No se pudo consultar el filtro automático de EV.'})
 }
@@ -2957,6 +2993,8 @@ request('rest/v1/rpc/sc_bt_league_scope',{target:b.id,operation:'get'}).then(s=>
 const settings={period:'day',n:b.mute_sample??50,y:b.mute_yield??3,wait:b.mute_wait??true}
 async function run(page,range){
 setBandSeed(null,null)
+evBacktest=null
+drawEvFilter()
 const n=++seq
 if(range.first_day>range.last_day){out.textContent='La fecha inicial debe ser anterior o igual a la final.';return}
 out.textContent='Evaluando partidos…'
@@ -2966,17 +3004,32 @@ out.textContent='Evaluando partidos…'
 const result=await request('rest/v1/rpc/sc_backtest_prices',{target:b.id,...range,page_no:page})
 if(n!==seq||!out.isConnected)return
 setBandSeed(result,range)
+evBacktest=filterBacktestRange(b,result,range,'ev')
+drawEvFilter()
 const search=$('btSearch').checked&&result.allow_yield&&result.total>0
 if(result.league_scope){scopeStatus=result.league_scope;drawScope()}
 out.innerHTML=(b.canCopilot?'<section id=btCopilotSeed></section>':'')+(b.canEvFilter&&b.model!==pureFrequency?'<section id=btEvSeed></section>':'')+(result.league_scope?.permitted?'<section id=btLeagueScope></section>':'')+(search?'<section id="btSearchReport" role="status">Iniciando búsqueda…</section>':'')+backtestResults(result,page)
 if(b.canCopilot)copilotSeedBacktestAction($('btCopilotSeed'),b,result,range,updateCopilotSeed)
-if(b.canEvFilter&&b.model!==pureFrequency)renderEvFilterBacktestAction($('btEvSeed'),b,result,range,evFilterStatus,s=>{evFilterStatus=s;drawEvFilter()})
+if(b.canEvFilter&&b.model!==pureFrequency)renderEvFilterBacktestAction($('btEvSeed'),b,result,range,()=>evFilterStatus,s=>{evFilterStatus=s;drawEvFilter()})
 if(b.canEvFilter){
- const shortcut=document.createElement('button')
- shortcut.type='button'
- shortcut.textContent=b.model===pureFrequency?'Ver filtro de cuota':'Ver filtros de probabilidad y cuota'
- shortcut.onclick=()=>$('btBandsControl').scrollIntoView({block:'start'})
- out.prepend(shortcut)
+ const card=document.createElement('section')
+ card.innerHTML='<h3>Usar este Backtesting para los filtros automáticos</h3><small>Elige cada dimensión de forma independiente. Se guardará su historial con los límites configurados en el panel del filtro.</small>'
+ for(const d of (b.model===pureFrequency?['odds']:['prob','odds'])){
+  const btn=document.createElement('button'),name=d==='prob'?'probabilidad':'cuota'
+  btn.type='button';btn.className='on'
+  btn.textContent='Aplicar historial de '+name+' y activar'
+  btn.disabled=!filterBacktestRange(b,result,range,d)
+  btn.onclick=()=>{
+   const box=$('btBandsControl').querySelector('[data-band="'+d+'"]')
+   if(!box)return
+   const target=box.querySelector('[data-do=seed]'),toggle=box.querySelector('[data-do=toggle]')
+   ;(target&&!target.hidden?target:toggle)?.click()
+   box.scrollIntoView({block:'start'})
+  }
+  card.append(btn)
+  if(btn.disabled){const msg=document.createElement('small');msg.textContent='Sin resultados confirmados compatibles para '+name+'. Verifica la casa de apuestas y el periodo.';card.append(msg)}
+ }
+ out.prepend(card)
 }
 if(result.league_scope?.permitted){
  const key=[range.first_day,range.last_day,range.house,result.league_snapshot].join('|')
@@ -2991,7 +3044,7 @@ if($('btNext'))$('btNext').onclick=()=>run(page+1,range)
 out.scrollIntoView({block:'start'})
 }catch(e){if(n===seq)out.textContent=e.message}
 }
-form.oninput=()=>{seq++;draft=null;out.textContent='';setBandSeed(null,null)}
+form.oninput=()=>{seq++;draft=null;out.textContent='';setBandSeed(null,null);evBacktest=null;drawEvFilter()}
 form.onsubmit=e=>{e.preventDefault();run(0,Object.fromEntries(new FormData(form)))}
 }
 function upcomingDays(rows,b,now=Date.now()){

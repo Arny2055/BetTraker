@@ -11,7 +11,7 @@ const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
 const css=html.match(/<style>([\s\S]*?)<\/style>/)?.[1];
 const start=html.indexOf('function btMetrics('),end=html.indexOf('function sixReport(',start);
 assert.ok(css&&start>=0&&end>start,'Expected application styles and analytics block');
-const functions=html.slice(start,end)+html.slice(html.indexOf('function bindBotBands('),html.indexOf('function backtestPanel('));
+const functions=html.slice(start,end)+html.slice(html.indexOf('function filterBacktestRange('),html.indexOf('function backtestPanel('));
 const widths=[320,390,1280];
 const series=Array.from({length:28},(_,i)=>{
  const at=1700000000+i*86400;
@@ -22,6 +22,7 @@ const $=s=>document.getElementById(s);
 const labels={'1':'Local','X':'Empate','2':'Visitante',O:'Over 2.5',U:'Under 2.5',Y:'BTTS Sí',N:'BTTS No'};
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 const time=d=>new Date(d).toLocaleTimeString('es-MX',{timeZone:'America/Mexico_City',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}),date=d=>new Date(d).toLocaleDateString('sv-SE',{timeZone:'America/Mexico_City'}),fmt=x=>Number(x).toFixed(2),signed=x=>'<span class="'+(x<0?'neg':'pos')+'">'+(x>0?'+':'')+fmt(x)+'</span>';
+const evBucketLabels={'0_3':'0–3%'};
 const methodName=()=> 'Modelo sintético', pureFrequency='pure', leagues=[{id:1,name:'Liga sintética',country:'MX'}],marketFamilies=[];
 const report={model:'example',premium_report:true,allow_yield:false,allow_league_profit:false,series:${JSON.stringify(series)},total:${series.length},stake:1,unit:'u'};
 `;
@@ -55,7 +56,14 @@ async function browserCheck(width){
  const config={prob:{enabled:false,revision:1,minimum:30,profit_min:5,ranges},odds:{enabled:true,revision:1,minimum:30,profit_min:5,ranges:[]}};
  window.request=(url,args)=>{
   calls.push(args);
-  if(args.op==='save')config[args.dim_name].enabled=args.turn_on;
+  if(args.op==='save'||args.op==='seed'){
+   config[args.dim_name].enabled=args.turn_on;
+   if(args.op==='seed'){
+    config[args.dim_name].ranges=ranges;
+    config[args.dim_name].cutoff='2026-01-31T00:00:00Z';
+    config[args.dim_name].valid=true;
+   }
+  }
   return Promise.resolve({signature:'demo',config,stats:[]});
  };
  const seed=bindBotBands(bands,{id:'demo',model:'example',canEvFilter:true,markets:['O']});
@@ -68,20 +76,49 @@ async function browserCheck(width){
  require(bands.querySelectorAll('[data-do=toggle]').length===2,'Missing active controls');
  require(bands.querySelectorAll('[data-do=seed]:not([hidden])').length===0,'Seed visible prematurely');
  seed(report,{first_day:'2026-01-01',last_day:'2026-01-31',house:''});
- require(bands.querySelectorAll('[data-do=seed]:not([hidden])').length===2,'Missing seed controls');
+ require(bands.querySelectorAll('[data-do=seed]:not([hidden])').length===1,'Expected reseed control for enabled odds');
+ require(bands.querySelector('[data-band=prob] [data-do=toggle]').textContent.includes('con este Backtesting'),'Activation must describe using the Backtesting');
  require(document.documentElement.scrollWidth<=width+1,'Bands panel overflow');
- for(const btn of bands.querySelectorAll('button')){
+ for(const btn of bands.querySelectorAll('button:not([hidden])')){
   const rect=btn.getBoundingClientRect();
   require(rect.width>0&&rect.left>=0&&rect.right<=width,'Button outside viewport');
  }
  bands.querySelector('[data-band=prob] [data-do=toggle]').click();
- require(calls.length===2&&calls[1].dim_name==='prob'&&calls[1].turn_on===true,'Independent activation');
+ require(calls.length===2&&calls[1].dim_name==='prob'&&calls[1].turn_on===true&&calls[1].op==='seed'&&calls[1].first_day==='2026-01-01','Independent activation');
  await Promise.resolve();
  require(bands.querySelector('[data-band=prob] [data-band-ranges]').open,'Newly activated probability ranges not open');
  require(bands.querySelector('[data-band=prob]').textContent.includes('31 señales'),'Missing sample totals');
  require(bands.querySelector('[data-band=prob]').textContent.includes('Silenciado'),'Missing probability silenced range');
  require(bands.querySelector('[data-band=prob]').textContent.includes('Enviando si cumple los demás filtros'),'Missing eligible label');
  require(bands.querySelectorAll('[data-band=prob] .btScopeRow').length===11,'Missing full probability interval list');
+ require(config.odds.ranges.length===0,'Independent probability must not change odds');
+ bands.querySelector('[data-band=odds] [data-do=seed]').click();
+ await Promise.resolve();
+ require(calls[2].dim_name==='odds'&&calls[2].op==='seed','Already enabled odds must also use the Backtesting');
+ require(bands.querySelector('[data-band=odds]').textContent.includes('31 señales'),'Seeded odds visible');
+ seed(null,null);
+ bands.querySelector('[data-band=prob] [data-do=toggle]').click();await Promise.resolve();
+ require(calls[3].op==='save'&&calls[3].turn_on===false,'Deactivate stays independent');
+ bands.querySelector('[data-band=prob] [data-do=toggle]').click();await Promise.resolve();
+ require(calls[4].op==='save'&&calls[4].turn_on===true,'Without report, use live history only');
+ require(!filterBacktestRange({model:'example',bookmaker:'other'},report,{first_day:'2026-01-01',last_day:'2026-01-31',house:''},'prob'),'Mismatched bookmaker must not seed');
+ const ev=document.createElement('div');bands.before(ev);
+ let evState={enabled:false,revision:0,buckets:[]};
+ const period={first_day:'2026-01-01',last_day:'2026-01-31',house:''};
+ const bot={id:'demo',model:'example',markets:['O']};
+ window.request=(url,args)=>{
+  calls.push(args);
+  evState={enabled:true,revision:evState.revision+1,seed_valid:true,seed_first_day:period.first_day,seed_last_day:period.last_day,buckets:[{key:'0_3',active:true,total_n:31,seed_n:30,live_n:1,profit:6,yield_pct:19.35}]};
+  return Promise.resolve(evState);
+ };
+ const drawEv=()=>renderEvFilterPanel(ev,bot,evState,s=>{evState=s;drawEv()},filterBacktestRange(bot,report,period,'ev'));
+ drawEv();
+ require(ev.querySelector('[data-ev-toggle]').textContent.includes('con este Backtesting'),'EV activation should use the Backtesting');
+ ev.querySelector('[data-ev-toggle]').click();await Promise.resolve();
+ require(calls[5].operation==='seed_and_enable'&&calls[5].first_day===period.first_day,'EV must seed on activation');
+ require(ev.querySelector('details').open&&ev.textContent.includes('31 señales'),'EV seeded range visible');
+ ev.querySelector('[data-ev-use-backtest]').click();await Promise.resolve();
+ require(calls[6].operation==='seed_and_enable'&&calls[6].expected_revision===1,'EV reseed uses latest revision');
  // Real restricted renderer must not reveal controls.
  const restricted=document.createElement('div');
  btDimensionAuditPanel(restricted,{...report,premium_report:false});
