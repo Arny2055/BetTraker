@@ -22,6 +22,7 @@ end $$;
 create function sc_backtest_prices(uuid,date,date,text,integer) returns jsonb language sql as $$
 select jsonb_build_object('model','test','house',null,'total',32,'series',jsonb_agg(jsonb_build_array(i,1,'O',1,.60,200,100,300,'demo',jsonb_build_array(1.75,5)))) from generate_series(1,32)i$$;
 \ir ../docs/proposals/bot-bands.sql
+\ir ../docs/proposals/bot-bands-refresh.sql
 set test.uid='00000000-0000-0000-0000-000000000001';
 set test.allowed='true';
 do $$
@@ -85,6 +86,60 @@ begin
  assert not (r#>>'{config,odds,enabled}')::boolean and (r#>>'{config,prob,enabled}')::boolean;
  perform set_config('test.allowed','false',true);
  begin perform sc_bot_bands(id1);raise exception 'revocation';exception when insufficient_privilege then null;end;
+end $$;
+-- Regression: an initially eligible range can become unprofitable while queued.
+-- Newly eligible future picks pass; rejected historical picks remain rejected.
+set test.allowed='true';
+do $$
+declare id2 uuid:=gen_random_uuid(); own uuid:=scanner.verified_account(); f int;
+begin
+ insert into sc_bots values(id2,own,null,'test',null,false,1);
+ insert into scanner.band_config(bot,dim,enabled,sample,floor_profit,sig,cutoff,seed)
+ values(id2,'prob',true,30,5,'test',now()-interval '2 days','[{"m":"O","k":5,"n":30,"net":5},{"m":"O","k":7,"n":29,"net":5}]'),
+ (id2,'odds',true,30,5,'test',now()-interval '2 days','[{"m":"O","k":2,"n":30,"net":5},{"m":"O","k":4,"n":29,"net":5}]');
+ for f in 401..402 loop
+  insert into sc_picks(bot,fid,market,entry_kick,rules,price,prob,ev)
+  values(id2,f,'O',now()+interval '2 hours','{"model":"test"}',case when f=401 then 1.75 else 2.5 end,
+   case when f=401 then .60 else .70 end,5);
+  insert into scanner.alerts(bot,fid,market,kick,model,price,prob,ev)
+  select bot,fid,market,entry_kick,'test',price,prob,ev from sc_picks where fid=f;
+ end loop;
+ assert (select passed=6 from scanner.band_log where fid=401);
+ assert (select passed=0 from scanner.band_log where fid=402);
+ assert not (select scanner.band_block(b,a) from sc_bots b join scanner.alerts a on a.bot=b.id where a.fid=401);
+ for f in 403..404 loop
+  insert into sc_picks(bot,fid,market,entry_kick,rules,price,prob,ev,created,profit)
+  values(id2,f,'O',now()-interval '1 day','{"model":"test"}',case when f=403 then 1.75 else 2.5 end,
+   case when f=403 then .60 else .70 end,5,now()-interval '2 days',case when f=403 then -1 else 1.5 end);
+  insert into sc_games select fid,entry_kick,0,0,'FT' from sc_picks where fid=f;
+ end loop;
+ -- Still eligible before official confirmation.
+ assert not (select scanner.band_block(b,a) from sc_bots b join scanner.alerts a on a.bot=b.id where a.fid=401);
+ insert into scanner.bt_results select id,kick,hg,ag,kick+interval '2 hours' from sc_games where id in (403,404);
+ -- Initial decision remains frozen. The dispatcher blocks both pending old decisions.
+ assert (select passed=6 from scanner.band_log where fid=401);
+ assert (select scanner.band_block(b,a) from sc_bots b join scanner.alerts a on a.bot=b.id where a.fid=401);
+ assert (select scanner.band_block(b,a) from sc_bots b join scanner.alerts a on a.bot=b.id where a.fid=402);
+ perform sc_telegram(null,null,null,null,null);
+ assert (select count(*)=2 from scanner.alerts where fid in (401,402) and state='expired');
+ for f in 405..406 loop
+  insert into sc_picks(bot,fid,market,entry_kick,rules,price,prob,ev)
+  values(id2,f,'O',now()+interval '3 hours','{"model":"test"}',case when f=405 then 1.75 else 2.5 end,
+   case when f=405 then .60 else .70 end,5);
+  insert into scanner.alerts(bot,fid,market,kick,model,price,prob,ev)
+  select bot,fid,market,entry_kick,'test',price,prob,ev from sc_picks where fid=f;
+ end loop;
+ assert (select passed=0 from scanner.band_log where fid=405);
+ assert (select passed=6 from scanner.band_log where fid=406);
+ perform sc_telegram(null,null,null,null,null);
+ assert (select state='expired' from scanner.alerts where fid=405);
+ assert (select state='queued' from scanner.alerts where fid=406);
+ assert (select count(*)=6 from sc_picks where bot=id2);
+end $$;
+\ir ../docs/proposals/bot-bands-refresh-rollback.sql
+do $$
+begin
+ assert strpos(pg_get_functiondef('scanner.band_block(public.sc_bots,scanner.alerts)'::regprocedure),'recheck profitability before dispatch')=0;
 end $$;
 \ir ../docs/proposals/bot-bands-rollback.sql
 select sc_telegram(null,null,null,null,null);

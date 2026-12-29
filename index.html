@@ -2858,16 +2858,22 @@ function bindBotBands(root,b){
  function draw(){
   if(!root.isConnected||!state)return
   root.innerHTML='<p><small>Las señales deben cumplir todos los filtros activos. El historial incluye también las rechazadas y silenciadas. Los rangos nuevos se calculan por selección.</small></p>'+dims.map(d=>{
-   const c=state.config[d]||{},name=caption(d),ranges=c.ranges||[]
+   const c=state.config[d]||{},name=caption(d),observed=c.ranges||[]
+   const markets=[...new Set([...(b.markets||[]),...observed.map(x=>x.m)])]
+   const known=new Map(observed.map(x=>[x.m+'|'+x.k,x]))
+   const ranges=markets.flatMap(m=>Array.from({length:d==='prob'?11:7},(_,k)=>known.get(m+'|'+k)||{m,k,n:0,bt:0,live:0,profit:0,y:null,ok:false}))
+   const n=x=>Number(x.n??(Number(x.bt)+Number(x.live)))
+   const reason=x=>!n(x)?'Sin muestra':n(x)<Number(c.minimum??30)?'Muestra insuficiente':'Profit o yield insuficiente'
    return '<div class="btScopeState" data-band="'+d+'"><strong class="'+(c.enabled?'pos':'')+'">Filtro automático por rangos de '+name+' · '+(c.enabled?'Activo':'Inactivo')+'</strong>'+
-    '<p><small>Exige la muestra mínima, el profit indicado y yield positivo. Sin muestra suficiente se silencia el envío.</small></p>'+
+    '<p><small>Exige la muestra mínima, el profit indicado y yield positivo. Los rangos se actualizan en automático con las señales liquidadas, incluso las silenciadas.</small></p>'+
     '<div class="row btScopeFilters"><label>Muestra mínima<input required data-count type=number min=30 max=5000 step=1 value="'+Number(c.minimum??30)+'"></label><label>Profit mínimo ('+unit+')<input required data-net type=number min=0 max=100000000 step=any value="'+Number(c.profit_min??5)+'"></label></div>'+
     '<div class="row"><button type=button data-do="toggle" class="'+(c.enabled?'':'on')+'">'+(c.enabled?'Desactivar':'Activar')+' filtro de '+name+'</button>'+
     (c.enabled?'<button type=button data-do="save">Guardar límites</button>':'')+'</div>'+
     (c.cutoff?'<p><small>'+(c.valid?'Historial inicial hasta '+esc(date(c.cutoff))+' · '+esc(time(c.cutoff)):'Semilla incompatible con las reglas actuales')+'</small> <button type=button data-do="clear">Quitar semilla</button></p>':'<p><small>Sin historial inicial. Puedes usar las señales reales o cargar un Backtesting.</small></p>')+
     '<button type=button data-do="seed" hidden>Aplicar historial de '+name+' y activar</button>'+
     '<small role=status data-message></small>'+
-    (ranges.length?'<details><summary>Rangos de '+name+' · '+ranges.filter(x=>x.ok).length+' activos de '+ranges.length+'</summary><div class=btScopeRows>'+ranges.map(x=>'<div class=btScopeRow><span><strong>'+esc(labels[x.m])+' · '+bandLabel(d,x.k)+'</strong><small>'+Number(x.bt)+' BT + '+Number(x.live)+' reales · '+(x.ok?'Cumple':'No cumple')+'</small></span><span>'+amount(x.profit)+'<small>Yield '+fmt(x.y)+'%</small></span></div>').join('')+'</div></details>':'<small>Sin señales liquidadas compatibles.</small>')+'</div>'
+    (!observed.length&&c.enabled?'<p><small>Ningún rango elegible todavía. Usa el historial de Backtesting o espera señales reales liquidadas.</small></p>':'')+
+    (ranges.length?'<details data-band-ranges'+(c.enabled?' open':'')+'><summary>Rangos de '+name+' evaluados ('+ranges.filter(x=>x.ok).length+' activos de '+ranges.length+')</summary><div class=btScopeRows>'+ranges.map(x=>'<div class=btScopeRow><span><strong>'+esc(labels[x.m]||x.m)+' · '+bandLabel(d,x.k)+'</strong><small>'+n(x)+' señales'+(Number(x.bt)?' ('+Number(x.bt)+' BT + '+Number(x.live)+' reales)':'')+' · '+(x.ok?'<span class=pos>'+(c.enabled?'Enviando si cumple los demás filtros':'Rango rentable')+'</span>':(c.enabled?'Silenciado':'No rentable')+' · '+reason(x))+'</small></span><span class="'+(Number(x.profit)>0?'pos':'neg')+'"><strong>'+amount(x.profit)+'</strong><small>Yield '+(x.y==null?'—':fmt(x.y)+'%')+'</small></span></div>').join('')+'</div></details>':'<small>Sin señales liquidadas compatibles. Los rangos sin muestra suficiente no se habilitan.</small>')+'</div>'
   }).join('')+
   '<details class=btScopeState><summary>Resultados de los filtros · desde su activación</summary><p><small>Validación fuera de muestra desde la instalación. Se registra la primera decisión por señal con al menos un filtro activo. Las filas comparan subconjuntos de la misma muestra, no se suman. Aprobadas incluye silenciadas y no acredita entrega. Solo se suma profit confirmado con las reglas actuales.</small></p>'+
   (state.stats.length?state.stats.map(s=>'<p><strong>'+esc(labels[s.market])+' · '+combination(s.mask)+'</strong><br><small>'+ (s.mask===s.subset?'Conjunto activo':'Comparación · '+combination(s.subset))+' · '+Number(s.approved)+' de '+Number(s.total)+' aprobadas · '+Number(s.muted_pass)+' con bot silenciado · '+Number(s.settled)+' liquidadas</small><br>Profit aprobado '+amount(s.profit)+' · rechazado '+amount(s.rejected_profit)+'</p>').join(''):'<small>Sin decisiones registradas aún.</small>')+'</details>'
