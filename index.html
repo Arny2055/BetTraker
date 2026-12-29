@@ -455,6 +455,18 @@ body:has(#tabs #bots.on):not(:has(#scores)) header{margin:8px 0 14px}
 :where(body:has(#tabs #bots.on):not(:has(#scores))) #app .btScopeState summary{cursor:pointer}
 @media(max-width:360px){:where(body:has(#tabs #bots.on):not(:has(#scores))) #app .btScopeFilters label{min-width:100px}:where(body:has(#tabs #bots.on):not(:has(#scores))) #app .btScopeRow{gap:6px}:where(body:has(#tabs #bots.on):not(:has(#scores))) #app .btScopeRow strong{font-size:12px}}
 
+
+/* Trainer controls are independent of the operational Backtesting filters. */
+#btTrainer{min-width:0;overflow-wrap:anywhere}
+#btTrainer .trainerGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#btTrainer .trainerGrid label{min-width:0}
+#btTrainer .trainerGrid input{width:100%;min-width:0}
+#btTrainer .trainerDimensions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+#btTrainer .trainerDimensions label{display:inline-flex;align-items:center;gap:4px;margin:0}
+#btTrainer .btScroll{overflow-x:auto;max-width:100%;margin:10px 0}
+#btTrainer .btScroll table{width:100%;font-size:12px;white-space:nowrap}
+#btTrainer .btScroll th,#btTrainer .btScroll td{padding:6px;text-align:left}
+#btTrainer [data-trainer-run]{width:100%}
 </style>
 <a class=skipLink href="#app">Saltar al contenido</a>
 <header><strong>BET<b>AGS</b>　<em>SCANNER</em></strong><button id=account>Entrar</button></header>
@@ -3029,6 +3041,266 @@ function bindBotBands(root,b){
  return updateSeed
 }
 
+// BEGIN BETAGS TRAINER V1 — retrospective, read-only, deterministic.
+const trainerDimensions={
+ odds:{name:'Cuota',cuts:[1.5,1.75,2,2.5,3,4],suffix:''},
+ prob:{name:'Probabilidad',cuts:[40,45,50,55,60,65,70,75,80,90],suffix:'%'},
+ ev:{name:'EV',cuts:[-30,-20,-15,-10,-5,-3,0,3,5,10,15,20,30],suffix:'%'}
+}
+const trainerMarketKeys=['1','X','2','O','U','Y','N']
+function trainerNumber(v){
+ return (typeof v==='number'||typeof v==='string'&&v.trim()!=='')&&Number.isFinite(Number(v))?Number(v):null
+}
+function trainerConfig(config){
+ const train=trainerNumber(config?.train),validate=trainerNumber(config?.validate)
+ const min=trainerNumber(config?.min)
+ const dims=Object.keys(trainerDimensions).filter(d=>Array.isArray(config?.dims)&&config.dims.includes(d))
+ if(!Number.isInteger(train)||!Number.isInteger(validate)||train<40||train>80||validate<10||validate>40||100-train-validate<10||
+    !Number.isInteger(min)||min<30||min>500||!dims.length||!trainerMarketKeys.includes(config?.market))return null
+ return {market:config.market,train,validate,test:100-train-validate,min,dims}
+}
+function trainerAvailable(r,b){
+ // Reuse the existing administrator and premium report gates. No new data endpoint.
+ return b?.canCopilot===true&&r?.premium_report===true&&r?.allow_yield===true
+}
+function trainerPrepare(series,total,config,asOf){
+ const counts={source:0,invalid:0,duplicates:0,missing:0,unconfirmed:0,late:0,approximate:0}
+ if(!Array.isArray(series)||!Number.isSafeInteger(total)||total!==series.length||!Number.isFinite(asOf)||asOf<=0)
+  return {error:'Serie completa no acreditada. Ejecuta de nuevo el Backtesting.',counts}
+ if(total>20000)return {error:'El informe excede el límite de 20,000 registros por ejecución. Reduce el periodo.',counts}
+ const grouped=new Map()
+ for(const x of series){
+  if(!Array.isArray(x)||x[2]!==config.market)continue
+  counts.source++
+  const id=trainerNumber(x[0])
+  if(!Number.isSafeInteger(id)||id<=0){counts.invalid++;continue}
+  if(!grouped.has(id))grouped.set(id,[])
+  grouped.get(id).push(x)
+ }
+ const rows=[]
+ for(const [id,a] of grouped){
+  if(a.length!==1){counts.duplicates+=a.length;continue}
+  const x=a[0],at=trainerNumber(x[6]),kick=trainerNumber(x[5]),known=trainerNumber(x[7]),net=trainerNumber(x[3])
+  const p=trainerNumber(x[4]),odds=trainerNumber(x[9]?.[0]),ev=trainerNumber(x[9]?.[1])
+  // This Backtesting contains finalized binary selections, not live or void records.
+  if(at===null||kick===null||at<=0||kick<=at||kick>asOf||net===null||(net!==-1&&net<=0)){counts.invalid++;continue}
+  const values={odds:odds!==null&&odds>1?odds:null,prob:p!==null&&p>=0&&p<=1?p*100:null,ev}
+  if(config.dims.some(d=>values[d]===null)){counts.missing++;continue}
+  if(known===null||known<=kick||known>asOf){counts.unconfirmed++;continue}
+  // Exclude profit inconsistent with the actual quoted decimal price if available.
+  if(values.odds!==null&&net>0&&Math.abs(net-(values.odds-1))>1e-5){counts.invalid++;continue}
+  rows.push({id,at,kick,known,net,p:p!==null&&p>=0&&p<=1?p:null,values,approximate:x[8]==='telegram'})
+ }
+ rows.sort((a,b)=>a.at-b.at||a.id-b.id)
+ return {rows,counts}
+}
+function trainerSplit(rows,config,counts){
+ // Choose both cutoffs on observation times and counts alone, not results or profit.
+ // Identical observation times are indivisible. Each selection has one row per fixture.
+ const boundaries=[]
+ for(let i=1;i<rows.length;i++)if(rows[i-1].at<rows[i].at)boundaries.push(i)
+ if(boundaries.length<2)return {error:'Se necesitan al menos tres momentos de observación distintos.',counts}
+ const nearest=(options,target)=>options.reduce((best,i)=>Math.abs(i-target)<Math.abs(best-target)?i:best,options[0])
+ const first=nearest(boundaries.slice(0,-1),rows.length*config.train/100)
+ const second=nearest(boundaries.filter(i=>i>first),rows.length*(config.train+config.validate)/100)
+ const cuts=[rows[first].at,rows[second].at],parts=[[],[],[]],before=[first,second-first,rows.length-second]
+ for(const [i,x] of rows.entries()){
+  const k=i<first?0:i<second?1:2
+  // No label used to fit or select may settle at or after the next block's start.
+  if(k<2&&x.known>=cuts[k]){counts.late++;continue}
+  if(x.approximate)counts.approximate++
+  parts[k].push(x)
+ }
+ return {cuts,parts,before,counts}
+}
+function trainerRules(dims){
+ const buckets=Object.fromEntries(dims.map(d=>{
+  const cuts=trainerDimensions[d].cuts,bounds=[null,...cuts,null],single=[],all=[]
+  for(let i=0;i<bounds.length-1;i++){
+   single.push({d,lo:bounds[i],hi:bounds[i+1]})
+   all.push(single[single.length-1])
+   if(i+2<bounds.length&&!(bounds[i]===null&&bounds[i+2]===null))all.push({d,lo:bounds[i],hi:bounds[i+2]})
+  }
+  return [d,{single,all}]
+ }))
+ const rules=dims.flatMap(d=>buckets[d].all.map(x=>[x]))
+ // Only two-dimensional intersections of single bands; no arbitrary exhaustive search.
+ for(let i=0;i<dims.length;i++)for(let j=i+1;j<dims.length;j++)
+  for(const x of buckets[dims[i]].single)for(const y of buckets[dims[j]].single)rules.push([x,y])
+ return rules
+}
+function trainerPass(x,rule){
+ return rule.every(({d,lo,hi})=>x.values[d]!==null&&(lo===null||x.values[d]>=lo)&&(hi===null||x.values[d]<hi))
+}
+function trainerLower(sum,sq,n){
+ if(n<2)return null
+ const mean=sum/n,variance=Math.max(0,(sq-sum*sum/n)/(n-1))
+ return mean-1.96*Math.sqrt(variance/n)
+}
+function trainerMetric(rows,rule,detail=false){
+ let base=0,net=0,n=0,wins=0,sq=0,deltaSq=0,pCount=0,brier=0
+ const selected=[]
+ for(const x of rows){
+  base+=x.net
+  if(trainerPass(x,rule)){
+   net+=x.net;sq+=x.net*x.net;n++;wins+=Number(x.net>0)
+   if(detail){selected.push(x);if(x.p!==null){pCount++;brier+=(x.p-Number(x.net>0))**2}}
+  }else deltaSq+=x.net*x.net
+ }
+ const all=rows.length,delta=net-base,lowerYield=trainerLower(net,sq,n),lowerDelta=trainerLower(delta,deltaSq,all)
+ // Conservative ranking penalizes small unstable gains. Paired delta uses all opportunities.
+ const score=Math.min(trainerLower(net,sq,all)??-Infinity,lowerDelta??-Infinity)
+ const out={all,n,wins,base,net,delta,yield:n?100*net/n:null,baseYield:all?100*base/all:null,lowerYield,lowerDelta,score}
+ if(detail){
+  const drawdown=a=>{
+   let profit=0,top=0,dd=0
+   // Settlement order; simultaneous confirmations are aggregated to avoid arbitrary intratimestamp ordering.
+   const sorted=a.slice().sort((x,y)=>x.known-y.known)
+   for(let i=0;i<sorted.length;){
+    let sum=0,j=i
+    while(j<sorted.length&&sorted[j].known===sorted[i].known)sum+=sorted[j++].net
+    profit+=sum;top=Math.max(top,profit);dd=Math.max(dd,top-profit);i=j
+   }
+   return dd
+  }
+  out.dd=drawdown(selected);out.baseDd=drawdown(rows)
+  out.baseWins=rows.filter(x=>x.net>0).length
+  out.brier=pCount?brier/pCount:null;out.pCount=pCount
+ }
+ return out
+}
+function trainerMeets(metric,min){
+ return metric.n>=min&&metric.all-metric.n>=10&&metric.net>1e-9&&metric.delta>1e-9
+}
+function* trainerSearch(series,total,input,asOf){
+ const config=trainerConfig(input)
+ if(!config)return {status:'invalid',message:'Revisa los porcentajes, la selección, las variables y la muestra mínima.'}
+ const prepared=trainerPrepare(series,total,config,asOf)
+ if(prepared.error)return {status:'invalid',message:prepared.error,config,counts:prepared.counts}
+ const split=trainerSplit(prepared.rows,config,prepared.counts)
+ if(split.error)return {status:'insufficient',message:split.error,config,counts:split.counts}
+ const [train,validation,test]=split.parts
+ const result={status:'insufficient',config,counts:split.counts,cuts:split.cuts,before:split.before,sizes:split.parts.map(x=>x.length),tried:0,shortlist:0}
+ // Do not use the final block outcomes to change the split or ranking.
+ if(split.parts.some(a=>a.length<config.min+10))
+  return {...result,message:'Cada etapa necesita al menos '+(config.min+10)+' partidos confirmados para conservar '+config.min+' y excluir 10. Amplía el periodo si hay cobertura.'}
+ const rules=trainerRules(config.dims),candidates=[]
+ for(const rule of rules){
+  const m=trainerMetric(train,rule)
+  if(trainerMeets(m,config.min))candidates.push({rule,score:m.score,order:result.tried})
+  result.tried++
+  if(result.tried%8===0)yield {done:result.tried,total:rules.length}
+ }
+ // Stable deterministic tie-breaking: simpler rule, then predefined order.
+ const rank=(a,b)=>b.score-a.score||a.rule.length-b.rule.length||a.order-b.order
+ const shortlist=candidates.sort(rank).slice(0,5)
+ result.shortlist=shortlist.length
+ if(!shortlist.length)return {...result,status:'no_train',message:'Ninguna regla mejoró el Profit de entrenamiento con la muestra exigida. Conserva tus reglas como referencia.'}
+ const chosen=shortlist.map(x=>({...x,metric:trainerMetric(validation,x.rule)})).filter(x=>trainerMeets(x.metric,config.min))
+  .map(x=>({...x,score:x.metric.score})).sort(rank)[0]
+ if(!chosen)return {...result,status:'no_validation',message:'Ninguna de las candidatas de entrenamiento superó la validación con la muestra exigida. La prueba final no se evaluó.'}
+ // Freeze one rule using only train + validation. Never retry or select using test.
+ const rule=chosen.rule.map(x=>Object.freeze({...x}))
+ Object.freeze(rule)
+ const metrics=[trainerMetric(train,rule,true),trainerMetric(validation,rule,true),trainerMetric(test,rule,true)]
+ const final=metrics[2]
+ const pass=trainerMeets(final,config.min)
+ const supported=pass&&final.lowerYield>0&&final.lowerDelta>0
+ return {...result,rule,metrics,status:supported?'supported':pass?'observation':'rejected',
+  message:supported?'La candidata tiene respaldo retrospectivo bajo los criterios del laboratorio.':pass?'La candidata mejoró la prueba final, pero la incertidumbre aún es considerable.':'La candidata no cumplió la prueba final. No ajustar el bot por este resultado.'}
+}
+function trainerRuleText(rule){
+ return rule.map(({d,lo,hi})=>{
+  const {name,suffix}=trainerDimensions[d],f=v=>String(v)+suffix
+  return name+': '+(lo===null?'':('≥ '+f(lo)))+(lo!==null&&hi!==null?' y ':'')+(hi===null?'':('< '+f(hi)))
+ }).join(' · ')
+}
+function trainerResultHTML(result,r){
+ const labelsStatus={supported:'Respaldo retrospectivo',observation:'En observación',rejected:'No supera la prueba final',no_validation:'Sin candidata validada',no_train:'Sin candidata de entrenamiento',insufficient:'Muestra insuficiente',invalid:'Informe incompatible'}
+ const unit=esc(r.unit),stake=Number(r.stake)
+ const counts=result.counts
+ let html='<h4>'+esc(labelsStatus[result.status]||'Resultado')+'</h4><p>'+esc(result.message)+'</p>'
+ if(counts){
+  html+='<small>'+counts.source+' registros de la selección · '+counts.invalid+' inválidos · '+counts.duplicates+' duplicados excluidos · '+counts.missing+' sin variables · '+counts.unconfirmed+' sin confirmación acreditada · '+counts.late+' confirmados después o al corte.</small>'
+  if(counts.approximate)html+='<p><small>'+counts.approximate+' confirmaciones usan una hora aproximada de Telegram.</small></p>'
+ }
+ if(result.sizes){
+  const names=['Entrenamiento','Validación','Prueba final'],targets=[result.config.train,result.config.validate,result.config.test]
+  html+=btTable(['Etapa','Objetivo','Partidos iniciales','Utilizables'],names.map((name,i)=>[name,targets[i]+'%',result.before[i],result.sizes[i]]))
+  html+='<small>Cortes por hora de observación: '+result.cuts.map(t=>esc(date(t*1000))+' '+esc(time(t*1000))).join(' · ')+'. Los empates temporales y resultados tardíos pueden alterar los porcentajes.</small><p><small>'+result.tried+' combinaciones probadas en entrenamiento · '+result.shortlist+' candidatas comparadas en validación.</small></p>'
+ }
+ if(result.rule){
+  const suggested=result.status==='supported'?'Regla candidata para revisión manual':'Regla evaluada · no recomendada automáticamente'
+  html+='<h4>'+suggested+'</h4><p><b>'+esc(trainerRuleText(result.rule))+'</b></p><small>Los límites superiores son exclusivos. Es una restricción adicional sobre las reglas originales, no una ampliación de ellas. No se aplica al bot.</small>'
+  html+=['Entrenamiento','Validación','Prueba final'].map((name,i)=>{
+   const m=result.metrics[i],pct=v=>v===null?'—':signed(v)+'%'
+   return '<h4>'+name+'</h4>'+btTable(['','Partidos','Profit ('+unit+')','Yield','Aciertos','Caída máx.'],[
+    ['Original',m.all,signed(m.base*stake),pct(m.baseYield),pct(m.all?100*m.baseWins/m.all:null),fmt(m.baseDd*stake)],
+    ['Candidata',m.n,signed(m.net*stake),pct(m.yield),pct(m.n?100*m.wins/m.n:null),fmt(m.dd*stake)]
+   ])+'<small>Diferencia de Profit '+signed(m.delta*stake)+' '+unit+' · '+(m.all-m.n)+' excluidos'+(m.brier===null?'':' · Brier descriptivo de la candidata '+fmt(m.brier)+' ('+m.pCount+' probabilidades)')+'.</small>'
+  }).join('')
+  const final=result.metrics[2]
+  html+='<p><small>Prueba final: límites inferiores aproximados al 95% · Yield '+(final.lowerYield===null?'—':signed(100*final.lowerYield)+'%')+' · Mejora media por oportunidad '+(final.lowerDelta===null?'—':signed(final.lowerDelta*stake)+' '+unit)+'. Supone encuentros independientes; la dependencia temporal o por liga puede aumentar la incertidumbre.</small></p>'
+ }
+ return html+'<p><small>Simulación retrospectiva sobre una muestra común. No es una validación prospectiva ni garantía de rentabilidad; si ya inspeccionaste el historial, su tramo final no es totalmente independiente.</small></p>'
+}
+function bindTrainer(root,r,b,range,registry){
+ if(!root||!trainerAvailable(r,b)){if(root)root.textContent='';return}
+ root.innerHTML='<h3>BETAGS Trainer</h3><p>Laboratorio privado · Entrena restricciones sobre las reglas actuales y comprueba una candidata en alertas posteriores.</p>'
+ if(r.model!==b.model||(r.house||null)!==(b.bookmaker||null)||(range.house||null)!==(b.bookmaker||null)){
+  root.innerHTML+='<small>Selecciona la misma casa y modelo del bot para entrenar reglas comparables.</small>';return
+ }
+ if(!Array.isArray(r.series)||r.series.length!==Number(r.total)||!Number.isFinite(Number(r.stake))||Number(r.stake)<=0){
+  root.innerHTML+='<small>Informe incompleto o sin stake válido. Ejecuta nuevamente el Backtesting.</small>';return
+ }
+ const available=trainerMarketKeys.filter(k=>r.series.some(x=>Array.isArray(x)&&x[2]===k))
+ if(!available.length){root.innerHTML+='<small>No hay alertas históricas de una selección para entrenar.</small>';return}
+ const pure=r.model===pureFrequency
+ root.innerHTML+='<details class="btPanel"><summary>Configurar entrenamiento</summary><small>Solo usa la primera señal que cumplió las reglas originales. No puede recuperar señales excluidas por ellas ni probar cambios de modelo, horarios o frecuencia no capturados en esta serie.</small>'+
+ '<label>Selección<select data-trainer-market>'+available.map(k=>'<option value="'+k+'">'+esc(labels[k]||k)+'</option>').join('')+'</select></label>'+
+ '<div class="trainerGrid"><label>Entrenamiento (%)<input type="number" data-trainer-train min="40" max="80" step="5" value="60"></label><label>Validación (%)<input type="number" data-trainer-validate min="10" max="40" step="5" value="20"></label></div><p>Prueba final: <b data-trainer-test>20%</b></p>'+
+ '<label>Partidos conservados mínimos por etapa<input type="number" data-trainer-min min="30" max="500" step="1" value="30"></label><small>Además se deben excluir al menos 10 partidos por etapa.</small>'+
+ '<div class="trainerDimensions"><label><input type="checkbox" data-trainer-dim="odds" checked> Cuota</label>'+
+ (pure?'':'<label><input type="checkbox" data-trainer-dim="prob" checked> Probabilidad</label><label><input type="checkbox" data-trainer-dim="ev" checked> EV</label>')+
+ '</div><small>Busca rangos predefinidos de una o dos variables; compara hasta cinco finalistas y evalúa solo una regla en la prueba final.</small>'+
+ '<p><button type="button" class="on" data-trainer-run>Entrenar y validar</button></p><div data-trainer-result role="status" aria-live="polite"></div><small>Una ejecución por selección y periodo durante esta visita. Cambiar los cortes después de ver el resultado afecta su independencia. No guarda ni envía datos, no activa filtros ni modifica el bot.</small></details>'
+ const market=root.querySelector('[data-trainer-market]'),train=root.querySelector('[data-trainer-train]'),validate=root.querySelector('[data-trainer-validate]'),min=root.querySelector('[data-trainer-min]'),test=root.querySelector('[data-trainer-test]'),dims=[...root.querySelectorAll('[data-trainer-dim]')],run=root.querySelector('[data-trainer-run]'),out=root.querySelector('[data-trainer-result]')
+ let busy=false
+ const key=()=>JSON.stringify([range.first_day,range.last_day,range.house||null,r.model,market.value])
+ const config=()=>trainerConfig({market:market.value,train:train.value,validate:validate.value,min:min.value,dims:dims.filter(x=>x.checked).map(x=>x.dataset.trainerDim)})
+ function draw(){
+  const saved=registry.get(key())
+  if(saved?.config){
+   train.value=saved.config.train;validate.value=saved.config.validate;min.value=saved.config.min
+   dims.forEach(x=>x.checked=saved.config.dims.includes(x.dataset.trainerDim))
+  }
+  const remaining=100-Number(train.value)-Number(validate.value)
+  test.textContent=Number.isFinite(remaining)?remaining+'%':'—'
+  for(const el of [train,validate,min,...dims])el.disabled=busy||!!saved
+  market.disabled=busy
+  run.disabled=busy||!!saved||!config()||[train,validate,min].some(x=>!x.checkValidity())
+  if(!busy)out.innerHTML=saved?trainerResultHTML(saved,r)+(saved.asOf?'<small>Primera ejecución en esta visita: '+esc(date(saved.asOf*1000))+' '+esc(time(saved.asOf*1000))+'.</small>':''):''
+ }
+ for(const el of [market,train,validate,min,...dims])el.oninput=draw
+ run.onclick=()=>{
+  const cfg=config(),id=key()
+  if(busy||!cfg||registry.has(id)||[train,validate,min].some(x=>!x.checkValidity()))return
+  busy=true;draw();out.textContent='Separando muestras por orden temporal…'
+  const asOf=Date.now()/1000,engine=trainerSearch(r.series,Number(r.total),cfg,asOf)
+  const tick=()=>{
+   if(!root.isConnected)return
+   try{
+    const next=engine.next()
+    if(!next.done){out.textContent='Entrenando '+next.value.done+' de '+next.value.total+' combinaciones…';setTimeout(tick,0);return}
+    registry.set(id,{...next.value,asOf,config:cfg});busy=false;draw()
+   }catch{busy=false;draw();out.textContent='No se pudo completar el entrenamiento. El bot no fue modificado.'}
+  }
+  setTimeout(tick,0)
+ }
+ draw()
+}
+// END BETAGS TRAINER V1
+
 function backtestPanel(b){
 const today=date(Date.now()),initial=date(Date.now()-29*86400000)
 $('detail').innerHTML='<section><em>BACKTESTING</em><p>Prueba las reglas actuales del bot con los partidos finalizados de las ligas elegidas, incluso si se jugaron antes de crearlo.</p><small>'+methodName(b)+' · '+timing(b)+' · Stake '+fmt(b.stake)+' '+esc(b.stake_unit)+'</small><form id=btForm><label>Casa de apuestas<select name=house id=btHouse><option value="">Mejor cuota disponible</option></select></label><small id=houseNote>Se usará la casa configurada en tu bot. Puedes seleccionar otra para comparar.</small><div class=btDates><label>Desde<input type=date name=first_day required max="'+today+'" value="'+initial+'"></label><label>Hasta<input type=date name=last_day required max="'+today+'" value="'+today+'"></label></div><label style="margin:16px 0 4px;color:#efc671"><input type=checkbox id=btSearch '+(b.canYield?'':'disabled')+'> '+(b.canYield?'':'🔒 ')+'Filtro rentable premium</label><small>Prueba hasta 4,100 combinaciones de muestra y yield por liga. Solo simulación, sin cambios en el bot.</small><button class=on>Ejecutar backtesting</button></form><p><small>Fechas de inicio del partido en Aguascalientes. Se cuenta la primera señal válida por partido y selección. No envía alertas ni modifica el historial.</small></p><div id=btScopeState></div><div id=btEvFilterState></div><div id=btBandsControl></div></section><div id=btReport aria-live=polite></div>'
@@ -3070,6 +3342,7 @@ function drawScope(){
 }
 request('rest/v1/rpc/sc_bt_league_scope',{target:b.id,operation:'get'}).then(s=>{if(scopeState.isConnected&&(!scopeStatus||Number(s.revision)>Number(scopeStatus.revision))){scopeStatus=s;drawScope()}}).catch(()=>{if(scopeState.isConnected&&b.access?.league_profit&&b.access?.league_mutes)scopeState.textContent='No se pudo consultar la selección de ligas.'})
 const settings={period:'day',n:b.mute_sample??50,y:b.mute_yield??3,wait:b.mute_wait??true}
+const trainerRegistry=new Map()
 async function run(page,range){
 setBandSeed(null,null)
 evBacktest=null
@@ -3087,7 +3360,8 @@ evBacktest=filterBacktestRange(b,result,range,'ev')
 drawEvFilter()
 const search=$('btSearch').checked&&result.allow_yield&&result.total>0
 if(result.league_scope){scopeStatus=result.league_scope;drawScope()}
-out.innerHTML=(b.canCopilot?'<section id=btCopilotSeed></section>':'')+(b.canEvFilter&&b.model!==pureFrequency?'<section id=btEvSeed></section><section id=btProbSeed></section>':'')+(b.canEvFilter?'<section id=btOddsSeed></section>':'')+(result.league_scope?.permitted?'<section id=btLeagueScope></section>':'')+(search?'<section id="btSearchReport" role="status">Iniciando búsqueda…</section>':'')+backtestResults(result,page)
+out.innerHTML=(b.canCopilot?'<section id=btCopilotSeed></section>':'')+(b.canEvFilter&&b.model!==pureFrequency?'<section id=btEvSeed></section><section id=btProbSeed></section>':'')+(b.canEvFilter?'<section id=btOddsSeed></section>':'')+(result.league_scope?.permitted?'<section id=btLeagueScope></section>':'')+(search?'<section id="btSearchReport" role="status">Iniciando búsqueda…</section>':'')+(trainerAvailable(result,b)?'<section id=btTrainer></section>':'')+backtestResults(result,page)
+if($('btTrainer')){try{bindTrainer($('btTrainer'),result,b,range,trainerRegistry)}catch{ $('btTrainer').textContent='El entrenador no está disponible para este informe.' }}
 if(b.canCopilot)copilotSeedBacktestAction($('btCopilotSeed'),b,result,range,updateCopilotSeed)
 if(b.canEvFilter&&b.model!==pureFrequency)renderEvFilterBacktestAction($('btEvSeed'),b,result,range,()=>evFilterStatus,s=>{evFilterStatus=s;drawEvFilter()})
 if(b.canEvFilter&&b.model!==pureFrequency)setBandSeed.renderAction($('btProbSeed'),'prob',result,range)
