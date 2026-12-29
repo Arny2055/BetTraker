@@ -79,7 +79,7 @@ async function browserCheck(width){
  require(bands.querySelectorAll('[data-do=seed]:not([hidden])').length===1,'Expected reseed control for enabled odds');
  require(bands.querySelector('[data-band=prob] [data-do=toggle]').textContent.includes('con este Backtesting'),'Activation must describe using the Backtesting');
  require(document.documentElement.scrollWidth<=width+1,'Bands panel overflow');
- for(const btn of bands.querySelectorAll('button')){
+ for(const btn of bands.querySelectorAll('button:not([hidden])')){
   const rect=btn.getBoundingClientRect();
   require(rect.width>0&&rect.left>=0&&rect.right<=width,'Button outside viewport');
  }
