@@ -52,18 +52,19 @@ async function browserCheck(width){
  document.querySelector('#detail').prepend(bands);
  const calls=[];
  const ranges=[{m:'O',k:2,bt:30,live:1,n:31,profit:6,y:19.35,ok:true},{m:'O',k:3,bt:30,live:2,n:32,profit:-2,y:-6.25,ok:false}];
- const config={prob:{enabled:false,revision:1,minimum:30,profit_min:5,ranges},odds:{enabled:true,revision:1,minimum:30,profit_min:5,ranges}};
+ const config={prob:{enabled:false,revision:1,minimum:30,profit_min:5,ranges},odds:{enabled:true,revision:1,minimum:30,profit_min:5,ranges:[]}};
  window.request=(url,args)=>{
   calls.push(args);
   if(args.op==='save')config[args.dim_name].enabled=args.turn_on;
   return Promise.resolve({signature:'demo',config,stats:[]});
  };
- const seed=bindBotBands(bands,{id:'demo',model:'example',canEvFilter:true});
+ const seed=bindBotBands(bands,{id:'demo',model:'example',canEvFilter:true,markets:['O']});
  await Promise.resolve();
  require(bands.querySelector('[data-band=odds] [data-band-ranges]').open,'Active odds ranges not open');
  require(!bands.querySelector('[data-band=prob] [data-band-ranges]').open,'Inactive probability expanded');
  require(bands.querySelector('[data-band=odds]').textContent.includes('Silenciado'),'Missing silenced label');
- require(bands.querySelector('[data-band=odds]').textContent.includes('Enviando si cumple los demás filtros'),'Missing eligible label');
+ require(bands.querySelector('[data-band=odds]').textContent.includes('Sin muestra'),'Missing unsampled odds ranges');
+ require(bands.querySelectorAll('[data-band=odds] .btScopeRow').length===7,'Missing full odds interval list');
  require(bands.querySelectorAll('[data-do=toggle]').length===2,'Missing active controls');
  require(bands.querySelectorAll('[data-do=seed]:not([hidden])').length===0,'Seed visible prematurely');
  seed(report,{first_day:'2026-01-01',last_day:'2026-01-31',house:''});
@@ -79,6 +80,8 @@ async function browserCheck(width){
  require(bands.querySelector('[data-band=prob] [data-band-ranges]').open,'Newly activated probability ranges not open');
  require(bands.querySelector('[data-band=prob]').textContent.includes('31 señales'),'Missing sample totals');
  require(bands.querySelector('[data-band=prob]').textContent.includes('Silenciado'),'Missing probability silenced range');
+ require(bands.querySelector('[data-band=prob]').textContent.includes('Enviando si cumple los demás filtros'),'Missing eligible label');
+ require(bands.querySelectorAll('[data-band=prob] .btScopeRow').length===11,'Missing full probability interval list');
  // Real restricted renderer must not reveal controls.
  const restricted=document.createElement('div');
  btDimensionAuditPanel(restricted,{...report,premium_report:false});
