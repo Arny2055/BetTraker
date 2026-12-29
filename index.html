@@ -2295,6 +2295,77 @@ function btIntervalView(rows,settings,metric,head){
  select.onchange()
 }
 
+// Descriptive diagnostics only: no decisions, profitability rankings, or writes.
+function btDimensionAudit(series,total,selected=[]){
+ const fields=['ev','prob','odds'],keys=['1','X','2','O','U','Y','N']
+ const selectedFields=fields.filter(f=>Array.isArray(selected)&&selected.includes(f))
+ const value=v=>(typeof v==='number'||typeof v==='string'&&v.trim()!=='')&&Number.isFinite(Number(v))?Number(v):null
+ if(!Array.isArray(series)||!Number.isSafeInteger(total)||total<0||series.length!==total)return {complete:false}
+ const groups=new Map(),pairs=new Map()
+ let invalid=0,duplicates=0
+ for(const x of series){
+  if(!Array.isArray(x)){invalid++;continue}
+  const id=value(x[0]),key=x[2],kick=value(x[5]),at=value(x[6]),known=value(x[7])
+  if(!Number.isSafeInteger(id)||id<=0||!keys.includes(key)||kick===null||at===null||at<=0||at>=kick){invalid++;continue}
+  const p=value(x[4]),odds=value(x[9]?.[0]),ev=value(x[9]?.[1])
+  const row={id,key,kick,at,known,available:{prob:p!==null&&p>=0&&p<=1,odds:odds!==null&&odds>1,ev:ev!==null}}
+  const pair=id+'|'+key
+  if(!pairs.has(pair))pairs.set(pair,[])
+  pairs.get(pair).push(row)
+ }
+ // Exclude ambiguous duplicates entirely, not an arbitrary first or best row.
+ for(const a of pairs.values()){
+  if(a.length!==1){duplicates+=a.length;continue}
+  const x=a[0]
+  if(!groups.has(x.id))groups.set(x.id,[])
+  groups.get(x.id).push(x)
+ }
+ const fixtures=[...groups.values()].map(a=>({rows:a,first:Math.min(...a.map(x=>x.at))})).sort((a,b)=>a.first-b.first)
+ let cut=null,distance=Infinity
+ for(let i=1;i<fixtures.length;i++){
+  if(fixtures[i].first===fixtures[i-1].first)continue
+  const d=Math.abs(10*i-7*fixtures.length)
+  if(d<distance){distance=d;cut=fixtures[i].first}
+ }
+ const initial=[],final=[],unassigned=[]
+ for(const f of fixtures)for(const x of f.rows){
+  const confirmed=x.known!==null&&x.known>x.kick
+  if(cut===null){unassigned.push(x);continue}
+  if(f.first<cut){
+   if(x.at<cut&&confirmed&&x.known<cut)initial.push(x)
+   else unassigned.push(x)
+  }else if(confirmed)final.push(x)
+  else unassigned.push(x)
+ }
+ function summary(rows){
+  return {n:rows.length,fixtures:new Set(rows.map(x=>x.id)).size,
+   available:Object.fromEntries(fields.map(f=>[f,rows.filter(x=>x.available[f]).length])),
+   joint:selectedFields.length?rows.filter(x=>selectedFields.every(f=>x.available[f])).length:null}
+ }
+ return {complete:true,total,cut,invalid,duplicates,unassigned:unassigned.length,selectedFields,
+  initial:summary(initial),final:summary(final),
+  selections:keys.map(key=>({key,initial:summary(initial.filter(x=>x.key===key)),final:summary(final.filter(x=>x.key===key))})).filter(x=>x.initial.n+x.final.n>0)}
+}
+function btDimensionAuditPanel(root,r){
+ if(!root)return
+ if(!r.premium_report){root.textContent='';return}
+ root.innerHTML='<p><small>Diagnóstico descriptivo · '+esc(methodName(r))+' · Solo Backtesting. Las casillas muestran cobertura de datos; no cambian reglas, seleccionan apuestas ni envían alertas.</small></p><div class="row"><label><input type="checkbox" data-dimension="ev"> EV</label><label><input type="checkbox" data-dimension="prob"> Probabilidad</label><label><input type="checkbox" data-dimension="odds"> Cuota</label></div><div data-dimension-report aria-live="polite"></div>'
+ const toggles=[...root.querySelectorAll('[data-dimension]')],out=root.querySelector('[data-dimension-report]')
+ function draw(){
+  const report=btDimensionAudit(r.series,Number(r.total),toggles.filter(x=>x.checked).map(x=>x.dataset.dimension))
+  if(!report.complete){out.textContent='Serie incompleta. Ejecuta de nuevo el backtesting.';return}
+  const names={ev:'EV',prob:'Probabilidad',odds:'Cuota'}
+  const info='<p>'+report.total+' registros recibidos · '+report.invalid+' inválidos · '+report.duplicates+' duplicados ambiguos excluidos · '+report.unassigned+' sin asignación temporal/confirmación.</p>'
+  if(report.cut===null){out.innerHTML=info+'<small>Se necesitan al menos dos horas de observación distintas para separar los tramos por partido.</small>';return}
+  const head=['Tramo / selección','Registros','Partidos',...report.selectedFields.map(f=>names[f]+' disponible'),...(report.selectedFields.length?['Todos disponibles']:[])]
+  const row=(name,s)=>[name,s.n,s.fixtures,...report.selectedFields.map(f=>s.available[f]+' / '+s.n),...(report.selectedFields.length?[s.joint+' / '+s.n]:[])]
+  const table=btTable(head,[row('<b>Inicial</b>',report.initial),row('<b>Posterior</b>',report.final),...report.selections.flatMap(x=>[row(esc(labels[x.key]||x.key)+' · Inicial',x.initial),row(esc(labels[x.key]||x.key)+' · Posterior',x.final)])])
+  out.innerHTML=info+'<small>Corte por primera observación del partido: '+esc(date(report.cut*1000))+' · '+esc(time(report.cut*1000))+'. División aproximada 70/30 por encuentros. Se excluye del tramo inicial todo resultado sin confirmación anterior al corte; ningún encuentro se mezcla entre tramos.</small>'+table+'<small>El tramo posterior es histórico reconstruido: no equivale a una prueba prospectiva ni demuestra rentabilidad. Las proporciones indican disponibilidad, no calidad predictiva. Los descartes solo afectan este diagnóstico; el historial original se conserva.</small>'
+ }
+ for(const toggle of toggles)toggle.onchange=draw
+ draw()
+}
+
 function btAnalytics(r,b,settings){
  const root=$('btAnalytics')
  if(!root||!r.total)return
@@ -2327,12 +2398,13 @@ function btAnalytics(r,b,settings){
   const simulation='<small>Simula el filtro con las reglas actuales y empieza sin muestra al inicio del periodo. Cambiar aquí no modifica el bot.</small><div class="row"><label>Muestra mínima<input type="number" id="simN" min="1" max="1000000" required value="'+Number(settings.n)+'"></label><label>Yield mínimo (%)<input type="number" id="simY" min="-100" max="999999.99" step="0.01" required value="'+Number(settings.y)+'"></label></div><label><input type="checkbox" id="simWait" '+(settings.wait?'checked':'')+'> Silenciar hasta reunir la muestra</label><div id="simReport"></div><small>'+known+' de '+z.m+' partidos con hora de confirmación, incluidos '+tg+' con hora de actualización de Telegram como aproximación. Los demás cuentan en el resultado, pero no alimentan la muestra. Se usan todas las selecciones previas de la liga, incluso silenciadas. Se omite el silencio manual.</small>'
   premium=(r.allow_yield?panel('Simulación Premium',simulation):'')+(r.premium_report?((c?panel('Calibración de probabilidades',calibration):'')+panel('Robustez y validación',robust)):'')
  }else premium='<p><small>🔒 Premium · Rendimiento por intervalos, simulación del filtro, calibración y robustez</small></p>'
- root.innerHTML='<section><em>PERIODO COMPLETO</em><h2>'+signed(s.profit)+' '+unit+'</h2><p>'+s.n+' picks · Yield '+signed(s.y)+'% · '+fmt(100*s.wins/s.n)+'% de aciertos</p><label>Profit acumulado<select id="curvePeriod"><option value="day">Diario</option><option value="week">Semanal</option><option value="month">Mensual</option></select></label><div id="btCurve"></div>'+panel('Riesgo y rachas',risk)+(r.allow_league_profit?panel('Ligas, mercados y selecciones',leagueBody):'')+bands+premium+'</section>'
+ root.innerHTML='<section><em>PERIODO COMPLETO</em><h2>'+signed(s.profit)+' '+unit+'</h2><p>'+s.n+' picks · Yield '+signed(s.y)+'% · '+fmt(100*s.wins/s.n)+'% de aciertos</p><label>Profit acumulado<select id="curvePeriod"><option value="day">Diario</option><option value="week">Semanal</option><option value="month">Mensual</option></select></label><div id="btCurve"></div>'+panel('Riesgo y rachas',risk)+(r.allow_league_profit?panel('Ligas, mercados y selecciones',leagueBody):'')+bands+premium+(r.premium_report?panel('Cobertura y validación temporal de datos','<div id="btDimensionAudit"></div>'):'')+'</section>'
  const period=$('curvePeriod')
  period.value=settings.period
  period.onchange=()=>{$('btCurve').innerHTML=btCurve(rows,stake,unit,settings.period=period.value)}
  period.onchange()
  if(r.premium_report)btIntervalView(rows,settings,metric,head)
+ if(r.premium_report)btDimensionAuditPanel($('btDimensionAudit'),r)
  if(!r.allow_yield)return
  const n=$('simN'),y=$('simY'),wait=$('simWait'),out=$('simReport')
  function simulate(){
