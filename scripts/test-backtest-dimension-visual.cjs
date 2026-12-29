@@ -52,27 +52,33 @@ async function browserCheck(width){
  const bands=document.createElement('div');
  document.querySelector('#detail').prepend(bands);
  const calls=[];
- const ranges=[{m:'O',k:2,bt:30,live:1,n:31,profit:6,y:19.35,ok:true},{m:'O',k:3,bt:30,live:2,n:32,profit:-2,y:-6.25,ok:false}];
+ const ranges=[{m:'*',k:2,bt:30,live:1,n:31,profit:6,y:19.35,ok:true},{m:'*',k:3,bt:30,live:2,n:32,profit:-2,y:-6.25,ok:false}];
  const config={prob:{enabled:false,revision:1,minimum:30,profit_min:5,ranges},odds:{enabled:true,revision:1,minimum:30,profit_min:5,ranges:[]}};
  window.request=(url,args)=>{
   calls.push(args);
   if(args.op==='save'||args.op==='seed'){
    config[args.dim_name].enabled=args.turn_on;
+   config[args.dim_name].minimum=args.minimum;
+   config[args.dim_name].profit_min=args.profit_min;
+   config[args.dim_name].revision=(config[args.dim_name].revision||0)+1;
    if(args.op==='seed'){
     config[args.dim_name].ranges=ranges;
     config[args.dim_name].cutoff='2026-01-31T00:00:00Z';
     config[args.dim_name].valid=true;
+    config[args.dim_name].seed_valid=true;
+    config[args.dim_name].seed_first_day=args.first_day;
+    config[args.dim_name].seed_last_day=args.last_day;
    }
   }
   return Promise.resolve({signature:'demo',config,stats:[]});
  };
- const seed=bindBotBands(bands,{id:'demo',model:'example',canEvFilter:true,markets:['O']});
+ const seed=bindBotBands(bands,{id:'demo',model:'example',canEvFilter:true,markets:['O','Y']});
  await Promise.resolve();
- require(bands.querySelector('[data-band=odds] [data-band-ranges]').open,'Active odds ranges not open');
+ require(!bands.querySelector('[data-band=odds] [data-band-ranges]'),'Empty odds must show EV-identical empty message instead of 0-signal rows');
+ require(bands.querySelector('[data-band=odds]').textContent.includes('Aún no hay señales liquidadas con cuota para este modelo.'),'Missing EV-identical empty notice');
  require(!bands.querySelector('[data-band=prob] [data-band-ranges]').open,'Inactive probability expanded');
- require(bands.querySelector('[data-band=odds]').textContent.includes('Silenciado'),'Missing silenced label');
- require(bands.querySelector('[data-band=odds]').textContent.includes('Sin muestra'),'Missing unsampled odds ranges');
- require(bands.querySelectorAll('[data-band=odds] .btScopeRow').length===7,'Missing full odds interval list');
+ require(!bands.textContent.includes('Over 2.5 ·')&&!bands.textContent.includes('Sin muestra'),'Must not prefix by market or list empty 0-signal rows');
+ require(bands.querySelectorAll('[data-band=prob] .btScopeRow').length===2,'Expected only evaluated (>0 signal) probability buckets');
  require(bands.querySelectorAll('[data-do=toggle]').length===2,'Missing active controls');
  require(bands.querySelectorAll('[data-do=seed]:not([hidden])').length===0,'Seed visible prematurely');
  seed(report,{first_day:'2026-01-01',last_day:'2026-01-31',house:''});
@@ -87,21 +93,40 @@ async function browserCheck(width){
  require(calls.length===2&&calls[1].dim_name==='prob'&&calls[1].turn_on===true&&calls[1].op==='seed'&&calls[1].first_day==='2026-01-01','Independent activation');
  await Promise.resolve();
  require(bands.querySelector('[data-band=prob] [data-band-ranges]').open,'Newly activated probability ranges not open');
- require(bands.querySelector('[data-band=prob]').textContent.includes('31 señales'),'Missing sample totals');
+ require(bands.querySelector('[data-band=prob]').textContent.includes('31 señales (30 BT + 1 reales)'),'Missing sample totals');
  require(bands.querySelector('[data-band=prob]').textContent.includes('Silenciado'),'Missing probability silenced range');
- require(bands.querySelector('[data-band=prob]').textContent.includes('Enviando si cumple los demás filtros'),'Missing eligible label');
- require(bands.querySelectorAll('[data-band=prob] .btScopeRow').length===11,'Missing full probability interval list');
+ require(bands.querySelector('[data-band=prob]').textContent.includes('Enviando alertas'),'Missing EV-identical eligible label');
+ require(bands.querySelector('[data-band=prob]').textContent.includes('Semilla de Backtesting activa: 2026-01-01 — 2026-01-31'),'Missing EV-identical seed date range');
+ require(bands.querySelectorAll('[data-band=prob] .btScopeRow').length===2,'Expected only evaluated probability buckets');
  require(config.odds.ranges.length===0,'Independent probability must not change odds');
  bands.querySelector('[data-band=odds] [data-do=seed]').click();
  await Promise.resolve();
  require(calls[2].dim_name==='odds'&&calls[2].op==='seed','Already enabled odds must also use the Backtesting');
- require(bands.querySelector('[data-band=odds]').textContent.includes('31 señales'),'Seeded odds visible');
+ require(bands.querySelector('[data-band=odds] [data-band-ranges]').open&&bands.querySelector('[data-band=odds]').textContent.includes('31 señales'),'Seeded odds visible and open');
+ // Verify flush-right alignment of Profit/Yield column in .btScopeRow across viewports.
+ for(const row of bands.querySelectorAll('.btScopeRow')){
+  const rr=row.getBoundingClientRect(),spans=row.querySelectorAll(':scope>span');
+  require(spans.length===2,'Expected 2 columns per .btScopeRow');
+  const rightRect=spans[1].getBoundingClientRect();
+  require(rightRect.right>=rr.right-10,'Profit/Yield column must align flush-right: '+rightRect.right+' vs '+rr.right);
+ }
+ // Verify dedicated Backtesting action cards match EV action card.
+ const probAction=document.createElement('section');
+ document.querySelector('#detail').append(probAction);
+ seed.renderAction(probAction,'prob',report,{first_day:'2026-01-01',last_day:'2026-01-31',house:''});
+ require(probAction.textContent.includes('Usar este Backtesting para el filtro automático de probabilidad'),'Missing dedicated probability action card');
+ probAction.querySelector('[data-band-seed-apply]').click();
+ await Promise.resolve();
+ require(calls[3].dim_name==='prob'&&calls[3].op==='seed'&&probAction.textContent.includes('Filtro de probabilidad activado con historial del backtesting.'),'Action card must seed probability');
  seed(null,null);
  bands.querySelector('[data-band=prob] [data-do=toggle]').click();await Promise.resolve();
- require(calls[3].op==='save'&&calls[3].turn_on===false,'Deactivate stays independent');
+ require(calls[4].op==='save'&&calls[4].turn_on===false,'Deactivate stays independent');
  bands.querySelector('[data-band=prob] [data-do=toggle]').click();await Promise.resolve();
- require(calls[4].op==='save'&&calls[4].turn_on===true,'Without report, use live history only');
+ require(calls[5].op==='save'&&calls[5].turn_on===true,'Without report, use live history only');
  require(!filterBacktestRange({model:'example',bookmaker:'other'},report,{first_day:'2026-01-01',last_day:'2026-01-31',house:''},'prob'),'Mismatched bookmaker must not seed');
+ const lateTs=Date.UTC(2026,1,2,0,0,0)/1000;
+ require(!filterBacktestRange({model:'example'},{model:'example',total:1,series:[[1,1,'O',1,.6,lateTs-200,lateTs-300,lateTs,'ok',[1.85,5,'x']]]},{first_day:'2026-01-01',last_day:'2026-01-31',house:''},'prob'),'Late confirmation after cutoff must not report seedable');
+ require(!filterBacktestRange({model:'example'},{model:'example',total:2,series:[[1,1,'O',1,.6,200,100,250,'ok',[1.85,5,'x']],[1,1,'O',-1,.6,200,100,250,'ok',[1.85,5,'x']]]},{first_day:'2026-01-01',last_day:'2026-01-31',house:''},'prob'),'Contradictory duplicate observations must not report seedable');
  const ev=document.createElement('div');bands.before(ev);
  let evState={enabled:false,revision:0,buckets:[]};
  const period={first_day:'2026-01-01',last_day:'2026-01-31',house:''};
@@ -115,10 +140,12 @@ async function browserCheck(width){
  drawEv();
  require(ev.querySelector('[data-ev-toggle]').textContent.includes('con este Backtesting'),'EV activation should use the Backtesting');
  ev.querySelector('[data-ev-toggle]').click();await Promise.resolve();
- require(calls[5].operation==='seed_and_enable'&&calls[5].first_day===period.first_day,'EV must seed on activation');
+ require(calls[6].operation==='seed_and_enable'&&calls[6].first_day===period.first_day,'EV must seed on activation');
  require(ev.querySelector('details').open&&ev.textContent.includes('31 señales'),'EV seeded range visible');
+ const evRow=ev.querySelector('.btScopeRow'),evRR=evRow.getBoundingClientRect(),evRight=evRow.querySelectorAll(':scope>span')[1].getBoundingClientRect();
+ require(evRight.right>=evRR.right-10,'EV Profit/Yield column must align flush-right');
  ev.querySelector('[data-ev-use-backtest]').click();await Promise.resolve();
- require(calls[6].operation==='seed_and_enable'&&calls[6].expected_revision===1,'EV reseed uses latest revision');
+ require(calls[7].operation==='seed_and_enable'&&calls[7].expected_revision===1,'EV reseed uses latest revision');
  // Real restricted renderer must not reveal controls.
  const restricted=document.createElement('div');
  btDimensionAuditPanel(restricted,{...report,premium_report:false});
