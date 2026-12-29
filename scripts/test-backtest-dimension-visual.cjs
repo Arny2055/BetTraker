@@ -25,7 +25,7 @@ const time=d=>new Date(d).toLocaleTimeString('es-MX',{timeZone:'America/Mexico_C
 const methodName=()=> 'Modelo sintético', pureFrequency='pure', leagues=[{id:1,name:'Liga sintética',country:'MX'}],marketFamilies=[];
 const report={model:'example',premium_report:true,allow_yield:false,allow_league_profit:false,series:${JSON.stringify(series)},total:${series.length},stake:1,unit:'u'};
 `;
-function browserCheck(width){
+async function browserCheck(width){
  const require=(condition,message)=>{if(!condition)throw Error(message)};
  require(document.documentElement.clientWidth===width,
   'Viewport mismatch: '+document.documentElement.clientWidth+' != '+width);
@@ -51,11 +51,19 @@ function browserCheck(width){
  const bands=document.createElement('div');
  document.querySelector('#detail').prepend(bands);
  const calls=[];
+ const ranges=[{m:'O',k:2,bt:30,live:1,n:31,profit:6,y:19.35,ok:true},{m:'O',k:3,bt:30,live:2,n:32,profit:-2,y:-6.25,ok:false}];
+ const config={prob:{enabled:false,revision:1,minimum:30,profit_min:5,ranges},odds:{enabled:true,revision:1,minimum:30,profit_min:5,ranges}};
  window.request=(url,args)=>{
   calls.push(args);
-  return {then(fn){fn({signature:'demo',config:{},stats:[]});return {catch(){}}}};
+  if(args.op==='save')config[args.dim_name].enabled=args.turn_on;
+  return Promise.resolve({signature:'demo',config,stats:[]});
  };
  const seed=bindBotBands(bands,{id:'demo',model:'example',canEvFilter:true});
+ await Promise.resolve();
+ require(bands.querySelector('[data-band=odds] [data-band-ranges]').open,'Active odds ranges not open');
+ require(!bands.querySelector('[data-band=prob] [data-band-ranges]').open,'Inactive probability expanded');
+ require(bands.querySelector('[data-band=odds]').textContent.includes('Silenciado'),'Missing silenced label');
+ require(bands.querySelector('[data-band=odds]').textContent.includes('Enviando si cumple los demás filtros'),'Missing eligible label');
  require(bands.querySelectorAll('[data-do=toggle]').length===2,'Missing active controls');
  require(bands.querySelectorAll('[data-do=seed]:not([hidden])').length===0,'Seed visible prematurely');
  seed(report,{first_day:'2026-01-01',last_day:'2026-01-31',house:''});
@@ -67,13 +75,17 @@ function browserCheck(width){
  }
  bands.querySelector('[data-band=prob] [data-do=toggle]').click();
  require(calls.length===2&&calls[1].dim_name==='prob'&&calls[1].turn_on===true,'Independent activation');
+ await Promise.resolve();
+ require(bands.querySelector('[data-band=prob] [data-band-ranges]').open,'Newly activated probability ranges not open');
+ require(bands.querySelector('[data-band=prob]').textContent.includes('31 señales'),'Missing sample totals');
+ require(bands.querySelector('[data-band=prob]').textContent.includes('Silenciado'),'Missing probability silenced range');
  // Real restricted renderer must not reveal controls.
  const restricted=document.createElement('div');
  btDimensionAuditPanel(restricted,{...report,premium_report:false});
  require(!restricted.querySelector('input'),'Restricted report rendered controls');
  return {width,combinations:8,overflow:false,tableScrollable:panel.querySelector('.btScroll').scrollWidth>panel.querySelector('.btScroll').clientWidth};
 }
-const childScript=width=>globals+functions+'\ntry{parent.visualReport('+width+',('+browserCheck.toString()+')('+width+'));}catch(e){parent.visualReport('+width+',{error:e.message});}';
+const childScript=width=>globals+functions+'\n('+browserCheck.toString()+')('+width+').then(r=>parent.visualReport('+width+',r),e=>parent.visualReport('+width+',{error:e.message}));';
 function childHtml(width){
  return '<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+css+'</style></head><body><nav id="tabs"><button id="bots" class="on">Bots</button></nav><main id="app"><section id="detail"><div id="btAnalytics"></div></section></main><script>'+childScript(width)+'</script></body></html>';
 }
