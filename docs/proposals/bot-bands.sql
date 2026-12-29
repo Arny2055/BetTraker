@@ -93,7 +93,7 @@ exception when others then
  -- Preserve the underlying pick. Missing decisions fail closed in band_block.
  raise warning 'band_capture failed (%)',sqlstate;
  return new;
-end $;
+end $$;
 create trigger record_band_decision after insert on public.sc_picks
  for each row execute function scanner.band_capture();
 
