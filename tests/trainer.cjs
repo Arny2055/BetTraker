@@ -1,0 +1,168 @@
+'use strict';
+// Synthetic data only, no application bootstrap, network or database.
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const path=require('node:path');
+const os=require('node:os');
+const {execFileSync}=require('node:child_process');
+const {pathToFileURL}=require('node:url');
+const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
+const a=html.indexOf('// BEGIN BETAGS TRAINER V1'),z=html.indexOf('// END BETAGS TRAINER V1',a);
+assert.ok(a>=0&&z>a);
+const code=html.slice(a,z);
+const table=html.slice(html.indexOf('function btTable('),html.indexOf('function btCurve('));
+const context=vm.createContext({});
+vm.runInContext(code+'\nthis.api={trainerConfig,trainerAvailable,trainerPrepare,trainerSplit,trainerRules,trainerPass,trainerMetric,trainerSearch,trainerRuleText};',context);
+const api=context.api,asOf=1900000000;
+const config={market:'O',train:60,validate:20,min:30,dims:['odds']};
+function fixture(reverseFinal=false){
+ return Array.from({length:600},(_,i)=>{
+  const at=1700000000+i*86400,good=i%2===0,odds=good?1.8:2.8;
+  const win=good?i%10!==0:i%10===1;
+  const actual=reverseFinal&&i>=480?!win:win;
+  return [i+1,1,'O',actual?odds-1:-1,good?.72:.28,at+100,at,at+200,'synthetic',[odds,(good?.72:.28)*odds*100-100,'Synthetic']];
+ });
+}
+function run(series,cfg=config,total=series.length){
+ const gen=api.trainerSearch(series,total,cfg,asOf);
+ let result;
+ do{result=gen.next()}while(!result.done);
+ return JSON.parse(JSON.stringify(result.value));
+}
+const series=fixture(),original=JSON.stringify(series);
+const strong=run(series);
+assert.equal(strong.status,'supported',JSON.stringify(strong));
+assert.deepEqual(strong.sizes,[360,120,120]);
+assert.equal(strong.metrics[2].all,120);
+assert.equal(strong.metrics[2].n,60);
+assert.ok(strong.metrics[2].net>strong.metrics[2].base);
+assert.ok(strong.metrics[2].lowerYield>0&&strong.metrics[2].lowerDelta>0);
+assert.equal(JSON.stringify(series),original,'Input never modified');
+assert.deepEqual(run(series.slice().reverse()),strong,'Stable chronological order');
+const flipped=run(fixture(true));
+assert.deepEqual(flipped.rule,strong.rule,'Final outcome must never choose the rule');
+assert.deepEqual(flipped.metrics.slice(0,2),strong.metrics.slice(0,2),'Final outcome must not affect earlier metrics');
+assert.equal(flipped.status,'rejected');
+assert.equal(run(series.slice(0,100)).status,'insufficient');
+assert.equal(run(series,{...config,train:80,validate:20}).status,'invalid');
+assert.equal(run(series,{...config,dims:[]}).status,'invalid');
+assert.equal(run(series,config,series.length+1).status,'invalid');
+assert.equal(run(series,{...config,market:'Y'}).status,'insufficient');
+assert.equal(run(series,{...config,dims:['ev'],min:29}).status,'invalid');
+assert.equal(run(series.map(x=>{const a=x.slice();a[9]=[null,null];return a})).status,'insufficient');
+const mixed=series.concat(series.map(x=>{const a=x.slice();a[2]='Y';a[3]=-1;return a}));
+const independent=run(mixed);
+assert.deepEqual(independent,strong,'Different selection is independent even with same fixtures');
+const testMarket={...config,market:'Y'};
+assert.notEqual(run(mixed,testMarket).status,'supported');
+assert.equal(api.trainerAvailable({premium_report:true,allow_yield:true},{canCopilot:false}),false);
+assert.equal(api.trainerAvailable({premium_report:true,allow_yield:false},{canCopilot:true}),false);
+assert.equal(api.trainerAvailable({premium_report:true,allow_yield:true},{canCopilot:true}),true);
+const c=api.trainerConfig(config),dirty=fixture();
+dirty.push(dirty[0].slice());
+dirty[1][7]=dirty[1][5];
+dirty[2][9]=[null,1];
+dirty[3][3]=null;
+dirty[4][7]=asOf+1;
+dirty[5][3]=4;
+dirty[6][8]='telegram';
+let prepared=api.trainerPrepare(dirty,dirty.length,c,asOf);
+assert.equal(prepared.counts.duplicates,2);
+assert.equal(prepared.counts.unconfirmed,2);
+assert.equal(prepared.counts.missing,1);
+assert.equal(prepared.counts.invalid,2);
+assert.equal(prepared.rows.length,594);
+const delayed=fixture(),cut1=delayed[360][6],cut2=delayed[480][6];
+delayed[359][7]=cut1;
+delayed[479][7]=cut2+1;
+prepared=api.trainerPrepare(delayed,delayed.length,c,asOf);
+const split=api.trainerSplit(prepared.rows,c,prepared.counts);
+assert.equal(split.counts.late,2);
+assert.deepEqual(Array.from(split.parts,x=>x.length),[359,119,120]);
+assert.ok(split.parts[0].every(x=>x.known<split.cuts[0]));
+assert.ok(split.parts[1].every(x=>x.known<split.cuts[1]));
+assert.equal(new Set(split.parts.flat().map(x=>x.id)).size,598);
+const tied=fixture();
+tied[360][6]=tied[359][6];
+prepared=api.trainerPrepare(tied,tied.length,c,asOf);
+const tieSplit=api.trainerSplit(prepared.rows,c,prepared.counts);
+assert.ok(tieSplit.parts.some(a=>a.some(x=>x.id===360)&&a.some(x=>x.id===361)),'Simultaneous observations stay in one block');
+assert.ok(!tieSplit.parts[0].some(x=>tieSplit.parts[1].some(y=>x.at===y.at)));
+const rules=api.trainerRules(['odds','prob','ev']);
+assert.ok(rules.length<500&&rules.every(x=>x.length<=2));
+assert.ok(rules.some(rule=>rule.some(x=>x.d==='ev'&&x.lo===-5)));
+const edge={values:{ev:0}};
+assert.equal(api.trainerPass(edge,[{d:'ev',lo:-3,hi:0}]),false);
+assert.equal(api.trainerPass(edge,[{d:'ev',lo:0,hi:3}]),true);
+const cfg70=run(series,{...config,train:50,validate:25});
+assert.deepEqual(cfg70.sizes,[300,150,150]);
+const anti=fixture().map((x,i)=>{if(i>=360&&i<480){const y=x.slice();y[3]=x[3]>0?-1:x[9][0]-1;return y}return x});
+const noVal=run(anti);
+assert.equal(noVal.status,'no_validation');
+assert.equal(noVal.metrics,undefined,'Do not evaluate final without selected validated rule');
+assert.ok(!/\brequest\s*\(|\bfetch\s*\(|localStorage|sessionStorage/.test(code),'Trainer must not use network or storage');
+assert.ok(html.includes("trainerAvailable(result,b)?'<section id=btTrainer></section>'"));
+assert.ok(html.includes("bindTrainer($('btTrainer'),result,b,range,trainerRegistry)"));
+console.log('Trainer deterministic unit/temporal/selection/isolation checks passed.');
+
+// Render the actual panel and controls in isolated Chromium frames using only synthetic fixtures.
+const css=html.match(/<style>([\s\S]*?)<\/style>/)[1];
+const globals=`
+const labels={O:'Over 2.5',Y:'BTTS Sí'},pureFrequency='frequency_pure_v1';
+const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const date=d=>new Date(d).toISOString().slice(0,10),time=d=>new Date(d).toISOString().slice(11,16),fmt=x=>Number(x).toFixed(2),signed=x=>'<span class="'+(x<0?'neg':'pos')+'">'+(x>0?'+':'')+fmt(x)+'</span>';
+const $=id=>document.getElementById(id);
+const report={premium_report:true,allow_yield:true,model:'test',house:null,total:${series.length},series:${JSON.stringify(series)},stake:1,unit:'u'};
+const bot={model:'test',canCopilot:true},range={first_day:'2023-11-14',last_day:'2025-07-05',house:''};
+window.fetch=()=>{throw Error('Network prohibited')};
+`;
+async function browserCheck(width){
+ const check=(v,m)=>{if(!v)throw Error(m)};
+ const root=$('btTrainer'),registry=new Map();
+ bindTrainer(root,report,{...bot,canCopilot:false},range,registry);
+ check(root.textContent==='','Restricted account exposed trainer');
+ bindTrainer(root,report,{...bot,bookmaker:'Other'},range,registry);
+ check(!root.querySelector('[data-trainer-run]'),'Different bookmaker allowed training');
+ bindTrainer(root,report,bot,range,registry);
+ const panel=root.querySelector('details');panel.querySelector('summary').click();
+ check(panel.open,'Panel not expandable');
+ const train=root.querySelector('[data-trainer-train]'),valid=root.querySelector('[data-trainer-validate]'),btn=root.querySelector('[data-trainer-run]');
+ train.value=80;valid.value=20;valid.dispatchEvent(new Event('input'));
+ check(btn.disabled&&root.querySelector('[data-trainer-test]').textContent==='0%','Invalid percentages allowed');
+ train.value=60;train.dispatchEvent(new Event('input'));
+ check(!btn.disabled,'Valid percentages not accepted');
+ for(const x of root.querySelectorAll('[data-trainer-dim]'))if(x.dataset.trainerDim!=='odds')x.click();
+ btn.click();
+ for(let j=0;j<200&&!registry.size;j++)await new Promise(r=>setTimeout(r,10));
+ check(registry.size===1,'Training did not finish');
+ check(root.textContent.includes('Respaldo retrospectivo')&&root.textContent.includes('Prueba final'),'Missing training report');
+ check(btn.disabled&&train.disabled,'Repeated testing not locked');
+ bindTrainer(root,report,bot,range,registry);
+ root.querySelector('summary').click();
+ check(root.querySelector('[data-trainer-run]').disabled,'Rerender allowed test reuse');
+ check(root.textContent.includes('Primera ejecución'),'Cached experiment missing');
+ check(document.documentElement.clientWidth===width,'Wrong viewport');
+ check(document.documentElement.scrollWidth<=width+1,'Page overflow '+document.documentElement.scrollWidth);
+ for(const el of root.querySelectorAll('input,select,button,.btScroll')){
+  const rect=el.getBoundingClientRect();
+  check(rect.width>0&&rect.left>=0&&rect.right<=width+1,'Control overflows at '+width+': '+el.outerHTML.slice(0,100));
+ }
+ return {width,status:'PASS'};
+}
+const widths=[320,390,1280];
+const child=width=>'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+css+'</style></head><body><nav id="tabs"><button id="bots" class="on">Bots</button></nav><main id="app"><section id="detail"><section id="btTrainer"></section></section></main><script>'+globals+table+code+'\n('+browserCheck.toString()+')('+width+').then(r=>parent.reportResult('+width+',r),e=>parent.reportResult('+width+',{error:e.message}));</script></body></html>';
+const sources=JSON.stringify(widths.map(width=>({width,src:child(width)}))).replace(/</g,'\\u003c');
+const fixtureDoc='<!doctype html><html><body><pre id="result" data-status="PENDING"></pre><script>const fixtures='+sources+',done=new Map(),out=document.getElementById("result");window.reportResult=(w,r)=>{done.set(w,r);out.textContent=JSON.stringify([...done.values()]);if(done.size===fixtures.length)out.dataset.status=[...done.values()].every(r=>r.status==="PASS")?"PASS":"FAIL"};for(const f of fixtures){const el=document.createElement("iframe");el.style.cssText="width:"+f.width+"px;height:3200px;border:0;display:block";el.srcdoc=f.src;document.body.append(el)}</script></body></html>';
+assert.ok(!fixtureDoc.includes('supabase.co'),'Production endpoint in synthetic fixture');
+const browser=['google-chrome','google-chrome-stable','chromium','chromium-browser'].find(x=>{try{execFileSync(x,['--version'],{timeout:5000,stdio:'ignore'});return true}catch{return false}});
+assert.ok(browser,'No Chromium for isolated visual regression');
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'betags-trainer-'));
+try{
+ const file=path.join(dir,'fixture.html');fs.writeFileSync(file,fixtureDoc);
+ const dom=execFileSync(browser,['--headless','--no-sandbox','--disable-gpu','--disable-dev-shm-usage','--disable-background-networking','--no-first-run','--no-default-browser-check','--user-data-dir='+path.join(dir,'profile'),'--window-size=1400,900','--virtual-time-budget=12000','--dump-dom',pathToFileURL(file).href],{encoding:'utf8',timeout:60000,maxBuffer:8*1024*1024,stdio:['ignore','pipe','ignore']});
+ const marker=dom.match(/<pre id="result" data-status="(PASS|FAIL|PENDING)">([\s\S]*?)<\/pre>/);
+ assert.ok(marker,'Visual fixture did not run');
+ assert.equal(marker[1],'PASS',marker[2]);
+ console.log('Trainer visual regression '+marker[2]);
+}finally{fs.rmSync(dir,{recursive:true,force:true})}
