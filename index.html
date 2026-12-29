@@ -2856,6 +2856,7 @@ function renderEvFilterBacktestAction(root,b,result,range,getStatus,onUpdate){
   '<div class="row btScopeFilters"><label>Muestra mínima<input type=number data-ev-seed-min min=30 max=5000 step=1 value="'+minSample+'"></label><label>Profit mínimo ('+unit+')<input type=number data-ev-seed-profit min=0 max=100000000 step=0.5 value="'+minProfit+'"></label><button type=button class=on data-ev-seed-apply '+(hasEv?'':'disabled')+'>Aplicar historial EV y activar</button></div><small data-ev-seed-note role=status></small>'
  const btn=root.querySelector('[data-ev-seed-apply]'),minIn=root.querySelector('[data-ev-seed-min]'),profitIn=root.querySelector('[data-ev-seed-profit]'),note=root.querySelector('[data-ev-seed-note]')
  btn.onclick=async()=>{
+  if(!hasEv)return
   const status=getStatus()
   if(status?.revision==null){note.textContent='Actualiza el bot para consultar la revisión del filtro EV.';return}
   const n=Math.max(30,Math.min(5000,Math.round(Number(minIn.value)||30)))
@@ -2874,7 +2875,7 @@ function renderEvFilterBacktestAction(root,b,result,range,getStatus,onUpdate){
 
 function bindBotBands(root,b){
  if(!root||!b.canEvFilter)return ()=>{}
- let state,rangesForSeed={},busy=false
+ let state,rangesForSeed={},backtestCompleted=false,busy=false
  const dims=b.model===pureFrequency?['odds']:['prob','odds']
  const caption=d=>d==='prob'?'probabilidad':'cuota'
  const combination=v=>['Original','EV','Probabilidad','EV + Probabilidad','Cuota','EV + Cuota','Probabilidad + Cuota','Los tres'][v]
@@ -2915,7 +2916,7 @@ function bindBotBands(root,b){
    btn.hidden=!range||!c.enabled
    if(range)btn.textContent='Usar este Backtesting para '+caption(d)
    const toggle=box.querySelector('[data-do=toggle]')
-   if(toggle)toggle.textContent=c.enabled?'Desactivar filtro de '+caption(d):range?'Activar '+caption(d)+' con este Backtesting':'Activar filtro de '+caption(d)
+   if(toggle)toggle.textContent=c.enabled?'Desactivar filtro de '+caption(d):range?'Activar '+caption(d)+' con este Backtesting':backtestCompleted?'Activar '+caption(d)+' sin nuevo historial':'Activar filtro de '+caption(d)
   }
  }
  root.onclick=async e=>{
@@ -2943,6 +2944,7 @@ function bindBotBands(root,b){
  root.textContent='Consultando filtros de rangos…'
  request('rest/v1/rpc/sc_bot_bands',{target:b.id}).then(s=>{state=s;draw()}).catch(()=>{if(root.isConnected)root.textContent='No se pudieron cargar los filtros de rangos. Vuelve a abrir el bot.'})
  return (result,period)=>{
+  backtestCompleted=Boolean(result)
   rangesForSeed=Object.fromEntries(dims.map(d=>[d,filterBacktestRange(b,result,period,d)]))
   showSeed()
  }
@@ -3025,6 +3027,7 @@ if(b.canEvFilter){
    box.scrollIntoView({block:'start'})
   }
   card.append(btn)
+  if(btn.disabled){const msg=document.createElement('small');msg.textContent='Sin resultados confirmados compatibles para '+name+'. Verifica la casa de apuestas y el periodo.';card.append(msg)}
  }
  out.prepend(card)
 }

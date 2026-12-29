@@ -115,9 +115,9 @@ assert.equal(Object.keys(evBucketLabels).length, 14, 'Must define all 14 canonic
   renderEvFilterBacktestAction(
     seedRoot,
     bot,
-    { series: [[1, 39, 'O', 0.9, 0.6, 0, 0, 0, 'ok', [1.9, 7.5, 'Bet365']]] },
+    { model: bot.model, house: null, total: 1, series: [[1, 39, 'O', 0.9, 0.6, 100, 50, 150, 'ok', [1.9, 7.5, 'Bet365']]] },
     { first_day: '2026-12-01', last_day: '2026-12-26', house: '' },
-    { min_sample: 30, min_profit: 5, revision: 1 },
+    () => ({ min_sample: 30, min_profit: 5, revision: 1 }),
     () => {},
   )
   await seedEls['[data-ev-seed-apply]'].onclick()
