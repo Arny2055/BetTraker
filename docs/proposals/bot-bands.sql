@@ -70,7 +70,8 @@ create function scanner.band_capture() returns trigger language plpgsql security
 declare b public.sc_bots; c scanner.band_config; bits int:=0; accepted int:=0;
  bitval int; rev jsonb:='{}'; er bigint;
 begin
- if not exists(select from scanner.band_config where bot=new.bot and enabled) then return new; end if;
+ if not exists(select from scanner.band_config where bot=new.bot and enabled)
+ and not exists(select from scanner.bot_ev_filter where bot=new.bot and enabled) then return new; end if;
  select * into strict b from public.sc_bots where id=new.bot;
  select revision into er from scanner.bot_ev_filter where bot=b.id and enabled;
  if found then
@@ -88,7 +89,11 @@ begin
  values(b.id,new.fid,new.market,new.entry_kick,b.model,scanner.ev_rules_signature(new.rules),
  bits,accepted,b.telegram_muted,b.stake,rev) on conflict do nothing;
  return new;
-end $$;
+exception when others then
+ -- Preserve the underlying pick. Missing decisions fail closed in band_block.
+ raise warning 'band_capture failed (%)',sqlstate;
+ return new;
+end $;
 create trigger record_band_decision after insert on public.sc_picks
  for each row execute function scanner.band_capture();
 
@@ -104,6 +109,8 @@ begin
  and p.entry_kick=a.kick and p.eval_state='eligible' and p.profit is null and p.price=a.price
  and p.prob is not distinct from a.prob and p.ev is not distinct from a.ev
  and p.seen is not distinct from a.seen and p.book is not distinct from a.book) then return true; end if;
+ if exists(select from scanner.bot_ev_filter ev where ev.bot=b.id and ev.enabled
+  and ((d.passed & 1)=0 or (d.revisions->>'ev')::bigint is distinct from ev.revision)) then return true; end if;
  for c in select * from scanner.band_config where bot=b.id and enabled loop
   flag:=case c.dim when 'prob' then 2 else 4 end;
   if (d.passed & flag)=0 or (d.revisions->>c.dim)::bigint is distinct from c.revision then return true; end if;

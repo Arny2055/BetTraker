@@ -60,6 +60,29 @@ begin
  assert (select muted and passed=1 from scanner.band_log where fid=201);
  r:=sc_bot_bands(id1);
  assert jsonb_array_length(r->'stats')>0;
+ assert (select count(*) from scanner.band_log where mask=1)=8;
+ -- Synthetic confirmations on opposite sides of the historical cutoff.
+ update scanner.band_config set cutoff=now()-interval '2 days';
+ for f in 301..302 loop
+  insert into sc_picks(bot,fid,market,entry_kick,rules,price,prob,ev,created)
+  values(id1,f,'O',now()-case when f=301 then interval '3 days' else interval '1 day' end,
+  '{"model":"test"}',1.75,.60,1,now()-interval '4 days');
+  insert into sc_games select fid,entry_kick,0,0,'FT' from sc_picks where fid=f;
+  update sc_picks set profit=-1 where fid=f;
+ end loop;
+ assert (select passed=7 and muted from scanner.band_log where fid=302);
+ assert (sc_bot_bands(id1)#>>'{config,odds,ranges,0,n}')::int=32;
+ insert into scanner.bt_results select id,kick,hg,ag,kick+interval '2 hours' from sc_games;
+ r:=sc_bot_bands(id1);
+ assert (r#>>'{config,odds,ranges,0,n}')::int=33;
+ assert (r#>>'{config,prob,ranges,0,profit}')::numeric=31;
+ assert exists(select from jsonb_array_elements(r->'stats') v where v->>'market'='O' and v->>'mask'='7'
+ and v->>'subset'='7' and v->>'muted_pass'='2' and v->>'profit'='-2');
+ r:=sc_bot_bands(id1,'prob','clear',null,30,5,1,null,null,null,'test');
+ assert (r#>>'{config,prob,ranges,0,ok}')::boolean=false;
+ assert (r#>>'{config,odds,ranges,0,ok}')::boolean;
+ r:=sc_bot_bands(id1,'odds','save',false,30,5,1,null,null,null,'test');
+ assert not (r#>>'{config,odds,enabled}')::boolean and (r#>>'{config,prob,enabled}')::boolean;
  perform set_config('test.allowed','false',true);
  begin perform sc_bot_bands(id1);raise exception 'revocation';exception when insufficient_privilege then null;end;
 end $$;
