@@ -40,6 +40,15 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install psql client
         run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+      - name: Check independent bands in a disposable database
+        env:
+          PGPASSWORD: test
+        run: |
+          createdb -h 127.0.0.1 -U postgres bands_test
+          psql -X -h 127.0.0.1 -U postgres -d bands_test -v ON_ERROR_STOP=1 -f tests/bot-bands.sql
+          dropdb -h 127.0.0.1 -U postgres bands_test
+          dropuser -h 127.0.0.1 -U postgres anon
+          dropuser -h 127.0.0.1 -U postgres authenticated
       - name: Run Tier A behavioral SQL tests on ephemeral PostgreSQL
         env:
           TEST_DATABASE_URL: postgresql://postgres:test@127.0.0.1:5432/postgres

@@ -1,0 +1,90 @@
+\set ON_ERROR_STOP on
+create schema scanner;
+create role anon;
+create role authenticated;
+create table sc_bots(id uuid primary key,owner uuid,deleted_at timestamptz,model text,bookmaker text,telegram_muted boolean, stake numeric);
+create table sc_picks(bot uuid,fid int,market text,entry_kick timestamptz,rules jsonb,created timestamptz default now(),eval_state text default 'eligible',profit numeric,price numeric,prob numeric,ev numeric,seen timestamptz,book text);
+create table sc_games(id int,kick timestamptz,hg int,ag int,status text);
+create table scanner.bt_results(fid int,kick timestamptz,hg int,ag int,known_at timestamptz);
+create table scanner.bot_ev_filter(bot uuid,enabled boolean,revision bigint);
+create table scanner.alerts(bot uuid,fid int,market text,kick timestamptz,model text,price numeric,prob numeric,ev numeric,seen timestamptz,book text,state text default 'queued');
+create function scanner.verified_account() returns uuid language sql as $$select current_setting('test.uid')::uuid$$;
+create function scanner.has_access(uuid,text) returns boolean language sql as $$select current_setting('test.allowed')::boolean$$;
+create function scanner.ev_rules_signature(jsonb) returns text language sql as $$select $1->>'model'$$;
+create function scanner.ev_range_silent(sc_bots,text,numeric) returns boolean language sql as $$select exists(select from scanner.bot_ev_filter where bot=$1.id and enabled) and $3<0$$;
+create function scanner.ev_gate_observed(sc_bots,scanner.alerts) returns boolean language sql as $$select scanner.ev_range_silent($1,$2.model,$2.ev)$$;
+create function scanner.copilot_block_prematch() returns void language sql as $$select null::void$$;
+create function sc_telegram(text,text,bigint,bigint,integer) returns void language plpgsql as $$
+begin
+ update scanner.alerts a set state='expired' from public.sc_bots b where a.state='queued' and b.id=a.bot and scanner.ev_gate_observed(b,a);
+ perform scanner.copilot_block_prematch();
+end $$;
+create function sc_backtest_prices(uuid,date,date,text,integer) returns jsonb language sql as $$
+select jsonb_build_object('model','test','house',null,'total',32,'series',jsonb_agg(jsonb_build_array(i,1,'O',1,.60,200,100,300,'demo',jsonb_build_array(1.75,5)))) from generate_series(1,32)i$$;
+\ir ../docs/proposals/bot-bands.sql
+set test.uid='00000000-0000-0000-0000-000000000001';
+set test.allowed='true';
+do $$
+declare id1 uuid:=scanner.verified_account(); bits int; bad int; f int; d text; r jsonb; want boolean; n int;
+begin
+ insert into sc_bots values(id1,id1,null,'test',null,false,1);
+ assert scanner.band_key('prob',.60,1.75)=5 and scanner.band_key('odds',.60,1.75)=2;
+ assert scanner.band_key('prob',null,1.7) is null;
+ assert scanner.band_seed('[[1,1,"O",1,0.6,200,100,300],[2,1,"O",1,0.6,200,100,301]]','prob',to_timestamp(300))='[]';
+ begin perform sc_bot_bands(gen_random_uuid()); raise exception 'cross account'; exception when insufficient_privilege then null; end;
+ foreach d in array array['prob','odds'] loop
+  r:=sc_bot_bands(id1,d,'seed',true,30,5,0,current_date-10,current_date-1,'','test');
+  assert (r->'config'->d->'ranges'->0->>'n')::int=32;
+  begin perform sc_bot_bands(id1,d,'save',false,30,5,0,null,null,null,'test');raise exception 'revision';exception when raise_exception then if sqlerrm='revision' then raise; end if;end;
+ end loop;
+ insert into scanner.bot_ev_filter values(id1,false,1);
+ for bits in 0..7 loop
+  update scanner.bot_ev_filter set enabled=(bits&1)>0;
+  update scanner.band_config set enabled=(bits & case dim when 'prob' then 2 else 4 end)>0;
+  for bad in 0..7 loop
+   f:=100+bits*10+bad;
+   insert into sc_picks(bot,fid,market,entry_kick,rules,price,prob,ev)
+    values(id1,f,'O',now()+interval '2 hours','{"model":"test"}',case when (bad&4)>0 then 3 else 1.75 end,
+    case when (bad&2)>0 then .30 else .60 end,case when (bad&1)>0 then -1 else 1 end);
+   insert into scanner.alerts(bot,fid,market,kick,model,price,prob,ev)
+    select bot,fid,market,entry_kick,'test',price,prob,ev from sc_picks where fid=f;
+   perform sc_telegram(null,null,null,null,null);
+   select state='queued' into want from scanner.alerts where fid=f;
+   assert want=((bits&bad)=0),format('mask %s bad %s',bits,bad);
+   update scanner.alerts set state='done' where state='queued';
+  end loop;
+ end loop;
+ assert (select count(*) from sc_picks)=64;
+ update sc_bots set telegram_muted=true;
+ insert into sc_picks(bot,fid,market,entry_kick,rules,price,prob,ev) values(id1,201,'Y',now()+interval '1 hour','{"model":"test"}',1.75,.60,5);
+ assert (select muted and passed=1 from scanner.band_log where fid=201);
+ r:=sc_bot_bands(id1);
+ assert jsonb_array_length(r->'stats')>0;
+ assert (select count(*) from scanner.band_log where mask=1)=8;
+ -- Synthetic confirmations on opposite sides of the historical cutoff.
+ update scanner.band_config set cutoff=now()-interval '2 days';
+ for f in 301..302 loop
+  insert into sc_picks(bot,fid,market,entry_kick,rules,price,prob,ev,created)
+  values(id1,f,'O',now()-case when f=301 then interval '3 days' else interval '1 day' end,
+  '{"model":"test"}',1.75,.60,1,now()-interval '4 days');
+  insert into sc_games select fid,entry_kick,0,0,'FT' from sc_picks where fid=f;
+  update sc_picks set profit=-1 where fid=f;
+ end loop;
+ assert (select passed=7 and muted from scanner.band_log where fid=302);
+ assert (sc_bot_bands(id1)#>>'{config,odds,ranges,0,n}')::int=32;
+ insert into scanner.bt_results select id,kick,hg,ag,kick+interval '2 hours' from sc_games;
+ r:=sc_bot_bands(id1);
+ assert (r#>>'{config,odds,ranges,0,n}')::int=33;
+ assert (r#>>'{config,prob,ranges,0,profit}')::numeric=31;
+ assert exists(select from jsonb_array_elements(r->'stats') v where v->>'market'='O' and v->>'mask'='7'
+ and v->>'subset'='7' and v->>'muted_pass'='2' and v->>'profit'='-2');
+ r:=sc_bot_bands(id1,'prob','clear',null,30,5,1,null,null,null,'test');
+ assert (r#>>'{config,prob,ranges,0,ok}')::boolean=false;
+ assert (r#>>'{config,odds,ranges,0,ok}')::boolean;
+ r:=sc_bot_bands(id1,'odds','save',false,30,5,1,null,null,null,'test');
+ assert not (r#>>'{config,odds,enabled}')::boolean and (r#>>'{config,prob,enabled}')::boolean;
+ perform set_config('test.allowed','false',true);
+ begin perform sc_bot_bands(id1);raise exception 'revocation';exception when insufficient_privilege then null;end;
+end $$;
+\ir ../docs/proposals/bot-bands-rollback.sql
+select sc_telegram(null,null,null,null,null);

@@ -11,7 +11,7 @@ const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
 const css=html.match(/<style>([\s\S]*?)<\/style>/)?.[1];
 const start=html.indexOf('function btMetrics('),end=html.indexOf('function sixReport(',start);
 assert.ok(css&&start>=0&&end>start,'Expected application styles and analytics block');
-const functions=html.slice(start,end);
+const functions=html.slice(start,end)+html.slice(html.indexOf('function bindBotBands('),html.indexOf('function backtestPanel('));
 const widths=[320,390,1280];
 const series=Array.from({length:28},(_,i)=>{
  const at=1700000000+i*86400;
@@ -48,6 +48,25 @@ function browserCheck(width){
   require([...row.querySelectorAll('label')].every(x=>{const q=x.getBoundingClientRect();return q.left>=box.left-1&&q.right<=box.right+1&&q.width>0&&q.height>0}),'Control outside visible row');
   require(scroll&&scroll.clientWidth>0&&scroll.clientWidth<=panel.clientWidth+1,'Table scroll container is not constrained');
  }
+ const bands=document.createElement('div');
+ document.querySelector('#detail').prepend(bands);
+ const calls=[];
+ window.request=(url,args)=>{
+  calls.push(args);
+  return {then(fn){fn({signature:'demo',config:{},stats:[]});return {catch(){}}}};
+ };
+ const seed=bindBotBands(bands,{id:'demo',model:'example',canEvFilter:true});
+ require(bands.querySelectorAll('[data-do=toggle]').length===2,'Missing active controls');
+ require(bands.querySelectorAll('[data-do=seed]:not([hidden])').length===0,'Seed visible prematurely');
+ seed(report,{first_day:'2026-01-01',last_day:'2026-01-31',house:''});
+ require(bands.querySelectorAll('[data-do=seed]:not([hidden])').length===2,'Missing seed controls');
+ require(document.documentElement.scrollWidth<=width+1,'Bands panel overflow');
+ for(const btn of bands.querySelectorAll('button')){
+  const rect=btn.getBoundingClientRect();
+  require(rect.width>0&&rect.left>=0&&rect.right<=width,'Button outside viewport');
+ }
+ bands.querySelector('[data-band=prob] [data-do=toggle]').click();
+ require(calls.length===2&&calls[1].dim_name==='prob'&&calls[1].turn_on===true,'Independent activation');
  // Real restricted renderer must not reveal controls.
  const restricted=document.createElement('div');
  btDimensionAuditPanel(restricted,{...report,premium_report:false});
