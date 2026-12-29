@@ -136,6 +136,66 @@ begin
  assert (select state='queued' from scanner.alerts where fid=406);
  assert (select count(*)=6 from sc_picks where bot=id2);
 end $$;
+\ir ../docs/proposals/bot-bands-ev-parity.sql
+do $$
+declare
+ id3 uuid := gen_random_uuid();
+ id4 uuid := gen_random_uuid();
+ own uuid := scanner.verified_account();
+ r jsonb;
+ f int;
+begin
+ -- 1. Unconfigured bot immediately reports live settled ranges (exact parity with bot_ev_filter_status),
+ --    aggregated across markets without per-market splitting or 0-signal placeholder rows.
+ insert into sc_bots values(id3, own, null, 'test', null, false, 1);
+ for f in 501..532 loop
+  insert into sc_picks(bot, fid, market, entry_kick, rules, price, prob, ev, created, profit)
+  values(id3, f, case when f % 2 = 0 then 'O' else 'Y' end, now() - interval '1 day',
+         '{"model":"test"}', 1.75, .60, 5, now() - interval '2 days', 0.25);
+  insert into sc_games values(f, now() - interval '1 day', 2, 1, 'FT');
+  insert into scanner.bt_results values(f, now() - interval '1 day', 2, 1, now() - interval '20 hours');
+ end loop;
+ r := sc_bot_bands(id3);
+ assert (r#>>'{config,prob,enabled}')::boolean = false;
+ assert (r#>>'{config,prob,revision}')::int = 0;
+ assert jsonb_array_length(r#>'{config,prob,ranges}') = 1;
+ assert (r#>>'{config,prob,ranges,0,m}') = '*';
+ assert (r#>>'{config,prob,ranges,0,n}')::int = 32;
+ assert (r#>>'{config,prob,ranges,0,ok}')::boolean = true;
+ assert (r#>>'{config,odds,ranges,0,n}')::int = 32;
+ assert (r#>>'{config,odds,ranges,0,ok}')::boolean = true;
+
+ -- 2. Seeding stores seed_first_day, seed_last_day, seed_valid and preserves queued profitable alerts across revision updates.
+ insert into sc_bots values(id4, own, null, 'test', null, true, 1);
+ r := sc_bot_bands(id4, 'prob', 'seed', true, 30, 5, 0, current_date - 15, current_date - 1, '', 'test');
+ assert (r#>>'{config,prob,seed_valid}')::boolean = true;
+ assert (r#>>'{config,prob,seed_first_day}')::date = current_date - 15;
+ assert (r#>>'{config,prob,seed_last_day}')::date = current_date - 1;
+ assert (r#>>'{config,prob,ranges,0,n}')::int = 32;
+
+ -- Queue a pick while bot is muted, then unmute and update limits (revision increments):
+ -- profitable queued alert must NOT be falsely expired (parity with ev_range_silent).
+ insert into sc_picks(bot, fid, market, entry_kick, rules, price, prob, ev)
+ values(id4, 601, 'O', now() + interval '2 hours', '{"model":"test"}', 1.75, .60, 5);
+ insert into scanner.alerts(bot, fid, market, kick, model, price, prob, ev)
+ select bot, fid, market, entry_kick, 'test', price, prob, ev from sc_picks where fid = 601;
+ update sc_bots set telegram_muted = false where id = id4;
+ r := sc_bot_bands(id4, 'prob', 'save', true, 30, 6, 1, null, null, null, 'test');
+ assert (r#>>'{config,prob,revision}')::int = 2;
+ perform sc_telegram(null, null, null, null, null);
+ assert (select state = 'queued' from scanner.alerts where fid = 601), 'Profitable queued alert must survive revision update & unmute';
+
+ -- Raising profit_min above bucket profit (32 < 40) immediately expires the queued alert.
+ r := sc_bot_bands(id4, 'prob', 'save', true, 30, 40, 2, null, null, null, 'test');
+ assert (select state = 'expired' from scanner.alerts where fid = 601), 'Unprofitable queued alert must expire on threshold increase';
+
+ -- Clearing seed clears date metadata and seed_valid.
+ r := sc_bot_bands(id4, 'prob', 'clear', null, null, null, 3, null, null, null, 'test');
+ assert (r#>>'{config,prob,seed_valid}')::boolean = false;
+ assert (r#>>'{config,prob,seed_first_day}') is null;
+ assert jsonb_array_length(r#>'{config,prob,ranges}') = 0;
+end $$;
+\ir ../docs/proposals/bot-bands-ev-parity-rollback.sql
 \ir ../docs/proposals/bot-bands-refresh-rollback.sql
 do $$
 begin
