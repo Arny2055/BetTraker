@@ -2842,14 +2842,81 @@ function renderEvFilterBacktestAction(root,b,result,range,status,onUpdate){
  }
 }
 
+function bindBotBands(root,b){
+ if(!root||!b.canEvFilter)return ()=>{}
+ let state,range=null,busy=false
+ const dims=b.model===pureFrequency?['odds']:['prob','odds']
+ const caption=d=>d==='prob'?'probabilidad':'cuota'
+ const combination=v=>['Original','EV','Probabilidad','EV + Probabilidad','Cuota','EV + Cuota','Probabilidad + Cuota','Los tres'][v]
+ function bandLabel(d,i){
+  const cuts=d==='prob'?[40,45,50,55,60,65,70,75,80,90]:[1.5,1.75,2,2.5,3,4]
+  const show=x=>d==='prob'?x+'%':fmt(x)
+  return i===0?'Menos de '+show(cuts[0]):i===cuts.length?'Desde '+show(cuts[i-1]):show(cuts[i-1])+' a &lt; '+show(cuts[i])
+ }
+ const unit=esc(b.stake_unit||'u')
+ const amount=v=>v==null?'—':signed(Number(v))+' '+unit
+ function draw(){
+  if(!root.isConnected||!state)return
+  root.innerHTML='<p><small>Las señales deben cumplir todos los filtros activos. El historial incluye también las rechazadas y silenciadas. Los rangos nuevos se calculan por selección.</small></p>'+dims.map(d=>{
+   const c=state.config[d]||{},name=caption(d),ranges=c.ranges||[]
+   return '<div class="btScopeState" data-band="'+d+'"><strong class="'+(c.enabled?'pos':'')+'">Filtro automático por rangos de '+name+' · '+(c.enabled?'Activo':'Inactivo')+'</strong>'+
+    '<p><small>Exige la muestra mínima, el profit indicado y yield positivo. Sin muestra suficiente se silencia el envío.</small></p>'+
+    '<div class="row btScopeFilters"><label>Muestra mínima<input required data-count type=number min=30 max=5000 step=1 value="'+Number(c.minimum??30)+'"></label><label>Profit mínimo ('+unit+')<input required data-net type=number min=0 max=100000000 step=any value="'+Number(c.profit_min??5)+'"></label></div>'+
+    '<div class="row"><button type=button data-do="toggle" class="'+(c.enabled?'':'on')+'">'+(c.enabled?'Desactivar':'Activar')+' filtro de '+name+'</button>'+
+    (c.enabled?'<button type=button data-do="save">Guardar límites</button>':'')+'</div>'+
+    (c.cutoff?'<p><small>'+(c.valid?'Historial inicial hasta '+esc(date(c.cutoff))+' · '+esc(time(c.cutoff)):'Semilla incompatible con las reglas actuales')+'</small> <button type=button data-do="clear">Quitar semilla</button></p>':'<p><small>Sin historial inicial. Puedes usar las señales reales o cargar un Backtesting.</small></p>')+
+    '<button type=button data-do="seed" hidden>Aplicar historial de '+name+' y activar</button>'+
+    '<small role=status data-message></small>'+
+    (ranges.length?'<details><summary>Rangos de '+name+' · '+ranges.filter(x=>x.ok).length+' activos de '+ranges.length+'</summary><div class=btScopeRows>'+ranges.map(x=>'<div class=btScopeRow><span><strong>'+esc(labels[x.m])+' · '+bandLabel(d,x.k)+'</strong><small>'+Number(x.bt)+' BT + '+Number(x.live)+' reales · '+(x.ok?'Cumple':'No cumple')+'</small></span><span>'+amount(x.profit)+'<small>Yield '+fmt(x.y)+'%</small></span></div>').join('')+'</div></details>':'<small>Sin señales liquidadas compatibles.</small>')+'</div>'
+  }).join('')+
+  '<details class=btScopeState><summary>Resultados de los filtros · desde su activación</summary><p><small>Primera decisión por señal con probabilidad o cuota activas. Las filas comparan subconjuntos de la misma muestra, no se suman. Aprobadas incluye silenciadas y no acredita entrega. Solo se suma profit confirmado con las reglas actuales.</small></p>'+
+  (state.stats.length?state.stats.map(s=>'<p><strong>'+esc(labels[s.market])+' · '+combination(s.mask)+'</strong><br><small>'+ (s.mask===s.subset?'Conjunto activo':'Comparación · '+combination(s.subset))+' · '+Number(s.approved)+' de '+Number(s.total)+' aprobadas · '+Number(s.muted_pass)+' con bot silenciado · '+Number(s.settled)+' liquidadas</small><br>Profit aprobado '+amount(s.profit)+' · rechazado '+amount(s.rejected_profit)+'</p>').join(''):'<small>Sin decisiones registradas aún.</small>')+'</details>'
+  showSeed()
+ }
+ function showSeed(){
+  for(const btn of root.querySelectorAll('[data-do=seed]')){
+   btn.hidden=!range
+   if(range)btn.textContent='Usar Backtesting del '+range.first_day+' al '+range.last_day+' y activar '+caption(btn.closest('[data-band]').dataset.band)
+  }
+ }
+ root.onclick=async e=>{
+  const btn=e.target.closest('button[data-do]')
+  if(!btn||busy||!state)return
+  const box=btn.closest('[data-band]'),d=box.dataset.band,c=state.config[d]||{},action=btn.dataset.do
+  const min=box.querySelector('[data-count]'),profit=box.querySelector('[data-net]'),note=box.querySelector('[data-message]')
+  const off=action==='toggle'&&c.enabled
+  if(!off&&action!=='clear'&&(!min.reportValidity()||!profit.reportValidity()))return
+  if(action==='seed'&&!range)return
+  if(action==='clear'&&!confirm('¿Quitar la semilla y conservar el historial real?'))return
+  const args={target:b.id,dim_name:d,op:action==='toggle'?'save':action,turn_on:!off,
+    minimum:off||action==='clear'?c.minimum:min.valueAsNumber,profit_min:off||action==='clear'?c.profit_min:profit.valueAsNumber,
+    expected:c.revision??0,signature:state.signature,...(action==='seed'?range:{})}
+  busy=true;btn.disabled=true;note.textContent='Verificando en el servidor…'
+  try{
+   const next=await request('rest/v1/rpc/sc_bot_bands',args)
+   if(!root.isConnected)return
+   state=next;draw()
+   root.querySelector('[data-band="'+d+'"] [data-message]').textContent='Configuración guardada.'
+  }catch(err){note.textContent=err.message||'Error al guardar. Actualiza el bot.'}
+  finally{busy=false;btn.disabled=false}
+ }
+ root.textContent='Consultando filtros de rangos…'
+ request('rest/v1/rpc/sc_bot_bands',{target:b.id}).then(s=>{state=s;draw()}).catch(()=>{if(root.isConnected)root.textContent='No se pudieron cargar los filtros de rangos. Vuelve a abrir el bot.'})
+ return (result,period)=>{
+  range=result?.total&&result.model===b.model&&((period.house||null)===(b.bookmaker||null))?{first_day:period.first_day,last_day:period.last_day,house:period.house||''}:null
+  showSeed()
+ }
+}
+
 function backtestPanel(b){
 const today=date(Date.now()),initial=date(Date.now()-29*86400000)
-$('detail').innerHTML='<section><em>BACKTESTING</em><p>Prueba las reglas actuales del bot con los partidos finalizados de las ligas elegidas, incluso si se jugaron antes de crearlo.</p><small>'+methodName(b)+' · '+timing(b)+' · Stake '+fmt(b.stake)+' '+esc(b.stake_unit)+'</small><form id=btForm><label>Casa de apuestas<select name=house id=btHouse><option value="">Mejor cuota disponible</option></select></label><small id=houseNote>Se usará la casa configurada en tu bot. Puedes seleccionar otra para comparar.</small><div class=btDates><label>Desde<input type=date name=first_day required max="'+today+'" value="'+initial+'"></label><label>Hasta<input type=date name=last_day required max="'+today+'" value="'+today+'"></label></div><label style="margin:16px 0 4px;color:#efc671"><input type=checkbox id=btSearch '+(b.canYield?'':'disabled')+'> '+(b.canYield?'':'🔒 ')+'Filtro rentable premium</label><small>Prueba hasta 4,100 combinaciones de muestra y yield por liga. Solo simulación, sin cambios en el bot.</small><button class=on>Ejecutar backtesting</button></form><p><small>Fechas de inicio del partido en Aguascalientes. Se cuenta la primera señal válida por partido y selección. No envía alertas ni modifica el historial.</small></p><div id=btScopeState></div><div id=btEvFilterState></div></section><div id=btReport aria-live=polite></div>'
+$('detail').innerHTML='<section><em>BACKTESTING</em><p>Prueba las reglas actuales del bot con los partidos finalizados de las ligas elegidas, incluso si se jugaron antes de crearlo.</p><small>'+methodName(b)+' · '+timing(b)+' · Stake '+fmt(b.stake)+' '+esc(b.stake_unit)+'</small><form id=btForm><label>Casa de apuestas<select name=house id=btHouse><option value="">Mejor cuota disponible</option></select></label><small id=houseNote>Se usará la casa configurada en tu bot. Puedes seleccionar otra para comparar.</small><div class=btDates><label>Desde<input type=date name=first_day required max="'+today+'" value="'+initial+'"></label><label>Hasta<input type=date name=last_day required max="'+today+'" value="'+today+'"></label></div><label style="margin:16px 0 4px;color:#efc671"><input type=checkbox id=btSearch '+(b.canYield?'':'disabled')+'> '+(b.canYield?'':'🔒 ')+'Filtro rentable premium</label><small>Prueba hasta 4,100 combinaciones de muestra y yield por liga. Solo simulación, sin cambios en el bot.</small><button class=on>Ejecutar backtesting</button></form><p><small>Fechas de inicio del partido en Aguascalientes. Se cuenta la primera señal válida por partido y selección. No envía alertas ni modifica el historial.</small></p><div id=btScopeState></div><div id=btEvFilterState></div><div id=btBandsControl></div></section><div id=btReport aria-live=polite></div>'
 const form=$('btForm'),out=$('btReport'),houses=$('btHouse'),hint=$('houseNote')
 loadBookmakers(houses,b.bookmaker,items=>{
  if(!houses.isConnected)return
  hint.textContent='La selección inicial es '+bookmakerName(b)+'. Cambiar de casa aquí solo afecta esta simulación. El EV y el CLV se calculan con las cuotas de la casa elegida.'+(items===null?' No se pudo cargar la lista de otras casas.':'')
 })
+const setBandSeed=bindBotBands($('btBandsControl'),b)
 let seq=0,scopeStatus=null,draft=null,evFilterStatus=null
 const scopeState=$('btScopeState'),evFilterState=$('btEvFilterState')
 function drawEvFilter(){renderEvFilterPanel(evFilterState,b,evFilterStatus,s=>{evFilterStatus=s;drawEvFilter()})}
@@ -2883,6 +2950,7 @@ function drawScope(){
 request('rest/v1/rpc/sc_bt_league_scope',{target:b.id,operation:'get'}).then(s=>{if(scopeState.isConnected&&(!scopeStatus||Number(s.revision)>Number(scopeStatus.revision))){scopeStatus=s;drawScope()}}).catch(()=>{if(scopeState.isConnected&&b.access?.league_profit&&b.access?.league_mutes)scopeState.textContent='No se pudo consultar la selección de ligas.'})
 const settings={period:'day',n:b.mute_sample??50,y:b.mute_yield??3,wait:b.mute_wait??true}
 async function run(page,range){
+setBandSeed(null,null)
 const n=++seq
 if(range.first_day>range.last_day){out.textContent='La fecha inicial debe ser anterior o igual a la final.';return}
 out.textContent='Evaluando partidos…'
@@ -2891,6 +2959,7 @@ if(!await prepareHistoricalRange(b.id,range,msg=>{if(n===seq&&out.isConnected)ou
 out.textContent='Evaluando partidos…'
 const result=await request('rest/v1/rpc/sc_backtest_prices',{target:b.id,...range,page_no:page})
 if(n!==seq||!out.isConnected)return
+setBandSeed(result,range)
 const search=$('btSearch').checked&&result.allow_yield&&result.total>0
 if(result.league_scope){scopeStatus=result.league_scope;drawScope()}
 out.innerHTML=(b.canCopilot?'<section id=btCopilotSeed></section>':'')+(b.canEvFilter&&b.model!==pureFrequency?'<section id=btEvSeed></section>':'')+(result.league_scope?.permitted?'<section id=btLeagueScope></section>':'')+(search?'<section id="btSearchReport" role="status">Iniciando búsqueda…</section>':'')+backtestResults(result,page)
@@ -2909,7 +2978,7 @@ if($('btNext'))$('btNext').onclick=()=>run(page+1,range)
 out.scrollIntoView({block:'start'})
 }catch(e){if(n===seq)out.textContent=e.message}
 }
-form.oninput=()=>{seq++;draft=null;out.textContent=''}
+form.oninput=()=>{seq++;draft=null;out.textContent='';setBandSeed(null,null)}
 form.onsubmit=e=>{e.preventDefault();run(0,Object.fromEntries(new FormData(form)))}
 }
 function upcomingDays(rows,b,now=Date.now()){
