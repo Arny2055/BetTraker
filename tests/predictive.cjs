@@ -100,10 +100,72 @@ assert.ok(api.predictiveRecordValid({...rec,evaluation:evaluated}))
 assert.ok(api.predictiveEvaluate({...rec,evaluation:evaluated},futureReport,bot,range,finish).error)
 assert.ok(api.predictiveEvaluate({...rec,closedAt:asOf+100},futureReport,bot,range,finish).error)
 assert.ok(api.predictiveEvaluate(rec,makeReport(future.slice(0,10)),bot,range,finish).error)
+// P0 Jensen regression: strictly losing -7% mixed-odds market must never yield positive estimate or proposal.
+const jensenSeries=Array.from({length:240},(_,i)=>{
+ const at=asOf-(240-i)*3600,hi=i%2===0
+ let odds,win
+ if(hi&&i%4===0){odds=4.2;win=(Math.floor(i/4)*13%60)<13}
+ else if(hi){odds=9.5;win=(Math.floor(i/4)*6%60)<6}
+ else{odds=1.9;win=(Math.floor(i/2)*58%120)<58}
+ return [i+1,1,'O',win?odds-1:-1,.93/odds,at+100,at,at+200,'synthetic',[odds,-7,'Synthetic']]
+})
+const jensenRun=run(makeReport(jensenSeries),{market:'O',half:30,horizon:100,dims:['odds']},asOf)
+assert.equal(jensenRun.status,'ok')
+assert.equal(jensenRun.proposed,false,'Losing mixed-odds market must never be proposed via Jensen bias')
+const jensenHi=api.predictiveModel(api.predictiveWeighted(api.predictivePrepare(makeReport(jensenSeries),{market:'O',half:30,horizon:100,dims:['odds']},asOf).rows,asOf,30),[{d:'odds',lo:3,hi:null}])
+assert.ok(jensenHi.actual<0&&jensenHi.mean<0,'High heterogeneous odds band with -7% real yield must have negative estimated mean')
+assert.ok(jensenRun.sim.positive<.5,'Losing market simulation must not predict >50% chance of profit')
+
+// P1 stale-candidate regression (PR #100): 80 old winners (100-120d) + 100 recent losers at half=30 must not be proposed.
+const staleOld=[]
+for(let i=0;i<80;i++){const at=asOf-(100+i*.25)*86400;staleOld.push([i+1,1,'O',.8,.7,at+100,at,at+200,'synthetic',[1.8,26,'Synthetic']])}
+for(let i=0;i<100;i++){const at=asOf-(20-i*.18)*86400;staleOld.push([100+i+1,1,'O',-1,.4,at+100,at,at+200,'synthetic',[2.8,12,'Synthetic']])}
+const staleRes=run(makeReport(staleOld),{market:'O',half:30,horizon:50,dims:['odds']},asOf)
+assert.equal(staleRes.status,'ok')
+assert.equal(staleRes.proposed,false,'Obsolete winning group (>2*half old) must not be proposed as emerging')
+// Sneaky variant: 79 old winners + 1 fresh winner today still lacks fresh mass (<15).
+const sneakyStale=staleOld.slice()
+sneakyStale[0]=[1,1,'O',.8,.7,asOf-3600+100,asOf-3600,asOf-3600+200,'synthetic',[1.8,26,'Synthetic']]
+assert.equal(run(makeReport(sneakyStale),{market:'O',half:30,horizon:50,dims:['odds']},asOf).proposed,false,'One fresh match must not mask 79 obsolete matches')
+// Genuine recent winning group (<=30d, sufficient fresh mass) vs recent losing group IS proposed.
+const genuineRecent=[]
+for(let i=0;i<80;i++){const at=asOf-(28-i*.3)*86400;genuineRecent.push([i+1,1,'O',i%10===0?-1:.8,.7,at+100,at,at+200,'synthetic',[1.8,26,'Synthetic']])}
+for(let i=0;i<100;i++){const at=asOf-(28-i*.25)*86400;genuineRecent.push([100+i+1,1,'O',i%10===0?1.8:-1,.4,at+100,at,at+200,'synthetic',[2.8,12,'Synthetic']])}
+const genuineRes=run(makeReport(genuineRecent),{market:'O',half:30,horizon:50,dims:['odds']},asOf)
+assert.equal(genuineRes.proposed,true,'Genuine recent winning group must still be detected')
+assert.ok(genuineRes.selected.fresh>=15&&genuineRes.selected.ageDays<=60)
+
+// P1 sign-inversion regression: stronger broad rule must strictly outscore weaker narrow rule even when lower < 0.
+const mkRow=(id,odds,win)=>({id,at:asOf-2*86400,kick:asOf-2*86400+100,known:asOf-2*86400+200,net:win?odds-1:-1,p:.5,values:{odds,prob:50,ev:5}})
+const invW=api.predictiveWeighted([...Array.from({length:32},(_,i)=>mkRow(i+1,2.2,i<15)),...Array.from({length:100},(_,i)=>mkRow(101+i,1.8,i<59))],asOf,30)
+const weakSmall=api.predictiveModel(invW,[{d:'odds',lo:2,hi:2.5}]),strongBroad=api.predictiveModel(invW,[{d:'odds',lo:1.75,hi:2}])
+assert.ok(strongBroad.score>weakSmall.score,'Stronger broad candidate must outscore weaker narrow candidate')
+
+// P1 multiple-testing FDR regression: 30 synthetic -4% vig pure-noise bots across 3 dims must have <=10% false positives.
+let seed=24681
+const prng=()=>{seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;return ((seed>>>0)+.5)/4294967296}
+let falsePos=0
+for(let t=0;t<30;t++){
+ const noise=Array.from({length:300},(_,i)=>{
+  const at=asOf-(300-i)*21600,odds=1.5+prng()*2,trueP=.96/odds,noisyP=Math.min(.95,Math.max(.05,trueP+(prng()-.5)*.12))
+  return [i+1,1,'O',prng()<trueP?odds-1:-1,noisyP,at+100,at,at+200,'synthetic',[odds,(noisyP*odds-1)*100,'Synthetic']]
+ })
+ const ch=drain(api.predictiveChoose(api.predictivePrepare(makeReport(noise),{market:'O',half:30,horizon:100,dims:['odds','prob','ev']},asOf).rows,{market:'O',half:30,horizon:100,dims:['odds','prob','ev']},asOf,30,'fdr'))
+ if(ch&&ch.proposed)falsePos++
+}
+assert.ok(falsePos<=3,'Multiple-testing hurdle must control pure-noise false positives (got '+falsePos+'/30)')
+
+// P2 evaluation window guard: unconfirmed match BEFORE issuedAt does not block closing; unconfirmed match INSIDE window DOES block.
+const beforeUnconfirmed=[...future,[9001,1,'O',.8,.6,begin+100,rec.issuedAt-60,null,'synthetic',[1.8,5,'Synthetic']]]
+const evalOk=api.predictiveEvaluate(rec,makeReport(beforeUnconfirmed),bot,range,finish)
+assert.ok(!evalOk.error&&evalOk.all===120,'Unconfirmed row before issuedAt must not block window evaluation')
+const insideUnconfirmed=[...future,[9002,1,'O',.8,.6,begin+100,begin+50,null,'synthetic',[1.8,5,'Synthetic']]]
+assert.ok(api.predictiveEvaluate(rec,makeReport(insideUnconfirmed),bot,range,finish).error,'Unconfirmed row inside window must still block evaluation')
+
 assert.throws(()=>api.predictiveWrite(storage,bot,[{...rec,rule:[{d:'ev',lo:999,hi:null}]}]))
 assert.ok(!/\brequest\s*\(|\bfetch\s*\(|sessionStorage/.test(predictive))
 assert.ok(html.includes("bindPredictive($('btPredictive'),result,b,range,predictiveRegistry)"))
-console.log('Predictive: adaptive regime reversal, deterministic simulations, future-label isolation, rolling disjoint blocks, sample and local journal guards PASS.')
+console.log('Predictive: adaptive regime reversal, zero-Jensen, fresh-mass recency, sign-consistency, FDR control, future-label isolation, rolling disjoint blocks, and local journal guards PASS.')
 
 if(process.argv.includes('--unit-only'))process.exit(0)
 const css=html.match(/<style>([\s\S]*?)<\/style>/)[1]
