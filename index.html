@@ -3789,12 +3789,96 @@ function mountPrecisionLab(root,b,lookup=payload=>request('rest/v1/rpc/sc_precis
  }
 }
 // END BETAGS PRECISION LAB
+// BEGIN BETAGS RECORDED PRECISION — actual frozen predictions, separate from reconstruction.
+const recordedPrecisionNames={geo:'Poisson geométrico',force:'Poisson fuerzas',maher:'Poisson Maher',dixon:'Dixon–Coles',cmp:'Conway–Maxwell',consensus:'Consensus adaptativo'}
+const recordedPrecisionFamilies=[['1','X','2'],['O','U'],['Y','N']]
+function recordedFamily(p,family,odds=false){
+ if(!p||typeof p!=='object'||!family.every(k=>Object.hasOwn(p,k)&&typeof p[k]==='number'&&Number.isFinite(p[k])&&(odds?p[k]>1:p[k]>=0&&p[k]<=1)))return null
+ const values=family.map(k=>odds?1/p[k]:p[k]),total=values.reduce((a,b)=>a+b,0)
+ if(!Number.isFinite(total)||total<=0||(!odds&&Math.abs(total-1)>0.002))return null
+ return Object.fromEntries(family.map((k,i)=>[k,values[i]/total]))
+}
+function recordedPrecision(rows,lastSeason,asOf=Date.now()){
+ if(!Array.isArray(rows)||rows.length>3000||!Number.isInteger(lastSeason)||!Number.isFinite(asOf))throw Error('Muestra fuera de límites')
+ const hour=3600000,models=Object.keys(recordedPrecisionNames),keys=Object.keys(precisionMarkets),seen=new Map(),conflicting=new Set()
+ const groups=Object.fromEntries(['total',lastSeason-2,lastSeason-1,lastSeason].map(s=>[s,Object.fromEntries(keys.map(k=>[k,Object.fromEntries(models.map(m=>[m,{raw:{n:0,b:0,l:0},common:{n:0,b:0,l:0},pair:{n:0,b:0,l:0},book:{n:0,b:0,l:0},shared:{n:0,b:0,l:0},sharedBook:{n:0,b:0,l:0}}]))]))]))
+ let invalid=0,duplicates=0
+ const time=x=>typeof x==='string'?Date.parse(x):NaN
+ for(const r of rows){
+  if(!r||!Number.isInteger(r.id)||r.id<=0||!Number.isInteger(r.season)||r.season<lastSeason-2||r.season>lastSeason){invalid++;continue}
+  if(seen.has(r.id)){duplicates++;conflicting.add(r.id)}else seen.set(r.id,r)
+ }
+ const calendar=new Map()
+ for(const r of seen.values())if(!conflicting.has(r.id)){const k=[time(r.kick),r.h,r.a].join(':');const group=calendar.get(k)||[];group.push(r);calendar.set(k,group)}
+ const add=(v,p,y)=>{v.n++;v.b+=(p-y)**2;v.l-=Math.log(Math.max(1e-15,y?p:1-p))}
+ let available=0,captured=0
+ for(const group of calendar.values()){
+  if(group.length!==1){invalid+=group.length;continue}
+  const r=group[0],kick=time(r.kick),requested=time(r.requested),finished=time(r.finished),at=time(r.at)
+  if(r.status!=='FT'||!Number.isFinite(kick)||kick+90*60000>asOf||![r.h,r.a,r.hg,r.ag].every(Number.isInteger)||r.h<=0||r.a<=0||r.h===r.a||r.hg<0||r.ag<0||r.hg>30||r.ag>30){invalid++;continue}
+  available++
+  if(r.finished==null)continue
+  if(![requested,finished,at].every(Number.isFinite)||requested<kick-4*hour||finished<requested||finished>kick-2*hour||at<requested||at>kick-2*hour||Math.abs(at-finished)>300000||r.policy!=='ft90-v1'||r.engine!=='geo_poisson_v1'||r.snapshot_home!==r.h||r.snapshot_away!==r.a||r.snapshot_season!==r.season||r.snapshot_league!==r.lid||!Number.isInteger(r.home_n)||r.home_n<4||!Number.isInteger(r.away_n)||r.away_n<4){invalid++;continue}
+  captured++
+  const y=precisionOutcome(r.hg,r.ag)
+  for(const family of recordedPrecisionFamilies){
+   const probs={}
+   for(const m of models){const v=r.models?.[m];if(!v)continue
+    if(['maher','dixon','cmp','consensus'].includes(m)&&!(time(v.trained)<at))continue
+    const p=recordedFamily(v.p,family);if(p)probs[m]=p
+   }
+   const book=recordedFamily(r.prices,family,true),common=models.every(m=>probs[m])
+   for(const g of ['total',r.season])for(const k of family)for(const m of models){
+    if(!probs[m])continue
+    const v=groups[g][k][m],p=probs[m][k];add(v.raw,p,y[k])
+    if(common)add(v.common,p,y[k])
+    if(book){add(v.pair,p,y[k]);add(v.book,book[k],y[k]);if(common){add(v.shared,p,y[k]);add(v.sharedBook,book[k],y[k])}}
+   }
+  }
+ }
+ for(const g of Object.values(groups))for(const k of keys)for(const m of models)for(const v of Object.values(g[k][m])){v.b=v.n?v.b/v.n:null;v.l=v.n?v.l/v.n:null}
+ return {groups,available,captured,invalid,duplicates}
+}
+function mountRecordedPrecision(root,b,lookup=payload=>request('rest/v1/rpc/sc_precision_recorded',payload),bookLoader=select=>loadBookmakers(select,b.bookmaker)){
+ if(!root||b.canCopilot!==true)return
+ const panel=document.createElement('section')
+ panel.innerHTML='<details data-rp-panel><summary><strong>Modelos reales y comparación contra casa</strong></summary><p>Predicciones prepartido congeladas, no reconstruidas. Solo capturas entre 4 y 2 horas antes del inicio. La hora del proveedor no está certificada.</p><label>Liga<select data-rp-league></select></label><label>Última temporada<input type=number min=1904 max=2100 step=1 data-rp-season></label><label>Casa de apuestas<select data-rp-book><option value="">Sin comparación de cuotas</option></select></label><small>Una casa concreta, misma captura y todas las cuotas del mercado para retirar el margen. No se mezclan casas.</small><button class=on type=button data-rp-run>Comparar predicciones registradas</button><div role=status aria-live=polite data-rp-status></div><div data-rp-result></div></details>'
+ root.before(panel)
+ const $r=k=>panel.querySelector('[data-rp-'+k+']'),league=$r('league'),season=$r('season'),book=$r('book'),run=$r('run'),status=$r('status'),result=$r('result')
+ for(const id of [...new Set(b.leagues||[])]){const l=leagues.find(x=>String(x.id)===String(id));league.add(new Option(l?l.name+' · '+l.country:String(id),String(id)))}
+ const pick=()=>{const l=leagues.find(x=>String(x.id)===league.value);season.value=Number.isInteger(l?.season)?l.season:new Date().getFullYear()}
+ pick();run.disabled=!league.options.length
+ let seq=0,loaded=false
+ const invalidate=()=>{seq++;result.replaceChildren();status.textContent='';run.disabled=!league.options.length}
+ league.onchange=()=>{pick();invalidate()};season.oninput=book.onchange=invalidate
+ $r('panel').ontoggle=()=>{if($r('panel').open&&!loaded){loaded=true;bookLoader(book)}}
+ const num=x=>x===null?'—':x.toFixed(4),delta=(x,y)=>x===null||y===null?'—':(x-y).toFixed(4)
+ run.onclick=async()=>{
+  const last=Number(season.value),lid=Number(league.value),house=book.value
+  if(!Number.isInteger(last)||last<1904||last>2100||!Number.isInteger(lid)||lid<=0){status.textContent='Revisa liga y temporada.';return}
+  const n=++seq;run.disabled=true;result.replaceChildren();status.textContent='Consultando capturas históricas…'
+  try{
+   const data=await lookup({p_league:lid,p_last_season:last,p_book:house||null});if(n!==seq||!panel.isConnected)return
+   const r=recordedPrecision(data.rows,last);status.textContent=r.available+' resultados elegibles · '+r.captured+' con captura válida · '+r.invalid+' exclusiones de integridad · '+r.duplicates+' duplicados. Sin extrapolar a temporadas sin captura.'
+   result.innerHTML='<label>Mercado<select data-rp-market>'+Object.entries(precisionMarkets).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')+'</select></label><label>Periodo<select data-rp-period><option value="total">Tres temporadas</option>'+[last-2,last-1,last].map(s=>'<option>'+s+'</option>').join('')+'</select></label><label>Cohorte<select data-rp-cohort><option value="common">Partidos comunes a los seis modelos</option><option value="raw">Disponibles por modelo (no comparar entre modelos)</option><option value="shared">Seis modelos y casa, misma muestra</option><option value="pair">Cada modelo frente a casa (muestras distintas)</option></select></label><small>Brier y Log Loss: menor es mejor. Δ negativo favorece al modelo en esa muestra, no demuestra ventaja futura ni Profit.</small><div data-rp-table></div>'
+   const market=$r('market'),period=$r('period'),cohort=$r('cohort'),table=$r('table');market.value='O';if(house)cohort.value='shared'
+   const draw=()=>{const mode=cohort.value,vs=mode==='shared'?'sharedBook':mode==='pair'?'book':null
+    table.innerHTML=Object.entries(recordedPrecisionNames).map(([m,name])=>{const v=r.groups[period.value][market.value][m],p=v[mode],q=vs?v[vs]:null
+     return '<details><summary><strong>'+name+'</strong> · '+p.n+' partidos · Brier '+num(p.b)+' · Log Loss '+num(p.l)+'</summary>'+(q?'<p>Casa: Brier '+num(q.b)+' · Log Loss '+num(q.l)+'</p><small>Δ Brier '+delta(p.b,q.b)+' · Δ Log Loss '+delta(p.l,q.l)+'</small>':'')+'</details>'}).join('')
+   };market.onchange=period.onchange=cohort.onchange=draw;draw()
+  }catch(e){if(n===seq&&panel.isConnected)status.textContent='No se pudo consultar la comparación. No se generarán cuotas ni pronósticos faltantes.'}
+  finally{if(n===seq&&panel.isConnected)run.disabled=false}
+ }
+}
+// END BETAGS RECORDED PRECISION
+
 
 function backtestPanel(b){
 const today=date(Date.now()),initial=date(Date.now()-29*86400000)
 $('detail').innerHTML='<section><em>BACKTESTING</em><p>Prueba las reglas actuales del bot con los partidos finalizados de las ligas elegidas, incluso si se jugaron antes de crearlo.</p><small>'+methodName(b)+' · '+timing(b)+' · Stake '+fmt(b.stake)+' '+esc(b.stake_unit)+'</small><form id=btForm><label>Casa de apuestas<select name=house id=btHouse><option value="">Mejor cuota disponible</option></select></label><small id=houseNote>Se usará la casa configurada en tu bot. Puedes seleccionar otra para comparar.</small><div class=btDates><label>Desde<input type=date name=first_day required max="'+today+'" value="'+initial+'"></label><label>Hasta<input type=date name=last_day required max="'+today+'" value="'+today+'"></label></div><label style="margin:16px 0 4px;color:#efc671"><input type=checkbox id=btSearch '+(b.canYield?'':'disabled')+'> '+(b.canYield?'':'🔒 ')+'Filtro rentable premium</label><small>Prueba hasta 4,100 combinaciones de muestra y yield por liga. Solo simulación, sin cambios en el bot.</small><button class=on>Ejecutar backtesting</button></form><p><small>Fechas de inicio del partido en Aguascalientes. Se cuenta la primera señal válida por partido y selección. No envía alertas ni modifica el historial.</small></p><div id=btScopeState></div><div id=btEvFilterState></div><div id=btBandsControl></div></section><div id=btReport aria-live=polite></div>'
 const form=$('btForm'),out=$('btReport'),houses=$('btHouse'),hint=$('houseNote')
 mountPrecisionLab(out,b)
+mountRecordedPrecision(out,b)
 loadBookmakers(houses,b.bookmaker,items=>{
  if(!houses.isConnected)return
  hint.textContent='La selección inicial es '+bookmakerName(b)+'. Cambiar de casa aquí solo afecta esta simulación. El EV y el CLV se calculan con las cuotas de la casa elegida.'+(items===null?' No se pudo cargar la lista de otras casas.':'')
