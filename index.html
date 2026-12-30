@@ -3093,17 +3093,18 @@ function trainerPrepare(series,total,config,asOf){
   if(a.length!==1){counts.duplicates+=a.length;continue}
   const x=a[0],at=trainerNumber(x[6]),kick=trainerNumber(x[5]),known=trainerNumber(x[7]),net=trainerNumber(x[3])
   const p=trainerNumber(x[4]),odds=trainerNumber(x[9]?.[0]),ev=trainerNumber(x[9]?.[1])
-  // Pre-match identity and input validation precede settlement checks so tail settlement availability never shifts cutoffs.
+  // Only strictly pre-match identity and input checks may exclude rows from prematch before cutoffs are fixed.
   if(at===null||kick===null||at<=0||kick<=at||kick>asOf){counts.invalid++;continue}
   const values={odds:odds!==null&&odds>1?odds:null,prob:p!==null&&p>=0&&p<=1?p*100:null,ev}
   if(config.dims.some(d=>values[d]===null)){counts.missing++;continue}
   const validNet=net!==null&&(net===-1||net>0)&&(values.odds===null||net<=0||Math.abs(net-(values.odds-1))<=1e-5)
-  if(net!==null&&!validNet){counts.invalid++;continue}
+  const invalidSettlement=(net!==null&&!validNet)||(net===null&&known!==null)
   const confirmed=known!==null&&known>kick&&known<=asOf
-  if(net===null&&known!==null){counts.invalid++;continue}
-  const row={id,at,kick,known,net,p:p!==null&&p>=0&&p<=1?p:null,values,approximate:x[8]==='telegram',confirmed:confirmed&&validNet}
+  const usable=!invalidSettlement&&confirmed&&validNet
+  const row={id,at,kick,known,net,p:p!==null&&p>=0&&p<=1?p:null,values,approximate:x[8]==='telegram',confirmed,usable}
   prematch.push(row)
-  if(!row.confirmed){counts.unconfirmed++;continue}
+  if(invalidSettlement){counts.invalid++;continue}
+  if(!confirmed){counts.unconfirmed++;continue}
   rows.push(row)
  }
  prematch.sort((a,b)=>a.at-b.at||a.id-b.id)
@@ -3111,7 +3112,7 @@ function trainerPrepare(series,total,config,asOf){
  return {rows,prematch,counts}
 }
 function trainerSplit(rows,config,counts,prematch=null){
- // Choose both cutoffs on valid pre-match observation times and counts alone, before settlement filtering.
+ // Choose both cutoffs on valid pre-match observation times and counts alone, before any settlement filtering.
  // Identical observation times are indivisible. Each selection has one row per fixture.
  const base=Array.isArray(prematch)&&prematch.length?prematch:rows
  const boundaries=[]
@@ -3123,7 +3124,7 @@ function trainerSplit(rows,config,counts,prematch=null){
  const cuts=[base[first].at,base[second].at],parts=[[],[],[]],before=[first,second-first,base.length-second]
  for(const [i,x] of base.entries()){
   const k=i<first?0:i<second?1:2
-  if(x.confirmed===false)continue
+  if(x.usable===false)continue
   // No label used to fit or select may settle at or after the next block's start.
   if(k<2&&x.known>=cuts[k]){counts.late++;continue}
   if(x.approximate)counts.approximate++
@@ -3338,16 +3339,17 @@ function predictiveBand(odds){
  let i=0;while(i<predictiveOddsCuts.length&&odds>=predictiveOddsCuts[i])i++;return i
 }
 function predictiveWeighted(rows,cut,half){
- const weighted=[]
+ const weighted=[],windowSec=half===Infinity?Infinity:2*half*86400
  for(const x of rows){
   if(!(x.at<cut&&x.known<cut))continue
-  const weight=half===Infinity?1:Math.pow(2,-(cut-x.at)/(86400*half))
+  const age=cut-x.at
+  const weight=half===Infinity?1:Math.pow(2,-age/(86400*half))
   if(weight<=1e-12)continue
-  weighted.push({row:x,w:weight,band:predictiveBand(x.values.odds)})
+  weighted.push({row:x,w:weight,band:predictiveBand(x.values.odds),recent:age<=windowSec})
  }
  return weighted
 }
-const predictivePrior=10,predictiveMinFresh=15
+const predictivePrior=10,predictiveMinFresh=15,predictiveMinRecent=15,predictiveMinRecentShare=.5
 function predictiveNormCdf(z){
  const a=Math.abs(z)/Math.SQRT2,t=1/(1+.3275911*a)
  const e=1-(((((1.061405429*t-1.453152027)*t)+1.421413741)*t-.284496736)*t+.254829592)*t*Math.exp(-a*a)
@@ -3366,19 +3368,21 @@ function predictiveNormInv(p){
 }
 function predictiveModel(weighted,rule,detail=false){
  const bands=Array.from({length:predictiveOddsCuts.length+1},()=>({w:0,w2:0,ret:0}))
- let total=0,total2=0,kept=0,w=0,w2=0,actual=0,retSum=0,fairVarSum=0,baseRet=0,exclFairVar=0,latestAt=-Infinity
+ let total=0,total2=0,kept=0,w=0,w2=0,recentKept=0,recentW=0,recentW2=0,actual=0,retSum=0,fairVarSum=0,baseRet=0,exclFairVar=0,latestAt=-Infinity
  for(const x of weighted){
   total+=x.w;total2+=x.w*x.w;baseRet+=x.w*x.row.net
   const odds=x.row.values.odds
   if(!trainerPass(x.row,rule)){exclFairVar+=x.w*(odds-1);continue}
   const b=bands[x.band]
   kept++;w+=x.w;w2+=x.w*x.w;actual+=x.row.net;retSum+=x.w*x.row.net;fairVarSum+=x.w*(odds-1)
+  if(x.recent){recentKept++;recentW+=x.w;recentW2+=x.w*x.w}
   if(x.row.at>latestAt)latestAt=x.row.at
   b.w+=x.w;b.w2+=x.w*x.w;b.ret+=x.w*x.row.net
  }
  if(!w||!total)return null
- // Fresh effective mass decays with age (unlike scale-invariant Kish Neff) and penalizes weight concentration.
+ // Track both total fresh mass and strictly in-window (<= 2*half) recent evidence mass so large obsolete batches cannot mask missing recent data.
  const effective=w*w/w2,fresh=Math.min(w,effective),coverage=w/total
+ const recentFresh=recentW?Math.min(recentW,recentW*recentW/recentW2):0,recentShare=recentW/w
  const allFresh=Math.min(total,total*total/total2)
  // Model per-bet net return directly so heterogeneous decimal odds never create Jensen E[1/O]*E[O] > 1 bias.
  const rawMean=retSum/w,fairVar=fairVarSum/w,rawDelta=(retSum-baseRet)/total
@@ -3408,24 +3412,24 @@ function predictiveModel(weighted,rule,detail=false){
   const shift=bands.reduce((s,b,i)=>s+(b.w/w)*rawTilts[i],0)
   bandModels=bands.map((b,i)=>({w:b.w,mean:b.w?mean+(rawTilts[i]-shift):0}))
  }
- return {rule,kept,effective,fresh,latestAt,coverage,mean,uncertainty,zYield,delta,deltaSe,zDelta,score,expected,actual:actual/kept,...(detail?{bands:bandModels}:{})}
+ return {rule,kept,effective,fresh,recentKept,recentFresh,recentShare,latestAt,coverage,mean,uncertainty,zYield,delta,deltaSe,zDelta,score,expected,actual:actual/kept,...(detail?{bands:bandModels}:{})}
 }
 function* predictiveChoose(rows,c,cut,half,phase){
  const weighted=predictiveWeighted(rows,cut,half)
  if(weighted.length<60)return null
  if(half!==Infinity&&cut-Math.max(...weighted.map(x=>x.row.at))>2*half*86400)return null
  const base=predictiveModel(weighted,[],true)
- if(!base||base.effective<30||(half!==Infinity&&base.fresh<predictiveMinFresh))return null
+ const hasRecent=m=>half===Infinity||(m.recentKept>=predictiveMinRecent&&m.recentFresh>=predictiveMinFresh&&m.recentShare>=predictiveMinRecentShare&&cut-m.latestAt<=2*half*86400)
+ if(!base||base.effective<30||!hasRecent(base))return null
  const rules=trainerRules(c.dims)
- // Multiple-testing hurdle scales with search breadth to control Winner's Curse under pure noise.
+ // Heuristic multiple-search screening hurdle (not a formal FWER/FDR guarantee).
  const mEff=Math.max(1,Math.round(Math.sqrt(rules.length)))
  const zCrit=predictiveNormInv(1-.05/mEff),zDeltaCrit=1
  let best=null
  for(let i=0;i<rules.length;i++){
   const model=predictiveModel(weighted,rules[i])
-  // Require per-candidate recency, fresh evidence mass, positive shrunk return, and multiple-testing significance.
-  if(model&&model.kept>=30&&weighted.length-model.kept>=10&&model.effective>=30&&
-     (half===Infinity||(model.fresh>=predictiveMinFresh&&cut-model.latestAt<=2*half*86400))&&
+  // Require per-candidate in-window recency/mass, positive shrunk return, and heuristic search hurdle.
+  if(model&&model.kept>=30&&weighted.length-model.kept>=10&&model.effective>=30&&hasRecent(model)&&
      model.mean>0&&model.expected>base.expected&&model.delta>0&&model.zYield>=zCrit&&model.zDelta>=zDeltaCrit&&
      (!best||model.score>best.score+1e-10||Math.abs(model.score-best.score)<=1e-10&&model.rule.length<best.rule.length))best=model
   if(i%12===11)yield {phase,done:i+1,total:rules.length}
@@ -3513,9 +3517,9 @@ function* predictiveRun(report,input,asOf,pure=false){
  const result={config,asOf,latest:rows.length?Math.max(...rows.map(x=>x.known)):null,counts:prep.counts,approximateExcluded:prep.approximateExcluded,n:rows.length,windows:[]}
  if(rows.length<120)return {...result,status:'insufficient',message:'Se necesitan al menos 120 partidos confirmados y compatibles de la selección.'}
  const choice=yield* predictiveChoose(rows,config,asOf,config.half,'Pronóstico adaptativo')
- if(!choice)return {...result,status:'insufficient',message:'Muestra fresca insuficiente o historial demasiado antiguo para el horizonte elegido.'}
+ if(!choice)return {...result,status:'insufficient',message:'Muestra reciente insuficiente o historial demasiado antiguo para el horizonte elegido.'}
  const fixed=yield* predictiveChoose(rows,config,asOf,Infinity,'Referencia sin ponderación')
- const summary=m=>({rule:m.rule,kept:m.kept,effective:m.effective,fresh:m.fresh,latestAt:m.latestAt,ageDays:Number.isFinite(m.latestAt)?Math.max(0,(asOf-m.latestAt)/86400):null,coverage:m.coverage,mean:m.mean,expected:m.expected,uncertainty:m.uncertainty,zYield:m.zYield,zDelta:m.zDelta,actual:m.actual})
+ const summary=m=>({rule:m.rule,kept:m.kept,effective:m.effective,fresh:m.fresh,recentKept:m.recentKept,recentFresh:m.recentFresh,recentShare:m.recentShare,latestAt:m.latestAt,ageDays:Number.isFinite(m.latestAt)?Math.max(0,(asOf-m.latestAt)/86400):null,coverage:m.coverage,mean:m.mean,expected:m.expected,uncertainty:m.uncertainty,zYield:m.zYield,zDelta:m.zDelta,actual:m.actual})
  result.base=summary(choice.base);result.selected=summary(choice.selected);result.proposed=choice.proposed;result.zCrit=choice.zCrit
  result.fixed=fixed?summary(fixed.selected):null
  result.change=predictiveChange(rows.filter(x=>trainerPass(x,choice.selected.rule)))
@@ -3533,18 +3537,20 @@ function* predictiveRun(report,input,asOf,pure=false){
    forecast:live.selected.expected,staticForecast:staticChoice.selected.expected,
    observed:predictiveActual(block.check,live.selected.rule),staticObserved:predictiveActual(block.check,staticChoice.selected.rule)})
  }
- return {...result,status:'ok',message:choice.proposed?'Candidata en observación; requiere datos nuevos.':'No hay una restricción con evidencia suficiente por encima de la estrategia base.'}
+ return {...result,status:'ok',message:choice.proposed?'Candidata en observación; requiere datos nuevos.':'No hay una restricción con evidencia reciente suficiente por encima de la estrategia base.'}
 }
 function predictiveForecastHTML(x,r){
  const pct=v=>v==null?'—':fmt(100*v)+'%',unit=esc(r.unit),stake=Number(r.stake)
  let html='<h4>'+esc(x.status==='ok'?'Pronóstico experimental':'Sin pronóstico disponible')+'</h4><p>'+esc(x.message)+'</p>'
  if(x.counts)html+='<small>'+x.n+' partidos utilizables · '+x.counts.invalid+' inválidos · '+x.counts.duplicates+' duplicados · '+x.counts.missing+' sin variables · '+x.counts.unconfirmed+' sin confirmación · '+x.approximateExcluded+' con confirmación aproximada excluidos.</small>'
  if(x.status!=='ok')return html
- const modelRow=(name,m,sim)=>[name,m.kept,fmt(m.fresh??m.effective),pct(m.actual),pct(m.mean),pct(m.expected),sim?pct(sim.positive):'—',sim?sim.profit.map(v=>signed(v*stake)).join(' / '):'—']
+ const modelRow=(name,m,sim)=>[name,m.kept,fmt(m.recentFresh??m.fresh??m.effective),pct(m.actual),pct(m.mean),pct(m.expected),sim?pct(sim.positive):'—',sim?sim.profit.map(v=>signed(v*stake)).join(' / '):'—']
+ const winDays=2*x.config.half
  const ageText=x.selected.ageDays==null?'':' · última obs. aceptada hace '+fmt(x.selected.ageDays)+' días'
- const hurdleText=x.zCrit==null?'':' · umbral múltiple z ≥ '+fmt(x.zCrit)
- html+='<h4>'+(x.proposed?'Regla emergente candidata':'Reglas originales')+'</h4><p><b>'+esc(x.selected.rule.length?trainerRuleText(x.selected.rule):'Sin restricción adicional')+'</b></p><small>Pronóstico de '+esc(date(x.asOf*1000))+' · última confirmación utilizable '+esc(date(x.latest*1000))+ageText+hurdleText+'.</small>'+
- btTable(['Estrategia','Historial','Masa fresca','Yield histórico','Yield estimado','Retorno / oportunidad','P(Profit > 0)','Profit P5 / P50 / P95 ('+unit+')'],[modelRow('Original',x.base,x.baseSim),modelRow('Adaptativa',x.selected,x.sim),...(x.fixed?[modelRow('Sin ponderación',x.fixed,null)]:[])])+
+ const recentText=x.selected.recentKept==null?'':' · ventana ≤ '+winDays+'d: '+x.selected.recentKept+' obs. (masa '+fmt(x.selected.recentFresh)+', '+pct(x.selected.recentShare)+' del peso)'
+ const hurdleText=x.zCrit==null?'':' · filtro heurístico z ≥ '+fmt(x.zCrit)
+ html+='<h4>'+(x.proposed?'Regla emergente candidata':'Reglas originales')+'</h4><p><b>'+esc(x.selected.rule.length?trainerRuleText(x.selected.rule):'Sin restricción adicional')+'</b></p><small>Pronóstico de '+esc(date(x.asOf*1000))+' · última confirmación utilizable '+esc(date(x.latest*1000))+ageText+recentText+hurdleText+'.</small>'+
+ btTable(['Estrategia','Historial','Masa reciente','Yield histórico','Yield estimado','Retorno / oportunidad','P(Profit > 0)','Profit P5 / P50 / P95 ('+unit+')'],[modelRow('Original',x.base,x.baseSim),modelRow('Adaptativa',x.selected,x.sim),...(x.fixed?[modelRow('Sin ponderación',x.fixed,null)]:[])])+
  '<small>Simula '+x.sim.trials+' escenarios de '+x.config.horizon+' oportunidades originales, no '+x.config.horizon+' selecciones aceptadas. Candidata: '+fmt(x.sim.meanN)+' aceptadas en promedio. Probabilidad simulada anclada a cada cuota individual; rango predictivo condicionado al supuesto del modelo, no garantía. Las estimaciones no son resultados reales.</small>'
  if(x.change)html+='<h4>Monitor de cambio</h4><p>'+esc(x.change.state)+' · Yield anterior '+pct(x.change.old)+' → reciente '+pct(x.change.recent)+'</p><small>50 señales aceptadas recientes frente a las 50 anteriores; comparación exploratoria de medias, sensible a dependencia y selección.</small>'
  else html+='<p><small>Monitor de cambio: muestra insuficiente (requiere 100 partidos aceptados).</small></p>'
@@ -3556,7 +3562,7 @@ function predictiveForecastHTML(x,r){
   html+=btTable(['Inicio del bloque','Partidos','Profit base','Profit adaptativo','Profit sin ponderar'],[
    ...windows.map(w=>[esc(date(w.cut*1000)),w.n,...[w.observed.base,w.observed.net,w.staticObserved.net].map(v=>signed(v*stake))]),
    ['<b>Total</b>',total.n,...[total.base,total.adaptive,total.static].map(v=>signed(v*stake))]
-  ])+'<p><small>Error absoluto ponderado del retorno por oportunidad: adaptativo '+fmt(100*total.adaptiveError/total.n)+' pp · sin ponderar '+fmt(100*total.staticError/total.n)+' pp.</small></p><small>'+windows.length+' de '+x.windows.length+' bloques utilizables, sin solapamiento. En cada corte se elige de nuevo con resultados ya confirmados, exigiendo recencia y masa fresca en la versión adaptativa, y se evalúa una sola regla posterior (o base si no hay candidata). Referencia estática: mismo procedimiento sin ponderación temporal, no el Trainer V1 exacto.</small>'
+  ])+'<p><small>Error absoluto ponderado del retorno por oportunidad: adaptativo '+fmt(100*total.adaptiveError/total.n)+' pp · sin ponderar '+fmt(100*total.staticError/total.n)+' pp.</small></p><small>'+windows.length+' de '+x.windows.length+' bloques utilizables, sin solapamiento. En cada corte se elige de nuevo con resultados ya confirmados, exigiendo muestra y masa reciente (≤ '+winDays+'d) en la versión adaptativa, y se evalúa una sola regla posterior (o base si no hay candidata). Referencia estática: mismo procedimiento sin ponderación temporal, no el Trainer V1 exacto.</small>'
  }
  return html+'<p><small>Solo alertas compatibles con las reglas originales del Backtesting, no Telegram real. No podemos reconstruir oportunidades descartadas por el bot ni afirmar rentabilidad futura.</small></p>'
 }
