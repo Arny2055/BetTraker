@@ -4158,13 +4158,26 @@ function possibleDays(rows,asOf){
   return '<details class="league dayGroup"'+(open?' open':'')+'><summary><strong>'+name+'<small>'+label+'</small></strong><b>'+items.length+(items.length===1?' posible':' posibles')+'</b></summary>'+(items.map(possibleCard).join('')||'<p style="margin:0 15px 15px">Sin posibles señales con datos vigentes.</p>')+'</details>'
  }).join('')
 }
+function possibleDiagnosticsMessage(data){
+ const d=data?.diagnostics
+ const keys=['fixtures','sample_insufficient','model_pending','model_ready','quoted','pre_gates']
+ if(data?.state!=='ok'||!d||!keys.every(k=>Number.isSafeInteger(d[k])&&d[k]>=0))return ''
+ const text=[]
+ if(d.fixtures===0)text.push('Sin partidos próximos en las ligas y horarios del bot.')
+ if(d.sample_insufficient)text.push(d.sample_insufficient+' partido(s) sin la muestra histórica mínima de la ventana.')
+ if(d.model_pending)text.push(d.model_pending+' partido(s) con muestra suficiente y modelo de ventana aún no disponible (entrenamiento pendiente o parámetros no válidos).')
+ if(d.model_ready>d.quoted)text.push((d.model_ready-d.quoted)+' partido(s) con modelo disponible pero sin cuota vigente para el mercado elegido.')
+ if(!data.rows.length&&d.quoted>0)text.push(d.pre_gates>0?'Hay candidatos, pero no superan los filtros rentables activos.':'Hay cuotas y pronósticos; las reglas del bot, el horario, el alcance de liga o las señales ya registradas impiden nuevos posibles.')
+ return text.join(' ')
+}
 async function possiblePanel(root,b,alive,refresh){
  root.innerHTML='<p role=status>Consultando posibles señales…</p>'
  try{
   const data=await request('rest/v1/rpc/sc_bot_possibles',{target:b.id})
   if(!alive())return
   if(!data||!['ok','paused'].includes(data.state)||!Array.isArray(data.rows)||!Number.isFinite(Date.parse(data.as_of)))throw Error('Respuesta no válida')
-  root.innerHTML='<section><div class=row><strong>Posibles señales</strong><button type=button data-possible-refresh>Actualizar</button></div><small>Consulta del '+date(data.as_of)+' a las '+time(data.as_of)+' · Cuotas almacenadas. No son señales oficiales y pueden cambiar cuando se revise el bot.</small>'+(data.state==='paused'?'<p>El bot está pausado o no dispone de los permisos necesarios.</p>':'')+'</section>'+possibleDays(data.rows,data.as_of)
+  const diagnostic=possibleDiagnosticsMessage(data)
+  root.innerHTML='<section><div class=row><strong>Posibles señales</strong><button type=button data-possible-refresh>Actualizar</button></div><small>Consulta del '+date(data.as_of)+' a las '+time(data.as_of)+' · Cuotas almacenadas. No son señales oficiales y pueden cambiar cuando se revise el bot.</small>'+(data.state==='paused'?'<p>El bot está pausado o no dispone de los permisos necesarios.</p>':'')+(diagnostic?'<p role=status>'+esc(diagnostic)+'</p>':'')+'</section>'+possibleDays(data.rows,data.as_of)
  }catch{
   if(!alive())return
   root.innerHTML='<section><p role=status>No se pudieron consultar las posibles señales. Vuelve a intentar.</p><button type=button data-possible-refresh>Actualizar</button></section>'
@@ -4548,7 +4561,7 @@ let possibleBotFilterPreference={owner:null,enabled:false}
 let possibleBotFilterQueue=Promise.resolve()
 function possibleBotResponse(data){
  if(!data||!['ok','paused'].includes(data.state)||!Array.isArray(data.rows)||!Number.isFinite(Date.parse(data.as_of)))return 'unknown'
- if(!data.rows.length)return 'none'
+ if(!data.rows.length)return data.state==='ok'&&Number.isSafeInteger(data.diagnostics?.model_pending)&&data.diagnostics.model_pending>0?'unknown':'none'
  if(data.state==='paused')return 'unknown'
  return data.rows.some(row=>row&&Number.isInteger(row.day)&&row.day>=0&&row.day<=2&&Date.parse(row.kick)>Date.parse(data.as_of))?'some':'unknown'
 }
