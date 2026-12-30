@@ -550,6 +550,34 @@ begin
   assert wf_short.home_n = 5 and wf_short.geo_probs is null and wf_short.maher_probs is null;
 end$$;
 
+-- #111: prioritize leagues used by active bots, preserve one background slot and the cap.
+\ir ../docs/proposals/poisson-window-possibles.sql
+do $$
+declare chosen jsonb; u uuid:='00000000-0000-0000-0000-000000000001';
+begin
+ insert into public.sc_leagues(id,season,active,loaded,rank) values
+  (11,2026,true,now()-interval '1 hour',1),(12,2026,true,now()-interval '1 hour',2),
+  (13,2026,true,now()-interval '1 hour',99);
+ insert into public.sc_games(id,lid,season,kick,status,h,a) values
+  (9913,13,2026,now()+interval '2 hours','NS',101,102);
+ insert into public.sc_bots(id,owner,active,model,poisson_window,leagues,markets)
+ values ('11111111-1111-1111-1111-111111111199',u,true,'cmp_poisson_v1',5,array[13],array['O']);
+ chosen:=scanner.refresh_poisson_windows(2);
+ assert (chosen->>'fitted')::int=2;
+ assert exists(select 1 from scanner.poisson_window_fits where lid=13 and win=5), 'active imminent league not prioritized';
+ assert exists(select 1 from scanner.poisson_window_fits where lid=11 and win=5), 'background slot lost';
+ assert not exists(select 1 from scanner.poisson_window_fits where lid=12 and win=5), 'cap exceeded';
+ chosen:=scanner.refresh_poisson_windows(1);
+ assert (chosen->>'fitted')::int=1 and exists(select 1 from scanner.poisson_window_fits where lid=12 and win=5);
+ delete from public.sc_bots where id='11111111-1111-1111-1111-111111111199';
+ delete from scanner.poisson_window_fits where lid in (11,12,13);
+ delete from public.sc_games where id=9913;
+ delete from public.sc_leagues where id in (11,12,13);
+ assert not has_function_privilege('authenticated','scanner.refresh_poisson_windows(integer)','execute');
+ assert has_function_privilege('authenticated','public.sc_bot_possibles(uuid)','execute');
+ assert not has_function_privilege('anon','public.sc_bot_possibles(uuid)','execute');
+end$$;
+
 -- 4. Verify freeze_model trigger, scan(), possibles(), yield_silent(), backtest(), and profit RPCs
 create trigger trg_freeze_model before insert on scanner.odds_checks for each row execute function scanner.freeze_model();
 
@@ -585,6 +613,19 @@ begin
     (5001, k_ok, 360, t_seen - interval '1 minute', t_seen - interval '30 seconds', t_seen, '{"BookA":{"1":2.2,"X":3.4,"2":3.2,"O":2.1,"U":1.8}}'::jsonb, '{"1":2.2,"O":2.1}'::jsonb),
     (5002, k_short, 360, t_seen - interval '1 minute', t_seen - interval '30 seconds', t_seen, '{"BookA":{"1":2.2,"X":3.4,"2":3.2,"O":2.1,"U":1.8}}'::jsonb, '{"1":2.2,"O":2.1}'::jsonb);
 
+  -- #111: distinguish unavailable model, insufficient sample and missing quotes.
+  perform set_config('test.uid', u1::text, true);
+  pos:=public.sc_bot_possibles(b_w5_pos);
+  assert (pos#>>'{diagnostics,fixtures}')::int=2;
+  assert (pos#>>'{diagnostics,sample_insufficient}')::int=1;
+  assert (pos#>>'{diagnostics,model_ready}')::int=1;
+  assert (pos#>>'{diagnostics,quoted}')::int=0;
+  update scanner.poisson_window_fits set maher_status='insufficient_league_samples' where lid=10 and win=5;
+  pos:=public.sc_bot_possibles(b_w5_pos);
+  assert (pos#>>'{diagnostics,model_pending}')::int=1 and jsonb_array_length(pos->'rows')=0;
+  update scanner.poisson_window_fits set maher_status='ready' where lid=10 and win=5;
+  assert not (public.sc_bot_possibles(b_w0) ? 'diagnostics'), 'legacy response changed';
+ 
   -- freeze_model populated windows->w5 for 5001 with all 6 models, and left 5002 probs NULL
   select model_snapshot into snap from scanner.odds_checks where fid = 5001;
   assert snap #> '{windows,w5,geo_poisson_v1,probabilities}' is not null;
@@ -607,6 +648,20 @@ begin
   assert (pos->>'poisson_window')::int = 5;
   assert jsonb_array_length(pos->'rows') = 2, 'Expected 2 markets on eligible match 5001 only';
   assert (pos->'rows'->0->>'fid')::int = 5001 and (pos->'rows'->1->>'fid')::int = 5001;
+  assert (pos#>>'{diagnostics,quoted}')::int=1 and (pos#>>'{diagnostics,pre_gates}')::int=2;
+  -- Fixed bookmaker uses its own valid capture, without fallback.
+  update public.sc_bots set bookmaker='BookA' where id=b_w5_pos;
+  pos:=public.sc_bot_possibles(b_w5_pos);
+  assert jsonb_array_length(pos->'rows')=2 and (pos#>>'{diagnostics,quoted}')::int=1;
+  update public.sc_bots set bookmaker='Missing' where id=b_w5_pos;
+  pos:=public.sc_bot_possibles(b_w5_pos);
+  assert jsonb_array_length(pos->'rows')=0 and (pos#>>'{diagnostics,quoted}')::int=0;
+  update public.sc_bots set bookmaker=null where id=b_w5_pos;
+  update public.sc_bots set pmin=100 where id=b_w5_pos;
+  pos:=public.sc_bot_possibles(b_w5_pos);
+  assert jsonb_array_length(pos->'rows')=0 and (pos#>>'{diagnostics,quoted}')::int=1 and (pos#>>'{diagnostics,pre_gates}')::int=0;
+  update public.sc_bots set pmin=1 where id=b_w5_pos;
+
 
   -- Run scanner.scan() -> triggers scanner.scan_poisson_windows()
   perform scanner.scan();
@@ -679,6 +734,7 @@ begin
 end$$;
 
 -- 5. Full rollback verification
+\ir ../docs/proposals/poisson-window-possibles-rollback.sql
 \ir ../docs/proposals/bot-poisson-windows-rollback.sql
 
 do $$
