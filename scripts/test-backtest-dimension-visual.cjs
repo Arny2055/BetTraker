@@ -12,10 +12,11 @@ const css=html.match(/<style>([\s\S]*?)<\/style>/)?.[1];
 const start=html.indexOf('function btMetrics('),end=html.indexOf('function sixReport(',start);
 assert.ok(css&&start>=0&&end>start,'Expected application styles and analytics block');
 const functions=html.slice(start,end)+html.slice(html.indexOf('function filterBacktestRange('),html.indexOf('function backtestPanel('));
-const todayFunctions=html.slice(html.indexOf('let possibleBotFilterPreference='),html.indexOf('// Verified deliveries, not the counterfactual'));
+const todayFunctions=html.slice(html.indexOf('let possibleBotFilterPreference='),html.indexOf('async function botList(v)'));
 const todayStart=html.indexOf("app.querySelector('section').insertAdjacentHTML('afterend','<details class=\"league dayGroup\" id=evTodayPanel");
-const todayEnd=html.indexOf("lastToday.insertAdjacentHTML('afterend','<details class=\"league dayGroup\" id=evModelProfitPanel",todayStart);
-assert.ok(todayStart>=0&&todayEnd>todayStart,'Expected today panels');
+const combinationBind=html.indexOf('bindEvModelProfit(combinationProfit,',todayStart);
+const todayEnd=html.indexOf('\n',combinationBind);
+assert.ok(todayStart>=0&&combinationBind>todayStart&&todayEnd>combinationBind,'Expected today and profit panels');
 const todayFixture=`function renderTodayFixture(){const app=$('app'),session={email:'fixture@example.invalid'},owner=session.email,version=1,v=1,bs=[{id:'demo'}];${html.slice(todayStart,todayEnd)}}`;
 const widths=[320,390,1280];
 const series=Array.from({length:28},(_,i)=>{
@@ -29,6 +30,7 @@ const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replac
 const time=d=>new Date(d).toLocaleTimeString('es-MX',{timeZone:'America/Mexico_City',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}),date=d=>new Date(d).toLocaleDateString('sv-SE',{timeZone:'America/Mexico_City'}),fmt=x=>Number(x).toFixed(2),signed=x=>'<span class="'+(x<0?'neg':'pos')+'">'+(x>0?'+':'')+fmt(x)+'</span>';
 const evBucketLabels={'0_3':'0–3%'};
 const methodName=()=> 'Modelo sintético', pureFrequency='pure', leagues=[{id:1,name:'Liga sintética',country:'MX'}],marketFamilies=[];
+const geoModel='geo',forceModel='force',maherModel='maher',dixonModel='dixon',cmpModel='cmp',consensusModel='consensus',bayesFrequency='bayes',modelName=m=>m==='geo'?'Poisson geométrico':m;
 const report={model:'example',premium_report:true,allow_yield:false,allow_league_profit:false,series:${JSON.stringify(series)},total:${series.length},stake:1,unit:'u'};
 `;
 async function browserCheck(width){
@@ -179,6 +181,26 @@ async function browserCheck(width){
   list.querySelector('summary').click();
  }
  require(document.documentElement.scrollWidth<=width+1,'Today page overflow');
+ const combination=$('filterCombinationProfitPanel'),existingEv=$('evModelProfitPanel');
+ require(combination&&!combination.open&&existingEv&&!existingEv.open,'Profit panels must start collapsed');
+ require(combination.getBoundingClientRect().height<120,'Collapsed profit should occupy only one summary');
+ const profitCalls=[];
+ window.request=(url,args)=>{
+  profitCalls.push(url);
+  return Promise.resolve({as_of:asOf,bot_count:1,verified_sent:8,unclassified:1,rows:Array.from({length:7},(_,i)=>({mask:i+1,model:'geo',sent:1,wins:1,losses:0,voids:0,pending:0,excluded:0,profit:.8}))});
+ };
+ combination.querySelector('summary').click();
+ for(let i=0;i<40&&!combination.querySelector('[data-ev-model-count]').textContent;i++)await new Promise(r=>setTimeout(r,10));
+ require(profitCalls.length===1&&profitCalls[0]==='rest/v1/rpc/sc_filter_combination_profit','Only the requested report queried');
+ const groups=[...combination.querySelectorAll('[data-filter-combination]')];
+ require(groups.length===7&&groups.every(g=>!g.open),'Seven compact, collapsed combinations');
+ require(combination.textContent.includes('1 entrega sin evidencia suficiente')&&combination.querySelector('[data-ev-model-count]').textContent==='7 alertas','Verified classified count');
+ const last=combination.querySelector('[data-filter-combination="7"]');last.querySelector('summary').click();
+ require(last.open&&last.textContent.includes('Poisson geométrico')&&last.textContent.includes('Yield +80.00%'),'Model profit detail accessible');
+ const boxes=[combination,...groups,...last.querySelectorAll('article')];
+ require(boxes.every(e=>e.scrollWidth<=e.clientWidth+1),'Profit combination overflow');
+ require(document.documentElement.scrollWidth<=width+1,'Profit page overflow');
+ combination.querySelector('summary').click();require(!combination.open&&combination.getBoundingClientRect().height<120,'Profit collapses to one row');
  return {width,combinations:8,overflow:false,tableScrollable:panel.querySelector('.btScroll').scrollWidth>panel.querySelector('.btScroll').clientWidth};
 }
 const childScript=width=>globals+functions+'\n'+todayFunctions+'\n'+todayFixture+'\n('+browserCheck.toString()+')('+width+').then(r=>parent.visualReport('+width+',r),e=>parent.visualReport('+width+',{error:e.message}));';

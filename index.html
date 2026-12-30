@@ -4434,30 +4434,53 @@ function evModelProfitMarkup(result){
   seen.add(r.model)
   keys.forEach(k=>total[k]+=r[k]);total.profit+=r.profit
  }
- const modelLabel=m=>[geoModel,forceModel,maherModel,dixonModel,cmpModel,consensusModel,bayesFrequency].includes(m)?modelName(m):m
- const metrics=r=>{
-  const n=r.wins+r.losses
-  return '<p class=selectionNumbers><span class="'+(r.profit<0?'neg':'pos')+'">Profit '+signed(r.profit)+' u</span><span>Yield '+(n?signed(r.profit/n*100)+'%':'—')+'</span></p><p>'+r.sent+' enviadas · '+n+' liquidadas · '+r.wins+' ganadas · '+r.losses+' perdidas</p><small>'+r.pending+' pendientes · '+r.voids+' anuladas'+(r.excluded?' · '+r.excluded+' fuera de evaluación':'')+'</small>'
- }
  if(!result.rows.length)return {count:0,html:'<p>'+(result.bot_count?'Sin alertas enviadas con evidencia EV para los mercados vigentes.':'No hay bots activos con filtro EV habilitado.')+'</p>'}
- return {count:total.sent,html:'<article><h3>Profit total EV</h3>'+metrics(total)+'</article>'+[...result.rows].sort((a,b)=>b.profit-a.profit||a.model.localeCompare(b.model)).map(r=>'<article><h3>'+esc(modelLabel(r.model))+'</h3>'+metrics(r)+'</article>').join('')}
+ return {count:total.sent,html:'<article><h3>Profit total EV</h3>'+deliveredProfitMetrics(total)+'</article>'+[...result.rows].sort((a,b)=>b.profit-a.profit||a.model.localeCompare(b.model)).map(r=>'<article><h3>'+esc(deliveredProfitModelLabel(r.model))+'</h3>'+deliveredProfitMetrics(r)+'</article>').join('')}
 }
-function bindEvModelProfit(panel,alive,lookup=()=>request('rest/v1/rpc/sc_ev_profit_by_model',{})){
+function deliveredProfitModelLabel(m){return [geoModel,forceModel,maherModel,dixonModel,cmpModel,consensusModel,bayesFrequency,'frequency_pure_v1'].includes(m)?modelName(m):m}
+function deliveredProfitMetrics(r){
+ const n=r.wins+r.losses
+ return '<p class=selectionNumbers><span class="'+(r.profit<0?'neg':'pos')+'">Profit '+signed(r.profit)+' u</span><span>Yield '+(n?signed(r.profit/n*100)+'%':'—')+'</span></p><p>'+r.sent+' enviadas · '+n+' liquidadas · '+r.wins+' ganadas · '+r.losses+' perdidas</p><small>'+r.pending+' pendientes · '+r.voids+' anuladas'+(r.excluded?' · '+r.excluded+' fuera de evaluación':'')+'</small>'
+}
+function filterCombinationProfitMarkup(result){
+ const countValid=x=>Number.isSafeInteger(x)&&x>=0
+ if(!result||!Number.isFinite(Date.parse(result.as_of))||!countValid(result.bot_count)||!countValid(result.verified_sent)||!countValid(result.unclassified)||!Array.isArray(result.rows))throw Error('Respuesta de combinaciones inválida')
+ const keys=['sent','wins','losses','voids','pending','excluded'],empty=()=>({profit:0,...Object.fromEntries(keys.map(k=>[k,0]))}),total=empty()
+ const labels={1:'EV',2:'Probabilidad',3:'EV + Probabilidad',4:'Cuotas',5:'EV + Cuotas',6:'Probabilidad + Cuotas',7:'EV + Probabilidad + Cuotas'}
+ const order=[1,2,4,3,5,6,7],groups=new Map(order.map(mask=>[mask,{total:empty(),models:new Map()}]))
+ const add=(a,b)=>{keys.forEach(k=>a[k]+=b[k]);a.profit+=b.profit}
+ for(const r of result.rows){
+  const group=r&&groups.get(r.mask)
+  if(!group||typeof r.model!=='string'||!r.model||group.models.has(r.model)||!keys.every(k=>countValid(r[k]))||!Number.isFinite(r.profit)||!r.sent||!result.bot_count||r.sent!==r.wins+r.losses+r.voids+r.pending+r.excluded)throw Error('Respuesta de combinaciones inválida')
+  group.models.set(r.model,r);add(group.total,r);add(total,r)
+ }
+ if(!keys.every(k=>countValid(total[k]))||!Number.isFinite(total.profit)||total.sent+result.unclassified!==result.verified_sent||(!result.bot_count&&result.verified_sent))throw Error('Respuesta de combinaciones inválida')
+ const coverage='<p><small>'+result.unclassified+' '+(result.unclassified===1?'entrega sin evidencia suficiente, no incluida':'entregas sin evidencia suficiente, no incluidas')+' en el Profit clasificado.</small></p>'
+ if(!result.bot_count)return {count:0,html:'<p>No hay bots activos con filtros habilitados.</p>'}
+ if(!total.sent)return {count:0,html:'<p>Sin alertas clasificadas con entrega confirmada.</p>'+coverage}
+ const sections=order.map(mask=>{
+  const {total:t,models}=groups.get(mask)
+  const details=[...models.values()].sort((a,b)=>a.model.localeCompare(b.model)).map(r=>'<article><h3>'+esc(deliveredProfitModelLabel(r.model))+'</h3>'+deliveredProfitMetrics(r)+'</article>').join('')
+  return '<details class="league dayGroup" data-filter-combination="'+mask+'"><summary><strong>'+labels[mask]+'<small>'+t.sent+' '+(t.sent===1?'alerta':'alertas')+'</small></strong><b class="'+(t.profit<0?'neg':'')+'">'+(t.sent?signed(t.profit)+' u':'—')+'</b></summary>'+(t.sent?'<article>'+deliveredProfitMetrics(t)+'</article>'+details:'<p style="margin:0 15px 15px">Sin alertas clasificadas.</p>')+'</details>'
+ }).join('')
+ return {count:total.sent,html:'<article><h3>Profit total clasificado</h3>'+deliveredProfitMetrics(total)+coverage+'</article>'+sections}
+}
+function bindEvModelProfit(panel,alive,lookup=()=>request('rest/v1/rpc/sc_ev_profit_by_model',{}),combination=false){
  const status=panel.querySelector('[data-ev-model-status]'),out=panel.querySelector('[data-ev-model-rows]'),refresh=panel.querySelector('[data-ev-model-refresh]'),count=panel.querySelector('[data-ev-model-count]')
  let busy=false,revision=0
  async function load(){
   if(!alive()||!panel.open||busy)return
-  busy=true;refresh.disabled=true;out.innerHTML='';count.textContent='';status.textContent='Consultando alertas EV enviadas…'
+  busy=true;refresh.disabled=true;out.innerHTML='';count.textContent='';status.textContent=combination?'Consultando Profit por combinación de filtros…':'Consultando alertas EV enviadas…'
   const run=++revision,current=()=>alive()&&panel.open&&revision===run
   try{
    const result=await lookup()
    if(!current())return
-   const view=evModelProfitMarkup(result)
+   const view=combination?filterCombinationProfitMarkup(result):evModelProfitMarkup(result)
    count.textContent=view.count+' '+(view.count===1?'alerta':'alertas')
-   status.textContent=result.bot_count+' bots activos con filtro EV · Consulta '+date(result.as_of)+' '+time(result.as_of)
+   status.textContent=result.bot_count+(combination?' bots activos con filtros':' bots activos con filtro EV')+' · Consulta '+date(result.as_of)+' '+time(result.as_of)
    out.innerHTML=view.html
   }catch{
-   if(current()){status.textContent='No se pudo consultar el Profit EV. Actualiza para volver a intentar.';out.innerHTML='';count.textContent=''}
+   if(current()){status.textContent='No se pudo consultar el '+(combination?'Profit por combinación':'Profit EV')+'. Actualiza para volver a intentar.';out.innerHTML='';count.textContent=''}
   }finally{
    busy=false
    if(alive()){refresh.disabled=false;if(panel.open&&revision!==run)load()}
@@ -4553,6 +4576,9 @@ sortCards()
    lastToday.insertAdjacentHTML('afterend','<details class="league dayGroup" id=evModelProfitPanel><summary><strong>Profit EV por modelo<small>Bots y mercados activos</small></strong><b data-ev-model-count></b></summary><section><div class=row><small>Alertas realmente enviadas · Stake fijo 1 u</small><button type=button data-ev-model-refresh>Actualizar</button></div><p role=status data-ev-model-status>Abre para consultar el Profit EV.</p><small>Solo selecciones vigentes con filtro EV habilitado. Yield excluye pendientes, anuladas y fuera de evaluación. No incluye Backtesting.</small><div data-ev-model-rows></div></section></details>')
    const evModelProfit=$('evModelProfitPanel')
    bindEvModelProfit(evModelProfit,()=>version===v&&session?.email===owner&&evModelProfit.isConnected)
+   evModelProfit.insertAdjacentHTML('afterend','<details class="league dayGroup" id=filterCombinationProfitPanel><summary><strong>Profit por combinación de filtros<small>EV · Probabilidad · Cuotas</small></strong><b data-ev-model-count></b></summary><section><div class=row><small>Alertas con entrega confirmada · Stake fijo 1 u</small><button type=button data-ev-model-refresh>Actualizar</button></div><p role=status data-ev-model-status>Abre para consultar el Profit por combinación.</p><small>Bots, mercados y al menos un filtro activos. Combinación registrada al generar la señal, no reconstruida al envío. Solo señales que aprobaron todos los filtros registrados. Sin Backtesting. No sumar al Profit EV por modelo.</small><div data-ev-model-rows></div></section></details>')
+   const combinationProfit=$('filterCombinationProfitPanel')
+   bindEvModelProfit(combinationProfit,()=>version===v&&session?.email===owner&&combinationProfit.isConnected,()=>request('rest/v1/rpc/sc_filter_combination_profit',{}),true)
   }
  }
 }
