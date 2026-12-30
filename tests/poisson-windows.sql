@@ -504,6 +504,9 @@ begin
     (b_w0,      u1, 'Geo Szn',  true, 'geo_poisson_v1',  0, array[10], array['1','O']);
 end$$;
 
+\ir ../docs/proposals/poisson-window-integrity.sql
+\ir ../docs/proposals/poisson-window-integrity.sql
+
 -- 3. Fit rolling windows via refresh_maher (which calls refresh_poisson_windows)
 do $$
 declare
@@ -528,6 +531,25 @@ begin
   assert wf.dixon_probs is not null and wf.dixon_rho is not null, 'Expected dixon probs';
   assert wf.cmp_probs is not null and wf.cmp_nu is not null, 'Expected cmp probs';
   assert wf.consensus_probs is not null, 'Expected consensus probs';
+
+  -- Invalidate one result after fitting, independently for either venue.
+  for side_idx in 1..2 loop
+    begin
+      update scanner.bt_results set known_at = now() + interval '1 hour'
+      where fid = (select id from scanner.window_training_games(10, now())
+                   where (side_idx = 1 and h = 1 and a <> 2)
+                      or (side_idx = 2 and a = 2 and h <> 1)
+                   order by kick desc, id desc limit 1);
+      select * into strict wf_short from scanner.poisson_window_fixture(10, 2026, 1, 2, now() + interval '6 hours', 5, now());
+      assert wf_short.home_n = 5 - (side_idx = 1)::int and wf_short.away_n = 5 - (side_idx = 2)::int;
+      assert wf_short.geo_probs is null and wf_short.force_probs is null
+         and wf_short.maher_probs is null and wf_short.dixon_probs is null
+         and wf_short.cmp_probs is null and wf_short.consensus_probs is null,
+         'Cached fit bypassed current sample counts';
+      raise sqlstate 'ZX113';
+    exception when sqlstate 'ZX113' then null;
+    end;
+  end loop;
 
   -- Exact formula check: team 1 scored 2 in all 5 clean home games (9001/9002/9003 excluded!),
   -- team 2 conceded in its 5 clean away games -> verify geo_home matches sqrt(avg_hg * avg_ac)
@@ -698,6 +720,22 @@ begin
   assert (bt->>'poisson_window')::int = 5;
   assert (bt->>'total')::int = 1, 'Expected exactly 1 valid w=5 backtest row (4/5 row rejected), got ' || (bt->>'total');
 
+  -- Keep the synthetic season row and the original bot unchanged after each case.
+  for test_win in 5..15 by 5 loop
+    begin
+      update public.sc_bots set poisson_window = test_win where id = b_w5;
+      for side_idx in 0..2 loop
+        update scanner.market_history set model = 'geo_poisson_v1:w' || test_win,
+          home_n = test_win + (side_idx = 1)::int, away_n = test_win + (side_idx = 2)::int
+        where fid = 6001 and market = '1' and model like 'geo_poisson_v1:w%';
+        bt := public.sc_backtest_prices(b_w5, current_date - 3, current_date, null, 0);
+        assert (bt->>'total')::int = (side_idx = 0)::int, 'Unexpected sample for window ' || test_win;
+      end loop;
+      raise sqlstate 'ZX113';
+    exception when sqlstate 'ZX113' then null;
+    end;
+  end loop;
+
   bt := public.sc_backtest_prices(b_w0, (current_date - 3), current_date, null, 0);
   assert (bt->>'poisson_window')::int = 0;
   assert (bt->>'total')::int = 1;
@@ -735,6 +773,8 @@ end$$;
 
 -- 5. Full rollback verification
 \ir ../docs/proposals/poisson-window-possibles-rollback.sql
+\ir ../docs/proposals/poisson-window-integrity-rollback.sql
+\ir ../docs/proposals/poisson-window-integrity-rollback.sql
 \ir ../docs/proposals/bot-poisson-windows-rollback.sql
 
 do $$
