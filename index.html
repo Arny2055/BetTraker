@@ -467,6 +467,17 @@ body:has(#tabs #bots.on):not(:has(#scores)) header{margin:8px 0 14px}
 :where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btTrainer .btScroll table{width:100%;font-size:12px;white-space:nowrap}
 :where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btTrainer .btScroll th,:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btTrainer .btScroll td{padding:6px;text-align:left}
 :where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btTrainer [data-trainer-run]{width:100%}
+/* Predictive observation controls */
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btPredictive{min-width:0;overflow-wrap:anywhere}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btPredictive .predictGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btPredictive .predictGrid label{min-width:0}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btPredictive .predictGrid select{width:100%;min-width:0}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btPredictive .predictDims{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btPredictive .predictDims label{display:inline-flex;align-items:center;gap:4px;margin:0}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btPredictive .btScroll{overflow-x:auto;max-width:100%;margin:10px 0}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btPredictive .btScroll table{width:100%;font-size:12px;white-space:nowrap}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btPredictive .btScroll th,:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btPredictive .btScroll td{padding:6px;text-align:left}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btPredictive [data-predict-run],:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btPredictive [data-predict-freeze]{width:100%}
 </style>
 <a class=skipLink href="#app">Saltar al contenido</a>
 <header><strong>BET<b>AGS</b>　<em>SCANNER</em></strong><button id=account>Entrar</button></header>
@@ -3301,6 +3312,357 @@ function bindTrainer(root,r,b,range,registry){
 }
 // END BETAGS TRAINER V1
 
+// BEGIN BETAGS PREDICTIVE V1 — observation only, no dispatch or server writes.
+const predictiveVersion=1
+const predictiveOddsCuts=[1.5,1.75,2,2.5,3,4]
+function predictiveConfig(input,pure=false){
+ const dims=Object.keys(trainerDimensions).filter(d=>(!pure||d==='odds')&&Array.isArray(input?.dims)&&input.dims.includes(d))
+ const half=Number(input?.half),horizon=Number(input?.horizon)
+ if(!trainerMarketKeys.includes(input?.market)||![14,30,60].includes(half)||![50,100].includes(horizon)||!dims.length)return null
+ return {market:input.market,dims,half,horizon}
+}
+function predictivePrepare(r,c,asOf){
+ // Odds must be valid even when the rule uses probability or EV: payouts are priced.
+ const p=trainerPrepare(r.series,Number(r.total),{market:c.market,dims:[...new Set(['odds',...c.dims])]},asOf)
+ if(p.error)return p
+ return {...p,rows:p.rows.filter(x=>!x.approximate),approximateExcluded:p.rows.filter(x=>x.approximate).length}
+}
+function predictiveBand(odds){
+ let i=0;while(i<predictiveOddsCuts.length&&odds>=predictiveOddsCuts[i])i++;return i
+}
+function predictiveWeighted(rows,cut,half){
+ const weighted=[]
+ for(const x of rows){
+  if(!(x.at<cut&&x.known<cut))continue
+  const weight=half===Infinity?1:Math.pow(2,-(cut-x.at)/(86400*half))
+  if(weight<=1e-12)continue
+  weighted.push({row:x,w:weight,band:predictiveBand(x.values.odds)})
+ }
+ return weighted
+}
+function predictiveModel(weighted,rule,detail=false){
+ const bands=Array.from({length:predictiveOddsCuts.length+1},()=>({w:0,w2:0,win:0,price:0,breakEven:0}))
+ let total=0,kept=0,w=0,w2=0,actual=0
+ for(const x of weighted){
+  total+=x.w
+  if(!trainerPass(x.row,rule))continue
+  const b=bands[x.band],odds=x.row.values.odds
+  kept++;w+=x.w;w2+=x.w*x.w;actual+=x.row.net
+  b.w+=x.w;b.w2+=x.w*x.w;b.win+=x.w*Number(x.row.net>0);b.price+=x.w*odds;b.breakEven+=x.w/odds
+ }
+ if(!w||!total)return null
+ const effective=w*w/w2,coverage=w/total
+ let mean=0,varMean=0
+ for(const b of bands){
+  if(!b.w)continue
+  const n=b.w*b.w/b.w2,win=b.win/b.w,prior=b.breakEven/b.w,price=b.price/b.w
+  // Fractional effective observations; prior centered on the historical break-even rate.
+  b.a=10*prior+n*win;b.b=10*(1-prior)+n*(1-win)
+  const prob=b.a/(b.a+b.b),share=b.w/w
+  mean+=share*(prob*price-1)
+  varMean+=share*share*price*price*prob*(1-prob)/(b.a+b.b+1)
+ }
+ const uncertainty=Math.sqrt(varMean),lower=mean-1.96*uncertainty
+ return {rule,kept,effective,coverage,mean,uncertainty,score:coverage*lower,expected:coverage*mean,actual:actual/kept,...(detail?{bands}: {})}
+}
+function* predictiveChoose(rows,c,cut,half,phase){
+ const weighted=predictiveWeighted(rows,cut,half)
+ if(weighted.length<60)return null
+ if(half!==Infinity&&cut-Math.max(...weighted.map(x=>x.row.at))>2*half*86400)return null
+ const base=predictiveModel(weighted,[],true)
+ if(!base||base.effective<30)return null
+ const rules=trainerRules(c.dims)
+ let best=null
+ for(let i=0;i<rules.length;i++){
+  const model=predictiveModel(weighted,rules[i])
+  // A candidate may be negative in the full history. Do not select solely on cumulative Profit.
+  if(model&&model.kept>=30&&weighted.length-model.kept>=10&&model.effective>=30&&model.mean>0&&model.expected>base.expected&&model.score>base.score&&
+     (!best||model.score>best.score+1e-10||Math.abs(model.score-best.score)<=1e-10&&model.rule.length<best.rule.length))best=model
+  if(i%12===11)yield {phase,done:i+1,total:rules.length}
+ }
+ const selected=best?predictiveModel(weighted,best.rule,true):base
+ return {base,selected,proposed:!!best,weighted,n:weighted.length}
+}
+function predictiveActual(rows,rule){
+ const m=trainerMetric(rows,rule,true)
+ return {all:m.all,n:m.n,base:m.base,net:m.net,delta:m.delta,yield:m.yield,baseYield:m.baseYield}
+}
+function predictiveChange(rows){
+ if(rows.length<100)return null
+ const old=rows.slice(-100,-50),recent=rows.slice(-50)
+ const stats=a=>{
+  const n=a.length,mean=a.reduce((s,x)=>s+x.net,0)/n
+  const variance=a.reduce((s,x)=>s+(x.net-mean)**2,0)/(n-1)
+  return {mean,se:variance/n}
+ }
+ const prior=stats(old),last=stats(recent),diff=last.mean-prior.mean,margin=1.96*Math.sqrt(prior.se+last.se)
+ return {old:prior.mean,recent:last.mean,diff,margin,state:diff>margin&&diff>0?'mejora':diff<-margin&&diff<0?'deterioro':'sin cambio claro'}
+}
+function predictiveRng(seed){
+ let state=seed>>>0||1
+ return ()=>{state^=state<<13;state^=state>>>17;state^=state<<5;return ((state>>>0)+.5)/4294967296}
+}
+function predictiveNormal(rand){
+ return Math.sqrt(-2*Math.log(rand()))*Math.cos(2*Math.PI*rand())
+}
+function predictiveGamma(shape,rand){
+ if(shape<1)return predictiveGamma(shape+1,rand)*Math.pow(rand(),1/shape)
+ const d=shape-1/3,c=1/Math.sqrt(9*d)
+ for(let i=0;i<10000;i++){
+  const z=predictiveNormal(rand),v0=1+c*z
+  if(v0<=0)continue
+  const v=v0*v0*v0,u=rand()
+  if(u<1-.0331*z**4||Math.log(u)<.5*z*z+d*(1-v+Math.log(v)))return d*v
+ }
+ throw Error('No se completó el muestreo')
+}
+function* predictiveSim(choice,model,horizon,seed,phase){
+ const rand=predictiveRng(seed),weights=choice.weighted
+ let sum=0
+ const cdf=weights.map(x=>(sum+=x.w))
+ const profits=[],yields=[]
+ let positive=0,picks=0
+ const trials=1500
+ for(let t=0;t<trials;t++){
+  const p=model.bands.map(b=>{
+   if(!b.w)return 0
+   const a=predictiveGamma(b.a,rand),z=predictiveGamma(b.b,rand)
+   return a/(a+z)
+  })
+  let profit=0,n=0
+  for(let i=0;i<horizon;i++){
+   const u=rand()*sum
+   let lo=0,hi=cdf.length-1
+   while(lo<hi){const mid=(lo+hi)>>1;if(cdf[mid]<u)lo=mid+1;else hi=mid}
+   const x=weights[lo]
+   if(!trainerPass(x.row,model.rule))continue
+   n++;profit+=rand()<p[x.band]?x.row.values.odds-1:-1
+  }
+  profits.push(profit);if(n)yields.push(100*profit/n)
+  positive+=Number(profit>0);picks+=n
+  if(t%100===99)yield {phase,done:t+1,total:trials}
+ }
+ const quantile=(a,p)=>a.length?a[Math.floor((a.length-1)*p)]:null
+ profits.sort((a,b)=>a-b);yields.sort((a,b)=>a-b)
+ return {horizon,trials,meanN:picks/trials,positive:positive/trials,profit:[.05,.5,.95].map(p=>quantile(profits,p)),yield:[.05,.5,.95].map(p=>quantile(yields,p))}
+}
+function predictiveWindows(rows,horizon){
+ // Use predetermined recent disjoint blocks, never select dates by outcomes.
+ const groups=[]
+ for(const x of rows){
+  const last=groups[groups.length-1]
+  if(last?.[0].at===x.at)last.push(x);else groups.push([x])
+ }
+ const blocks=[]
+ let end=groups.length
+ for(let k=0;k<3;k++){
+  let start=end,n=0
+  while(start>0&&n<horizon){start--;n+=groups[start].length}
+  if(n<horizon||start===0)break
+  const prior=groups.slice(0,start).flat()
+  if(prior.length<120)break
+  blocks.unshift({cut:groups[start][0].at,prior,check:groups.slice(start,end).flat()})
+  end=start
+ }
+ return blocks
+}
+function* predictiveRun(report,input,asOf,pure=false){
+ const config=predictiveConfig(input,pure)
+ if(!config)return {status:'invalid',message:'Revisa la selección y las variables.'}
+ const prep=predictivePrepare(report,config,asOf)
+ if(prep.error)return {status:'invalid',message:prep.error,config}
+ const rows=prep.rows
+ const result={config,asOf,latest:rows.length?Math.max(...rows.map(x=>x.known)):null,counts:prep.counts,approximateExcluded:prep.approximateExcluded,n:rows.length,windows:[]}
+ if(rows.length<120)return {...result,status:'insufficient',message:'Se necesitan al menos 120 partidos confirmados y compatibles de la selección.'}
+ const choice=yield* predictiveChoose(rows,config,asOf,config.half,'Pronóstico adaptativo')
+ if(!choice)return {...result,status:'insufficient',message:'Muestra efectiva insuficiente o historial demasiado antiguo para el horizonte elegido.'}
+ const fixed=yield* predictiveChoose(rows,config,asOf,Infinity,'Referencia sin ponderación')
+ const summary=m=>({rule:m.rule,kept:m.kept,effective:m.effective,coverage:m.coverage,mean:m.mean,expected:m.expected,uncertainty:m.uncertainty,actual:m.actual})
+ result.base=summary(choice.base);result.selected=summary(choice.selected);result.proposed=choice.proposed
+ result.fixed=fixed?summary(fixed.selected):null
+ result.change=predictiveChange(rows.filter(x=>trainerPass(x,choice.selected.rule)))
+ result.baseSim=yield* predictiveSim(choice,choice.base,config.horizon,198711,'Simulación base')
+ result.sim=choice.proposed?yield* predictiveSim(choice,choice.selected,config.horizon,198712,'Simulación candidata'):result.baseSim
+ for(const [i,block] of predictiveWindows(rows,config.horizon).entries()){
+  // Outcome labels from the check block NEVER enter either selection. Late labels from prior blocks are excluded.
+  const live=yield* predictiveChoose(block.prior,config,block.cut,config.half,'Walk Forward '+(i+1)+' adaptativo')
+  const staticChoice=yield* predictiveChoose(block.prior,config,block.cut,Infinity,'Walk Forward '+(i+1)+' estático')
+  if(!live||!staticChoice){
+   result.windows.push({cut:block.cut,n:block.check.length,available:false});continue
+  }
+  result.windows.push({cut:block.cut,n:block.check.length,available:true,fit:live.n,
+   proposed:live.proposed,rule:live.selected.rule,staticRule:staticChoice.selected.rule,
+   forecast:live.selected.expected,staticForecast:staticChoice.selected.expected,
+   observed:predictiveActual(block.check,live.selected.rule),staticObserved:predictiveActual(block.check,staticChoice.selected.rule)})
+ }
+ return {...result,status:'ok',message:choice.proposed?'Candidata en observación; requiere datos nuevos.':'No hay una restricción con mejor estimación que la estrategia base.'}
+}
+function predictiveForecastHTML(x,r){
+ const pct=v=>v==null?'—':fmt(100*v)+'%',unit=esc(r.unit),stake=Number(r.stake)
+ let html='<h4>'+esc(x.status==='ok'?'Pronóstico experimental':'Sin pronóstico disponible')+'</h4><p>'+esc(x.message)+'</p>'
+ if(x.counts)html+='<small>'+x.n+' partidos utilizables · '+x.counts.invalid+' inválidos · '+x.counts.duplicates+' duplicados · '+x.counts.missing+' sin variables · '+x.counts.unconfirmed+' sin confirmación · '+x.approximateExcluded+' con confirmación aproximada excluidos.</small>'
+ if(x.status!=='ok')return html
+ const modelRow=(name,m,sim)=>[name,m.kept,fmt(m.effective),pct(m.actual),pct(m.mean),pct(m.expected),sim?pct(sim.positive):'—',sim?sim.profit.map(v=>signed(v*stake)).join(' / '):'—']
+ html+='<h4>'+(x.proposed?'Regla emergente candidata':'Reglas originales')+'</h4><p><b>'+esc(x.selected.rule.length?trainerRuleText(x.selected.rule):'Sin restricción adicional')+'</b></p><small>Pronóstico de '+esc(date(x.asOf*1000))+' · última confirmación utilizable '+esc(date(x.latest*1000))+'.</small>'+
+ btTable(['Estrategia','Historial','Muestra efectiva','Yield histórico','Yield estimado','Retorno / oportunidad','P(Profit > 0)','Profit P5 / P50 / P95 ('+unit+')'],[modelRow('Original',x.base,x.baseSim),modelRow('Adaptativa',x.selected,x.sim),...(x.fixed?[modelRow('Sin ponderación',x.fixed,null)]:[])])+
+ '<small>Simula '+x.sim.trials+' escenarios de '+x.config.horizon+' oportunidades originales, no '+x.config.horizon+' selecciones aceptadas. Candidata: '+fmt(x.sim.meanN)+' aceptadas en promedio. Cuotas remuestreadas del historial; rango predictivo condicionado al supuesto del modelo, no garantía. Las estimaciones no son resultados reales.</small>'
+ if(x.change)html+='<h4>Monitor de cambio</h4><p>'+esc(x.change.state)+' · Yield anterior '+pct(x.change.old)+' → reciente '+pct(x.change.recent)+'</p><small>50 señales aceptadas recientes frente a las 50 anteriores; comparación exploratoria de medias, sensible a dependencia y selección.</small>'
+ else html+='<p><small>Monitor de cambio: muestra insuficiente (requiere 100 partidos aceptados).</small></p>'
+ const windows=x.windows.filter(w=>w.available)
+ html+='<h4>Walk Forward retrospectivo</h4>'
+ if(!windows.length)html+='<small>No hay bloques completos con historial suficiente. No se acredita ventaja predictiva.</small>'
+ else{
+  const total=windows.reduce((s,w)=>({n:s.n+w.n,base:s.base+w.observed.base,adaptive:s.adaptive+w.observed.net,static:s.static+w.staticObserved.net,adaptiveError:s.adaptiveError+Math.abs(w.forecast*w.n-w.observed.net),staticError:s.staticError+Math.abs(w.staticForecast*w.n-w.staticObserved.net)}),{n:0,base:0,adaptive:0,static:0,adaptiveError:0,staticError:0})
+  html+=btTable(['Inicio del bloque','Partidos','Profit base','Profit adaptativo','Profit sin ponderar'],[
+   ...windows.map(w=>[esc(date(w.cut*1000)),w.n,...[w.observed.base,w.observed.net,w.staticObserved.net].map(v=>signed(v*stake))]),
+   ['<b>Total</b>',total.n,...[total.base,total.adaptive,total.static].map(v=>signed(v*stake))]
+  ])+'<p><small>Error absoluto ponderado del retorno por oportunidad: adaptativo '+fmt(100*total.adaptiveError/total.n)+' pp · sin ponderar '+fmt(100*total.staticError/total.n)+' pp.</small></p><small>'+windows.length+' de '+x.windows.length+' bloques utilizables, sin solapamiento. En cada corte se elige de nuevo con resultados ya confirmados, y se evalúa una sola regla posterior (o base si no hay candidata). Referencia estática: mismo procedimiento sin ponderación temporal, no el Trainer V1 exacto.</small>'
+ }
+ return html+'<p><small>Solo alertas compatibles con las reglas originales del Backtesting, no Telegram real. No podemos reconstruir oportunidades descartadas por el bot ni afirmar rentabilidad futura.</small></p>'
+}
+function predictiveDateAdd(day,n){
+ const d=new Date(day+'T12:00:00Z')
+ if(!Number.isFinite(d.getTime()))return null
+ d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)
+}
+function predictiveKey(b){
+ return typeof b?.id==='string'&&/^[a-zA-Z0-9-]{1,80}$/.test(b.id)?'betags.predictive.v1.'+b.id:null
+}
+function predictiveRecordValid(x){
+ if(!x||x.version!==predictiveVersion||!trainerMarketKeys.includes(x.market)||typeof x.signature!=='string'||!x.signature||x.signature.length>128||
+    typeof x.model!=='string'||!Number.isFinite(x.issuedAt)||x.issuedAt<=0||!Number.isFinite(x.asOf)||x.asOf<=0||x.issuedAt<x.asOf||!Array.isArray(x.rule)||
+    !/^\d{4}-\d{2}-\d{2}$/.test(x.start)||predictiveDateAdd(date(x.issuedAt*1000),1)!==x.start||predictiveDateAdd(x.start,13)!==x.end||
+    !x.config||!predictiveConfig(x.config)||x.config.market!==x.market||JSON.stringify(predictiveConfig(x.config).dims)!==JSON.stringify(x.config.dims)||
+    !Number.isFinite(x.stake)||x.stake<=0||typeof x.unit!=='string'||x.unit.length>20||
+    !Number.isFinite(x.forecast?.yield)||!Number.isFinite(x.forecast?.expected)||!Number.isFinite(x.forecast?.baseExpected)||!Array.isArray(x.forecast?.profit)||x.forecast.profit.length!==3||!x.forecast.profit.every(Number.isFinite)||!Number.isFinite(x.forecast?.positive)||x.forecast.positive<0||x.forecast.positive>1||
+    x.forecast.horizon!==x.config.horizon||
+    ![null,''].includes(x.house)&&typeof x.house!=='string')return false
+ if(x.closedAt!==undefined&&(!Number.isFinite(x.closedAt)||x.closedAt<x.issuedAt||x.evaluation))return false
+ if(x.evaluation){
+  const e=x.evaluation
+  if(!['evaluatedAt','all','n','net','base','yield','baseYield','excludedBefore','missing','approximateExcluded'].every(k=>Number.isFinite(e[k]))||
+      e.evaluatedAt<x.issuedAt||!Number.isInteger(e.all)||!Number.isInteger(e.n)||e.n<30||e.n>e.all)return false
+ }
+ return !x.rule.length||trainerRules(x.config.dims).some(v=>JSON.stringify(v)===JSON.stringify(x.rule))
+}
+function predictiveRead(storage,b){
+ const key=predictiveKey(b)
+ if(!key)throw Error('No se pudo identificar el bot.')
+ const raw=storage.getItem(key)
+ if(raw===null)return []
+ const records=JSON.parse(raw)
+ if(!Array.isArray(records)||records.length>12||!records.every(predictiveRecordValid))throw Error('Registro local incompatible. No se ha cambiado.')
+ return records
+}
+function predictiveWrite(storage,b,records){
+ const key=predictiveKey(b)
+ if(!key||records.length>12||!records.every(predictiveRecordValid))throw Error('Registro local incompatible o lleno.')
+ storage.setItem(key,JSON.stringify(records))
+ // Confirm storage succeeded; no server write or secret data.
+ if(storage.getItem(key)!==JSON.stringify(records))throw Error('No se pudo verificar el registro local.')
+}
+function predictiveFreeze(result,r,b,now,storage){
+ if(result.status!=='ok'||!trainerAvailable(r,b)||!r.league_scope?.signature||r.model!==b.model||(r.house||null)!==(b.bookmaker||null))throw Error('Informe no compatible para registrar.')
+ if(!Number.isFinite(now)||now<result.asOf||now-result.asOf>3600)throw Error('El pronóstico debe haberse generado durante la última hora. Vuelve a abrir el Backtesting.')
+ const records=predictiveRead(storage,b)
+ if(records.some(x=>x.market===result.config.market&&!x.evaluation&&x.closedAt===undefined))throw Error('Ya existe un pronóstico abierto para esta selección.')
+ const start=predictiveDateAdd(date(now*1000),1)
+ const rec={version:predictiveVersion,market:result.config.market,signature:r.league_scope.signature,model:r.model,house:r.house||null,
+  issuedAt:now,asOf:result.asOf,start,end:predictiveDateAdd(start,13),config:result.config,rule:result.selected.rule,
+  stake:Number(r.stake),unit:String(r.unit),forecast:{yield:result.selected.mean,expected:result.selected.expected,baseExpected:result.base.expected,profit:result.sim.profit,positive:result.sim.positive,horizon:result.config.horizon}}
+ predictiveWrite(storage,b,[...records,rec]);return rec
+}
+function predictiveEvaluate(record,r,b,range,now){
+ if(!trainerAvailable(r,b)||!predictiveRecordValid(record)||record.evaluation||record.closedAt!==undefined)return {error:'Registro no disponible para evaluación.'}
+ if(record.signature!==r.league_scope?.signature||record.model!==r.model||record.model!==b.model||(record.house||null)!==(r.house||null)||(r.house||null)!==(b.bookmaker||null)||record.stake!==Number(r.stake)||record.unit!==String(r.unit)||(range.house||null)!==(r.house||null))return {error:'Cambió la firma del bot, modelo o casa. No se compara esta muestra.'}
+ if(range.first_day!==record.start||range.last_day!==record.end)return {error:'Ejecuta Backtesting exactamente del '+record.start+' al '+record.end+'.'}
+ if(date(now*1000)<predictiveDateAdd(record.end,3))return {error:'Espera hasta '+predictiveDateAdd(record.end,3)+' para permitir confirmaciones tardías.'}
+ const prep=predictivePrepare(r,record.config,now)
+ if(prep.error)return {error:prep.error}
+ const rows=prep.rows.filter(x=>x.at>record.issuedAt&&date(x.kick*1000)>=record.start&&date(x.kick*1000)<=record.end)
+ const m=predictiveActual(rows,record.rule)
+ if(m.n<30||m.all<30||prep.counts.duplicates||prep.counts.invalid||prep.counts.unconfirmed)return {error:'Muestra insuficiente o confirmación/integridad incompleta; no se cierra el registro.'}
+ return {evaluatedAt:now,all:m.all,n:m.n,net:m.net,base:m.base,yield:m.yield,baseYield:m.baseYield,excludedBefore:prep.rows.length-rows.length,missing:prep.counts.missing,approximateExcluded:prep.approximateExcluded}
+}
+function bindPredictive(root,r,b,range,registry){
+ if(!root||!trainerAvailable(r,b)){if(root)root.textContent='';return}
+ root.innerHTML='<h3>BETAGS Predictive</h3><p>Laboratorio de anticipación · Proyección experimental y comprobación temporal. No modifica el bot ni sus alertas.</p>'
+ if(r.model!==b.model||(r.house||null)!==(b.bookmaker||null)||(range.house||null)!==(r.house||null)||!Array.isArray(r.series)||r.series.length!==Number(r.total)||!Number.isFinite(Number(r.stake))||Number(r.stake)<=0){
+  root.innerHTML+='<small>Usa un informe completo del mismo modelo, casa y stake del bot.</small>';return
+ }
+ const available=trainerMarketKeys.filter(k=>b.markets?.includes(k)||r.series.some(x=>Array.isArray(x)&&x[2]===k)),pure=r.model===pureFrequency
+ const names={odds:'Cuota',prob:'Probabilidad',ev:'EV'}
+ root.innerHTML+='<details class="btPanel"><summary>Pronosticar y observar</summary>'+
+ '<label>Selección<select data-predict-market>'+available.map(k=>'<option value="'+k+'">'+esc(labels[k]||k)+'</option>').join('')+'</select></label>'+
+ '<div class="predictGrid"><label>Memoria reciente<select data-predict-half><option value="14">14 días</option><option selected value="30">30 días</option><option value="60">60 días</option></select></label><label>Horizonte<select data-predict-horizon><option value="50">50 oportunidades</option><option selected value="100">100 oportunidades</option></select></label></div>'+
+ '<div class="predictDims">'+Object.keys(names).filter(d=>!pure||d==='odds').map(d=>'<label><input type="checkbox" checked data-predict-dim="'+d+'"> '+names[d]+'</label>').join('')+'</div>'+
+ '<button type="button" class="on" data-predict-run>Generar pronóstico</button><div data-predict-result role="status" aria-live="polite"></div><p><button type="button" data-predict-freeze disabled>Registrar pronóstico local</button></p><small>Congela la regla para una ventana futura de 14 días. El registro usa el reloj y almacenamiento de este navegador, no es un registro certificado del servidor.</small>'+
+ '<div data-predict-journal></div><div data-predict-note role="status"></div></details>'
+ const market=root.querySelector('[data-predict-market]'),half=root.querySelector('[data-predict-half]'),horizon=root.querySelector('[data-predict-horizon]'),dims=[...root.querySelectorAll('[data-predict-dim]')],run=root.querySelector('[data-predict-run]'),out=root.querySelector('[data-predict-result]'),freeze=root.querySelector('[data-predict-freeze]'),journal=root.querySelector('[data-predict-journal]'),note=root.querySelector('[data-predict-note]')
+ let busy=false
+ const cfg=()=>predictiveConfig({market:market.value,half:half.value,horizon:horizon.value,dims:dims.filter(x=>x.checked).map(x=>x.dataset.predictDim)},pure)
+ const key=()=>JSON.stringify([range.first_day,range.last_day,range.house||null,r.model,r.league_scope?.signature||null,r.league_snapshot||null,cfg()])
+ let result=null
+ function records(){
+  journal.innerHTML=''
+  try{
+   const a=predictiveRead(localStorage,b).filter(x=>x.market===market.value)
+   if(!a.length){journal.innerHTML='<p><small>Sin pronósticos locales para esta selección.</small></p>';return}
+   journal.innerHTML='<h4>Observación prospectiva local</h4>'+a.slice().reverse().map((x,i)=>{
+    const m=x.evaluation,rule=x.rule.length?trainerRuleText(x.rule):'Base'
+    return '<section><p><b>'+esc(x.start)+' — '+esc(x.end)+'</b> · '+(m?'Evaluado':x.closedAt!==undefined?'Cerrado sin evaluación':'Pendiente')+'</p><small>'+esc(rule)+' · Yield proyectado '+fmt(100*x.forecast.yield)+'% · P(Profit > 0) '+fmt(100*x.forecast.positive)+'% (horizonte '+x.forecast.horizon+').</small>'+
+    (m?'<p>Realizado simulado: '+Number(m.n)+' de '+Number(m.all)+' partidos · Yield '+fmt(m.yield)+'% · Profit '+signed(m.net*x.stake)+' '+esc(x.unit)+' · Original '+signed(m.base*x.stake)+' '+esc(x.unit)+'</p><small>Error del retorno por oportunidad '+fmt(100*Math.abs(m.net/m.all-x.forecast.expected))+' pp · Original '+fmt(100*Math.abs(m.base/m.all-x.forecast.baseExpected))+' pp · '+m.missing+' sin variables · '+m.approximateExcluded+' confirmaciones aproximadas excluidas · El horizonte de volumen puede diferir.</small>':x.closedAt!==undefined?'<small>Sin conclusión prospectiva.</small>':'<p><button type="button" data-predict-evaluate="'+i+'">Evaluar con este Backtesting</button> <button type="button" data-predict-close="'+i+'">Cerrar sin evaluación</button></p>')+'</section>'
+   }).join('')
+   for(const button of journal.querySelectorAll('[data-predict-close]'))button.onclick=()=>{
+    if(!confirm('¿Cerrar este pronóstico local sin evaluar? Se conservará el registro original.'))return
+    try{
+     const full=predictiveRead(localStorage,b),view=full.filter(x=>x.market===market.value).reverse(),record=view[Number(button.dataset.predictClose)]
+     if(!record||record.evaluation||record.closedAt!==undefined)return
+     predictiveWrite(localStorage,b,full.map(x=>x===record?{...x,closedAt:Date.now()/1000}:x));note.textContent='Registro cerrado sin conclusión.';records()
+    }catch(e){note.textContent=e.message||'No se pudo cerrar.'}
+   }
+   for(const button of journal.querySelectorAll('[data-predict-evaluate]'))button.onclick=()=>{
+    try{
+     const full=predictiveRead(localStorage,b),view=full.filter(x=>x.market===market.value).reverse(),record=view[Number(button.dataset.predictEvaluate)]
+     const evaluation=predictiveEvaluate(record,r,b,range,Date.now()/1000)
+     if(evaluation.error){note.textContent=evaluation.error;return}
+     predictiveWrite(localStorage,b,full.map(x=>x===record?{...x,evaluation}:x));note.textContent='Evaluación local guardada. No se cambió el bot.';records()
+    }catch(e){note.textContent=e.message||'No se pudo evaluar el registro local.'}
+   }
+  }catch(e){journal.textContent=e.message||'Almacenamiento local no disponible.'}
+ }
+ function draw(){
+  const saved=registry.get(key());result=saved||null
+  for(const el of [market,half,horizon,...dims])el.disabled=busy
+  run.disabled=busy||!cfg()||!!saved
+  freeze.disabled=busy||result?.status!=='ok'||!r.league_scope?.signature
+  if(!busy){out.innerHTML=result?predictiveForecastHTML(result,r):'';records()}
+ }
+ for(const el of [market,half,horizon,...dims])el.oninput=()=>{note.textContent='';draw()}
+ run.onclick=()=>{
+  const c=cfg(),id=key()
+  if(busy||!c||registry.has(id))return
+  busy=true;draw();out.textContent='Preparando datos confirmados…'
+  const engine=predictiveRun(r,c,Date.now()/1000,pure)
+  const tick=()=>{
+   if(!root.isConnected)return
+   try{
+    const next=engine.next()
+    if(!next.done){out.textContent=next.value.phase+' · '+next.value.done+' / '+next.value.total;setTimeout(tick,0);return}
+    registry.set(id,next.value);busy=false;draw()
+   }catch{busy=false;draw();out.textContent='No se pudo completar el pronóstico. No se cambió el bot.'}
+  }
+  setTimeout(tick,0)
+ }
+ freeze.onclick=()=>{
+  if(busy||!result)return
+  try{const x=predictiveFreeze(result,r,b,Date.now()/1000,localStorage);note.textContent='Pronóstico local congelado para '+x.start+' — '+x.end+'.';records()}
+  catch(e){note.textContent=e.message||'No se pudo guardar.'}
+ }
+ draw()
+}
+// END BETAGS PREDICTIVE V1
+
 function backtestPanel(b){
 const today=date(Date.now()),initial=date(Date.now()-29*86400000)
 $('detail').innerHTML='<section><em>BACKTESTING</em><p>Prueba las reglas actuales del bot con los partidos finalizados de las ligas elegidas, incluso si se jugaron antes de crearlo.</p><small>'+methodName(b)+' · '+timing(b)+' · Stake '+fmt(b.stake)+' '+esc(b.stake_unit)+'</small><form id=btForm><label>Casa de apuestas<select name=house id=btHouse><option value="">Mejor cuota disponible</option></select></label><small id=houseNote>Se usará la casa configurada en tu bot. Puedes seleccionar otra para comparar.</small><div class=btDates><label>Desde<input type=date name=first_day required max="'+today+'" value="'+initial+'"></label><label>Hasta<input type=date name=last_day required max="'+today+'" value="'+today+'"></label></div><label style="margin:16px 0 4px;color:#efc671"><input type=checkbox id=btSearch '+(b.canYield?'':'disabled')+'> '+(b.canYield?'':'🔒 ')+'Filtro rentable premium</label><small>Prueba hasta 4,100 combinaciones de muestra y yield por liga. Solo simulación, sin cambios en el bot.</small><button class=on>Ejecutar backtesting</button></form><p><small>Fechas de inicio del partido en Aguascalientes. Se cuenta la primera señal válida por partido y selección. No envía alertas ni modifica el historial.</small></p><div id=btScopeState></div><div id=btEvFilterState></div><div id=btBandsControl></div></section><div id=btReport aria-live=polite></div>'
@@ -3342,7 +3704,7 @@ function drawScope(){
 }
 request('rest/v1/rpc/sc_bt_league_scope',{target:b.id,operation:'get'}).then(s=>{if(scopeState.isConnected&&(!scopeStatus||Number(s.revision)>Number(scopeStatus.revision))){scopeStatus=s;drawScope()}}).catch(()=>{if(scopeState.isConnected&&b.access?.league_profit&&b.access?.league_mutes)scopeState.textContent='No se pudo consultar la selección de ligas.'})
 const settings={period:'day',n:b.mute_sample??50,y:b.mute_yield??3,wait:b.mute_wait??true}
-const trainerRegistry=new Map()
+const trainerRegistry=new Map(),predictiveRegistry=new Map()
 async function run(page,range){
 setBandSeed(null,null)
 evBacktest=null
@@ -3360,8 +3722,9 @@ evBacktest=filterBacktestRange(b,result,range,'ev')
 drawEvFilter()
 const search=$('btSearch').checked&&result.allow_yield&&result.total>0
 if(result.league_scope){scopeStatus=result.league_scope;drawScope()}
-out.innerHTML=(b.canCopilot?'<section id=btCopilotSeed></section>':'')+(b.canEvFilter&&b.model!==pureFrequency?'<section id=btEvSeed></section><section id=btProbSeed></section>':'')+(b.canEvFilter?'<section id=btOddsSeed></section>':'')+(result.league_scope?.permitted?'<section id=btLeagueScope></section>':'')+(search?'<section id="btSearchReport" role="status">Iniciando búsqueda…</section>':'')+(trainerAvailable(result,b)?'<section id=btTrainer></section>':'')+backtestResults(result,page)
+out.innerHTML=(b.canCopilot?'<section id=btCopilotSeed></section>':'')+(b.canEvFilter&&b.model!==pureFrequency?'<section id=btEvSeed></section><section id=btProbSeed></section>':'')+(b.canEvFilter?'<section id=btOddsSeed></section>':'')+(result.league_scope?.permitted?'<section id=btLeagueScope></section>':'')+(search?'<section id="btSearchReport" role="status">Iniciando búsqueda…</section>':'')+(trainerAvailable(result,b)?'<section id=btTrainer></section>':'')+(trainerAvailable(result,b)?'<section id=btPredictive></section>':'')+backtestResults(result,page)
 if($('btTrainer')){try{bindTrainer($('btTrainer'),result,b,range,trainerRegistry)}catch{ $('btTrainer').textContent='El entrenador no está disponible para este informe.' }}
+if($('btPredictive')){try{bindPredictive($('btPredictive'),result,b,range,predictiveRegistry)}catch{ $('btPredictive').textContent='El laboratorio predictivo no está disponible para este informe.' }}
 if(b.canCopilot)copilotSeedBacktestAction($('btCopilotSeed'),b,result,range,updateCopilotSeed)
 if(b.canEvFilter&&b.model!==pureFrequency)renderEvFilterBacktestAction($('btEvSeed'),b,result,range,()=>evFilterStatus,s=>{evFilterStatus=s;drawEvFilter()})
 if(b.canEvFilter&&b.model!==pureFrequency)setBandSeed.renderAction($('btProbSeed'),'prob',result,range)
