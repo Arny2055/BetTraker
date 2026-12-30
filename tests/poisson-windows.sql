@@ -532,14 +532,31 @@ begin
   assert wf.cmp_probs is not null and wf.cmp_nu is not null, 'Expected cmp probs';
   assert wf.consensus_probs is not null, 'Expected consensus probs';
 
-  -- Invalidate one result after fitting, independently for either venue.
+  -- Team 2 has an extra away game against team 7, without a bt_results row.
+  -- First hide the oldest outing outside the fitted five, then invalidate one
+  -- inside the window. Roll each venue back before testing the other side.
   for side_idx in 1..2 loop
     begin
-      update scanner.bt_results set known_at = now() + interval '1 hour'
-      where fid = (select id from scanner.window_training_games(10, now())
-                   where (side_idx = 1 and h = 1 and a <> 2)
-                      or (side_idx = 2 and a = 2 and h <> 1)
-                   order by kick desc, id desc limit 1);
+      assert (select count(*) from scanner.window_training_games(10, now()) where h = 1) = 5;
+      assert (select count(*) from scanner.window_training_games(10, now()) where a = 2) = 6;
+      if side_idx = 2 then
+        update scanner.bt_results set known_at = now() + interval '1 hour'
+        where fid = (select id from scanner.window_training_games(10, now())
+                     where a = 2 order by kick, id limit 1);
+        assert found, 'Missing confirmation for oldest away game';
+        assert (select count(*) from scanner.window_training_games(10, now()) where a = 2) = 5;
+        select * into strict wf_short from scanner.poisson_window_fixture(10, 2026, 1, 2, now() + interval '6 hours', 5, now());
+        assert wf_short.away_n = 5 and wf_short.maher_probs is not null and wf_short.consensus_probs is not null,
+          'A complete window must remain usable';
+      end if;
+
+      insert into scanner.bt_results(fid, kick, hg, ag, known_at)
+      select id, kick, hg, ag, now() + interval '1 hour' from scanner.window_training_games(10, now())
+      where (side_idx = 1 and h = 1 and a <> 2)
+         or (side_idx = 2 and a = 2 and h = 7)
+      order by kick desc, id desc limit 1
+      on conflict (fid) do update set known_at = excluded.known_at;
+      assert found, 'Expected one late confirmation';
       select * into strict wf_short from scanner.poisson_window_fixture(10, 2026, 1, 2, now() + interval '6 hours', 5, now());
       assert wf_short.home_n = 5 - (side_idx = 1)::int and wf_short.away_n = 5 - (side_idx = 2)::int;
       assert wf_short.geo_probs is null and wf_short.force_probs is null
