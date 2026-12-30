@@ -33,5 +33,11 @@ try:
     assert suite.count('__EV_MODEL_PROFIT_ACK__')==2 and suite.count('__EV_MODEL_PROFIT_ACK_ROLLBACK__')==1
     run(test_dsn,suite.replace('__EV_MODEL_PROFIT__',inside_transaction(proposal)).replace('__EV_MODEL_PROFIT_ROLLBACK__',inside_transaction(rollback)).replace('__EV_MODEL_PROFIT_ACK__',inside_transaction(ack)).replace('__EV_MODEL_PROFIT_ACK_ROLLBACK__',inside_transaction(ack_rollback)))
     print('PASS: EV Profit aggregated by recorded model, real matching delivery and positive Telegram acknowledgement, active account bots and markets, ACL, rollback.')
+    combination_suite=(root/'tests/filter-combination-profit.sql').read_text()
+    combination=(root/'docs/proposals/filter-combination-profit.sql').read_text()
+    combination_rollback=(root/'docs/proposals/filter-combination-profit-rollback.sql').read_text()
+    assert combination_suite.count('__FILTER_COMBINATION_PROFIT__')==1 and combination_suite.count('__FILTER_COMBINATION_PROFIT_ROLLBACK__')==1
+    run(test_dsn,combination_suite.replace('__FILTER_COMBINATION_PROFIT__',inside_transaction(combination)).replace('__FILTER_COMBINATION_PROFIT_ROLLBACK__',inside_transaction(combination_rollback)))
+    print('PASS: recorded filter combinations, matched deliveries, classification coverage, deduplication, permissions and rollback.')
 finally:
     run(dsn,'drop database '+db+' with (force);')
