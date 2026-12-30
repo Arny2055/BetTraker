@@ -100,6 +100,7 @@ __BAND_KEY__
 __BAND_GATE__
 __BAND_PREVIEW__
 __EV_TODAY__
+__BAND_TODAY__
 insert into public.sc_bots
 select ('10000000-0000-0000-0000-0000000000'||suffix)::uuid,owner,
  case when suffix='05' then now() end,suffix<>'04',
@@ -174,8 +175,61 @@ insert into scanner.test_band_ok values ('10000000-0000-0000-0000-000000000001',
 set role authenticated;
 do $$ begin
  assert jsonb_array_length(public.sc_ev_possibles_today()->'rows')=1,'Both profitable ranges must pass aggregate';
+ assert jsonb_array_length(public.sc_band_possibles_today('prob')->'rows')=1;
+ assert jsonb_array_length(public.sc_band_possibles_today('odds')->'rows')=1;
 end $$;
 reset role;
+-- The two new endpoints must select the enabled dimension, not the EV flag.
+insert into scanner.band_config
+select id,dim,case when suffix='03' then dim='prob' when suffix='07' then dim='odds'
+ when suffix='09' then false else true end
+from (select id,right(id::text,2) suffix from public.sc_bots) b cross join unnest(array['prob','odds']) dim
+where suffix<>'01';
+set role authenticated;
+do $$ declare p jsonb;
+begin
+ p:=public.sc_band_possibles_today('prob');
+ assert p->'bot'->>'id'='10000000-0000-0000-0000-000000000001';
+ assert p->>'next'=p->'bot'->>'id' and p->'rows'->0->>'fid'='1';
+ p:=public.sc_band_possibles_today('prob',(p->>'next')::uuid);
+ assert p->'bot'->>'id'='10000000-0000-0000-0000-000000000003' and p->>'next' is null;
+ p:=public.sc_band_possibles_today('odds');
+ assert p->'bot'->>'id'='10000000-0000-0000-0000-000000000001';
+ p:=public.sc_band_possibles_today('odds',(p->>'next')::uuid);
+ assert p->'bot'->>'id'='10000000-0000-0000-0000-000000000007';
+ p:=public.sc_band_possibles_today('odds',(p->>'next')::uuid);
+ assert p->'bot'->>'id'='10000000-0000-0000-0000-000000000008' and p->>'next' is null;
+ assert public.sc_band_possibles_today('odds','10000000-0000-0000-0000-000000000099')->>'bot' is null;
+ begin perform public.sc_band_possibles_today('ev'); raise exception 'Invalid dimension accepted';
+ exception when invalid_parameter_value then null; end;
+ begin perform public.sc_band_possibles_today(null); raise exception 'Null dimension accepted';
+ exception when invalid_parameter_value then null; end;
+ perform set_config('test.ev_access','denied',false);
+ begin perform public.sc_band_possibles_today('prob'); raise exception 'Permission bypass';
+ exception when insufficient_privilege then null; end;
+ perform set_config('test.ev_access','allowed',false);
+ perform set_config('test.uid','',false);
+ begin perform public.sc_band_possibles_today('odds'); raise exception 'No-account bypass';
+ exception when insufficient_privilege then null; end;
+ perform set_config('test.uid','20000000-0000-0000-0000-000000000002',false);
+ assert public.sc_band_possibles_today('prob')->'bot'->>'id'='10000000-0000-0000-0000-000000000002';
+ assert public.sc_band_possibles_today('odds')->'bot'->>'id'='10000000-0000-0000-0000-000000000002';
+ perform set_config('test.uid','20000000-0000-0000-0000-000000000001',false);
+end $$;
+reset role;
+do $$ begin
+ assert not has_function_privilege('anon','public.sc_band_possibles_today(text,uuid)','execute');
+ assert has_function_privilege('authenticated','public.sc_band_possibles_today(text,uuid)','execute');
+ assert not has_table_privilege('authenticated','scanner.band_config','select');
+end $$;
+insert into public.sc_picks select '10000000-0000-0000-0000-000000000001',id,'O',kick from public.sc_board where id=1;
+set role authenticated;
+do $$ begin
+ assert public.sc_band_possibles_today('prob')->'rows'='[]'::jsonb;
+ assert public.sc_band_possibles_today('odds')->'rows'='[]'::jsonb;
+end $$;
+reset role;
+delete from public.sc_picks where bot='10000000-0000-0000-0000-000000000001' and fid=1;
 delete from scanner.band_config;
 delete from scanner.test_band_ok;
 __EV_TODAY_ROLLBACK__
@@ -279,6 +333,17 @@ begin
   select array_agg((r->>'fid')::int order by (r->>'fid')::int) into actual
    from jsonb_array_elements(public.sc_bot_possibles(target)->'rows') r;
   assert actual is not distinct from expected,format('mask %s: actual %s expected %s',mask,actual,expected);
+  -- Each list is a view of the same preview, and only exists for its enabled dimension.
+  if (mask&2)>0 then
+   assert public.sc_band_possibles_today('prob')->'rows'=public.sc_bot_possibles(target)->'rows';
+  else
+   assert public.sc_band_possibles_today('prob')->>'bot' is null;
+  end if;
+  if (mask&4)>0 then
+   assert public.sc_band_possibles_today('odds')->'rows'=public.sc_bot_possibles(target)->'rows';
+  else
+   assert public.sc_band_possibles_today('odds')->>'bot' is null;
+  end if;
  end loop;
  -- Deliberately denied entitlement fails closed when a new dimension is enabled.
  perform set_config('test.ev_access','denied',false);
@@ -294,9 +359,19 @@ begin
  update public.sc_bots set model='frequency_pure_v1' where id=target;
  update scanner.band_config set enabled=false where bot=target and dim='prob';
  assert jsonb_array_length(public.sc_bot_possibles(target)->'rows')=4;
+ assert jsonb_array_length(public.sc_band_possibles_today('odds')->'rows')=4;
+ assert public.sc_band_possibles_today('odds')->'rows'->0->>'prob' is null;
+ assert public.sc_band_possibles_today('odds')->'rows'->0->>'ev' is null;
  update scanner.band_config set enabled=true where bot=target and dim='prob';
  assert public.sc_bot_possibles(target)->'rows'='[]'::jsonb;
+ assert public.sc_band_possibles_today('prob')->>'bot' is null;
+ assert public.sc_band_possibles_today('odds')->'rows'='[]'::jsonb;
  assert (select count(*) from public.sc_picks)=3;
+end $$;
+__BAND_TODAY_ROLLBACK__
+do $$ begin
+ assert to_regprocedure('public.sc_band_possibles_today(text,uuid)') is null;
+ assert to_regprocedure('public.sc_bot_possibles(uuid)') is not null;
 end $$;
 __BAND_PREVIEW_ROLLBACK__
 do $$ begin

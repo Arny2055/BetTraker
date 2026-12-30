@@ -12,6 +12,11 @@ const css=html.match(/<style>([\s\S]*?)<\/style>/)?.[1];
 const start=html.indexOf('function btMetrics('),end=html.indexOf('function sixReport(',start);
 assert.ok(css&&start>=0&&end>start,'Expected application styles and analytics block');
 const functions=html.slice(start,end)+html.slice(html.indexOf('function filterBacktestRange('),html.indexOf('function backtestPanel('));
+const todayFunctions=html.slice(html.indexOf('let possibleBotFilterPreference='),html.indexOf('// Verified deliveries, not the counterfactual'));
+const todayStart=html.indexOf("app.querySelector('section').insertAdjacentHTML('afterend','<details class=\"league dayGroup\" id=evTodayPanel");
+const todayEnd=html.indexOf("lastToday.insertAdjacentHTML('afterend','<details class=\"league dayGroup\" id=evModelProfitPanel",todayStart);
+assert.ok(todayStart>=0&&todayEnd>todayStart,'Expected today panels');
+const todayFixture=`function renderTodayFixture(){const app=$('app'),session={email:'fixture@example.invalid'},owner=session.email,version=1,v=1,bs=[{id:'demo'}];${html.slice(todayStart,todayEnd)}}`;
 const widths=[320,390,1280];
 const series=Array.from({length:28},(_,i)=>{
  const at=1700000000+i*86400;
@@ -150,9 +155,33 @@ async function browserCheck(width){
  const restricted=document.createElement('div');
  btDimensionAuditPanel(restricted,{...report,premium_report:false});
  require(!restricted.querySelector('input'),'Restricted report rendered controls');
+ // Real today panels, using the original insertion and synthetic read responses only.
+ const todayCalls=[],now=Date.now(),asOf=new Date(now).toISOString(),kick=new Date(now+Math.floor((evTodayDayEnd(now)-now)/2)).toISOString();
+ const match={fid:1,lid:1,home:'Equipo Local',away:'Equipo Visitante',day:0,kick,market:'O',prob:.61,ev:8.8,price:1.82,book:'Casa sintética',seen:asOf};
+ window.request=(url,args)=>{
+  todayCalls.push([url,args.dimension]);
+  return Promise.resolve({as_of:asOf,bot:{id:'demo',name:'Bot de prueba con nombre largo'},rows:args.dimension==='odds'?[match,{...match,market:'Y',prob:null,ev:null}]:[match],next:null});
+ };
+ renderTodayFixture();
+ const probToday=$('bandToday-prob'),oddsToday=$('bandToday-odds');
+ require(probToday&&oddsToday&&!probToday.open&&!oddsToday.open&&todayCalls.length===0,'Today panels must start closed');
+ probToday.querySelector('summary').click();oddsToday.querySelector('summary').click();
+ for(let i=0;i<40&&(!probToday.querySelector('[data-ev-today-count]').textContent||!oddsToday.querySelector('[data-ev-today-count]').textContent);i++)await new Promise(r=>setTimeout(r,10));
+ require(todayCalls.length===2&&todayCalls.every(c=>c[0]==='rest/v1/rpc/sc_band_possibles_today')&&new Set(todayCalls.map(c=>c[1])).size===2,'Separate probability and odds queries only');
+ require(probToday.textContent.includes('Prob. 61.00%')&&oddsToday.textContent.includes('Cuota 1.82')&&oddsToday.textContent.includes('Frecuencias históricas'),'Today candidates visible with the correct metrics');
+ for(const list of [probToday,oddsToday]){
+  require(list.querySelector('[data-ev-today-count]').textContent==='1 partido','Group by fixture');
+  require(list.scrollWidth<=list.clientWidth+1,'Today panel overflow');
+  for(const row of list.querySelectorAll('.btScopeRow')){
+   const rect=row.getBoundingClientRect();
+   require(row.scrollWidth<=row.clientWidth+1&&rect.left>=0&&rect.right<=width+1,'Today row outside viewport');
+  }
+  list.querySelector('summary').click();
+ }
+ require(document.documentElement.scrollWidth<=width+1,'Today page overflow');
  return {width,combinations:8,overflow:false,tableScrollable:panel.querySelector('.btScroll').scrollWidth>panel.querySelector('.btScroll').clientWidth};
 }
-const childScript=width=>globals+functions+'\n('+browserCheck.toString()+')('+width+').then(r=>parent.visualReport('+width+',r),e=>parent.visualReport('+width+',{error:e.message}));';
+const childScript=width=>globals+functions+'\n'+todayFunctions+'\n'+todayFixture+'\n('+browserCheck.toString()+')('+width+').then(r=>parent.visualReport('+width+',r),e=>parent.visualReport('+width+',{error:e.message}));';
 function childHtml(width){
  return '<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+css+'</style></head><body><nav id="tabs"><button id="bots" class="on">Bots</button></nav><main id="app"><section id="detail"><div id="btAnalytics"></div></section></main><script>'+childScript(width)+'</script></body></html>';
 }
