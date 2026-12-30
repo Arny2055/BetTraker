@@ -26,6 +26,8 @@ try:
     assert suite.count('__MIGRATION__')==1
     proposal=(root/'docs/proposals/ev-possibles-today.sql').read_text()
     rollback=(root/'docs/proposals/ev-possibles-today-rollback.sql').read_text()
+    band_today=(root/'docs/proposals/band-possibles-today.sql').read_text()
+    band_today_rollback=(root/'docs/proposals/band-possibles-today-rollback.sql').read_text()
     # The synthetic suite already opens a transaction; keep all fixtures atomic.
     def inside_transaction(sql):
         assert sql.count('\nbegin;\n')==1 and sql.endswith('commit;\n')
@@ -38,11 +40,13 @@ try:
     gate=re.search(r'create or replace function scanner\.band_range_silent\([\s\S]*?\$\$;',parity).group()
     preview=(root/'docs/proposals/possibles-dynamic-filters.sql').read_text()
     preview_rollback=(root/'docs/proposals/possibles-dynamic-filters-rollback.sql').read_text()
-    for marker in ('__BAND_KEY__','__BAND_GATE__','__BAND_PREVIEW__','__BAND_PREVIEW_ROLLBACK__'):
+    for marker in ('__BAND_KEY__','__BAND_GATE__','__BAND_PREVIEW__','__BAND_PREVIEW_ROLLBACK__','__BAND_TODAY__','__BAND_TODAY_ROLLBACK__'):
         assert suite.count(marker)==1
     run(test_dsn,suite.replace('__MIGRATION__',migration)
         .replace('__EV_TODAY__',inside_transaction(proposal))
         .replace('__EV_TODAY_ROLLBACK__',inside_transaction(rollback))
+        .replace('__BAND_TODAY__',inside_transaction(band_today))
+        .replace('__BAND_TODAY_ROLLBACK__',inside_transaction(band_today_rollback))
         .replace('__BAND_KEY__',key).replace('__BAND_GATE__',gate)
         .replace('__BAND_PREVIEW__',inside_transaction(preview))
         .replace('__BAND_PREVIEW_ROLLBACK__',inside_transaction(preview_rollback)))
