@@ -39,7 +39,7 @@ async function browserCheck(w){
  for(let j=0;j<100&&!document.querySelector('[data-rp-table]');j++)await new Promise(r=>setTimeout(r,10))
  ok(calls===1&&document.querySelector('[data-rp-table]')?.textContent.includes('0.0900'),'No matched result')
  document.querySelector('[data-rp-cohort]').value='raw';document.querySelector('[data-rp-cohort]').dispatchEvent(new Event('change'));ok(calls===1,'New network on cohort change')
- ok(document.documentElement.clientWidth===w&&document.documentElement.scrollWidth<=w+1,'Overflow')
+ ok(window.innerWidth===w&&document.documentElement.scrollWidth<=document.documentElement.clientWidth+1,'Overflow')
  return {w,status:'PASS'}
 }
 const widths=[320,390,1280],child=w=>'<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><style>'+css+'</style><main id=app><div id=r></div></main><script>const leagues=[{id:9,name:"Liga sintética",country:"Prueba",season:2023}],base='+JSON.stringify(base)+';'+code+'\n('+browserCheck.toString()+')('+w+').then(r=>parent.reportResult('+w+',r),e=>parent.reportResult('+w+',{error:e.message}));</script>'

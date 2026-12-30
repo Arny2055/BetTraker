@@ -40,7 +40,7 @@ async function browserCheck(width){
  check(calls===1&&document.querySelector('[data-p-table]')?.textContent.includes('Brier'),'No scores');
  document.querySelector('[data-p-market]').value='Y';document.querySelector('[data-p-market]').dispatchEvent(new Event('change'));
  check(calls===1,'Market change issued new query');
- check(document.documentElement.clientWidth===width&&document.documentElement.scrollWidth<=width+1,'Overflow '+document.documentElement.scrollWidth);
+ check(window.innerWidth===width&&document.documentElement.scrollWidth<=document.documentElement.clientWidth+1,'Overflow '+document.documentElement.scrollWidth);
  document.querySelector('[data-p-season]').dispatchEvent(new Event('input'));check(!document.querySelector('[data-p-table]'),'Stale result');
  return {width,status:'PASS'};
 }
