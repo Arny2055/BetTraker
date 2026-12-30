@@ -68,6 +68,7 @@ async function runEditScenario({ rowsByIds }) {
     elements: {
       bookmaker: makeEl(),
       model: makeEl(),
+      poisson_window: makeEl({ value: '0' }),
       mode: makeEl(),
     },
     querySelectorAll: sel => {
@@ -80,6 +81,7 @@ async function runEditScenario({ rowsByIds }) {
   elements.set('editor', form)
   elements.set('botHouseHelp', makeEl())
   elements.set('modelHelp', makeEl())
+  elements.set('windowHelp', makeEl())
   elements.set('cancel', makeEl())
   elements.set('toggle', makeEl())
   elements.set('leagueSelectionCount', makeEl())
@@ -113,6 +115,8 @@ async function runEditScenario({ rowsByIds }) {
     forceModel: 'force',
     pureFrequency: 'frequency_pure_v1',
     bayesFrequency: 'frequency_bayes_v1',
+    poissonWindowOf: x => ([0, 5, 10, 15].includes(Number(x?.poisson_window ?? x ?? 0)) ? Number(x?.poisson_window ?? x ?? 0) : 0),
+    poissonWindowSubmit: () => undefined,
     $: id => elements.get(id) || makeEl(),
     render: async () => {},
     window: { scrollTo() {} },
