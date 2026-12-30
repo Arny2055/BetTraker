@@ -90,6 +90,15 @@ create table scanner.bot_ev_filter(bot uuid primary key,enabled boolean not null
 create function scanner.has_access(who uuid,feature text) returns boolean language sql stable as $$
  select who is not null and feature='ev_filter' and coalesce(current_setting('test.ev_access',true),'')<>'denied'
 $$;
+create table scanner.band_config(bot uuid,dim text,enabled boolean,primary key(bot,dim));
+create table scanner.test_band_ok(bot uuid,dim text,k int,primary key(bot,dim,k));
+create function scanner.band_stats(b public.sc_bots,c scanner.band_config)
+returns table(k int,ok boolean) language sql stable as $$
+ select x.k,true from scanner.test_band_ok x where x.bot=b.id and x.dim=c.dim
+$$;
+__BAND_KEY__
+__BAND_GATE__
+__BAND_PREVIEW__
 __EV_TODAY__
 insert into public.sc_bots
 select ('10000000-0000-0000-0000-0000000000'||suffix)::uuid,owner,
@@ -153,6 +162,22 @@ do $$ begin
  assert public.sc_ev_possibles_today()->'bot'->>'id'='10000000-0000-0000-0000-000000000009','Disabled bot skipped after change';
 end $$;
 reset role;
+-- Aggregate today delegates to the same filtered preview, including new dimensions.
+update scanner.bot_ev_filter set enabled=true where bot='10000000-0000-0000-0000-000000000001';
+insert into scanner.band_config values ('10000000-0000-0000-0000-000000000001','prob',true),('10000000-0000-0000-0000-000000000001','odds',true);
+set role authenticated;
+do $$ begin
+ assert public.sc_ev_possibles_today()->'rows'='[]'::jsonb,'Empty dynamic samples must block aggregate';
+end $$;
+reset role;
+insert into scanner.test_band_ok values ('10000000-0000-0000-0000-000000000001','prob',scanner.band_key('prob',.60,1.8)),('10000000-0000-0000-0000-000000000001','odds',scanner.band_key('odds',.60,1.8));
+set role authenticated;
+do $$ begin
+ assert jsonb_array_length(public.sc_ev_possibles_today()->'rows')=1,'Both profitable ranges must pass aggregate';
+end $$;
+reset role;
+delete from scanner.band_config;
+delete from scanner.test_band_ok;
 __EV_TODAY_ROLLBACK__
 do $$ begin
  assert to_regprocedure('public.sc_ev_possibles_today(uuid)') is null;
@@ -215,4 +240,67 @@ do $$ begin
  exception when insufficient_privilege then null; end;
 end $$;
 reset role;
+-- Eight combinations on independent synthetic probability, odds and EV outcomes.
+create or replace function scanner.ev_range_silent(b public.sc_bots,m text,p numeric)
+returns boolean language sql stable as $$
+ select exists(select from scanner.bot_ev_filter f where f.bot=b.id and enabled) and coalesce(p>=20,false)
+$$;
+update public.sc_bots set active=true,name='test',model='geo_poisson_v1',bookmaker=null,
+ leagues=array[99],muted_leagues='{}',markets=array['O'],mode='all',scan_mode='continuous48',
+ pmin=0,pmax=100,omin=1,omax=4,emin=-100,emax=100,auto_mute=false
+ where id='10000000-0000-0000-0000-000000000001';
+delete from scanner.bt_league_scope where bot='10000000-0000-0000-0000-000000000001';
+create temp table band_cases(fid int,p numeric,o numeric,prob_ok boolean,odds_ok boolean,ev_ok boolean);
+insert into band_cases values
+ (101,.57,1.82,true,true,true),(102,.77,1.82,false,true,false),
+ (103,.57,1.62,true,false,true),(104,.77,1.62,false,false,false),
+ (105,.69,1.82,true,true,false),(106,.65,1.80,true,true,true);
+insert into public.sc_board
+select x.fid,99,'Synthetic A','Synthetic B',g.kick,'NS',5,5,jsonb_build_object('O',x.p),
+ g.force_probs,g.maher_probs,g.dixon_probs,g.cmp_probs,g.consensus_probs
+from band_cases x cross join public.sc_board g where g.id=1;
+insert into public.sc_prices select x.fid,'O',x.o,'Best',now()-interval '1 minute' from band_cases x;
+insert into scanner.odds_checks
+select x.fid,g.kick,60,now()-interval '1 minute',null,false,null,
+ jsonb_build_object('Best',jsonb_build_object('O',x.o)),null,'{"pass":true}'::jsonb,g.kick-interval '1 hour',now()
+from band_cases x join public.sc_board g on g.id=x.fid;
+insert into scanner.band_config values ('10000000-0000-0000-0000-000000000001','prob',false),('10000000-0000-0000-0000-000000000001','odds',false);
+insert into scanner.test_band_ok select '10000000-0000-0000-0000-000000000001','prob',scanner.band_key('prob',p,o) from band_cases where prob_ok group by 3;
+insert into scanner.test_band_ok select '10000000-0000-0000-0000-000000000001','odds',scanner.band_key('odds',p,o) from band_cases where odds_ok group by 3;
+select set_config('test.uid','20000000-0000-0000-0000-000000000001',false);
+do $$
+declare mask int; actual int[]; expected int[]; target uuid:='10000000-0000-0000-0000-000000000001';
+begin
+ for mask in 0..7 loop
+  update scanner.bot_ev_filter set enabled=(mask&1)>0 where bot=target;
+  update scanner.band_config set enabled=(mask & case dim when 'prob' then 2 else 4 end)>0 where bot=target;
+  select array_agg(fid order by fid) into expected from band_cases
+   where ((mask&1)=0 or ev_ok) and ((mask&2)=0 or prob_ok) and ((mask&4)=0 or odds_ok);
+  select array_agg((r->>'fid')::int order by (r->>'fid')::int) into actual
+   from jsonb_array_elements(public.sc_bot_possibles(target)->'rows') r;
+  assert actual is not distinct from expected,format('mask %s: actual %s expected %s',mask,actual,expected);
+ end loop;
+ -- Deliberately denied entitlement fails closed when a new dimension is enabled.
+ perform set_config('test.ev_access','denied',false);
+ assert public.sc_bot_possibles(target)->'rows'='[]'::jsonb;
+ perform set_config('test.ev_access','allowed',false);
+ -- Unprofitable/insufficient sample remains blocked until the current helper admits it.
+ update scanner.bot_ev_filter set enabled=false where bot=target;
+ delete from scanner.test_band_ok where bot=target and dim='prob';
+ assert public.sc_bot_possibles(target)->'rows'='[]'::jsonb;
+ insert into scanner.test_band_ok values(target,'prob',scanner.band_key('prob',.57,1.82));
+ assert jsonb_array_length(public.sc_bot_possibles(target)->'rows')=1;
+ -- Pure frequency has no probability; odds-only preview remains available and null probability fails closed.
+ update public.sc_bots set model='frequency_pure_v1' where id=target;
+ update scanner.band_config set enabled=false where bot=target and dim='prob';
+ assert jsonb_array_length(public.sc_bot_possibles(target)->'rows')=4;
+ update scanner.band_config set enabled=true where bot=target and dim='prob';
+ assert public.sc_bot_possibles(target)->'rows'='[]'::jsonb;
+ assert (select count(*) from public.sc_picks)=3;
+end $$;
+__BAND_PREVIEW_ROLLBACK__
+do $$ begin
+ assert strpos(pg_get_functiondef('public.sc_bot_possibles(uuid)'::regprocedure),'band_gates')=0;
+ assert jsonb_array_length(public.sc_bot_possibles('10000000-0000-0000-0000-000000000001')->'rows')=6;
+end $$;
 rollback;
