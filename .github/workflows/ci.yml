@@ -57,6 +57,12 @@ jobs:
           python3 scripts/test-validation-readiness-sql.py
           python3 scripts/test-bot-possible-sql.py
           python3 scripts/test-ev-profit-by-model-sql.py
+      - name: Verify precision fixture RPC in a disposable database
+        env:
+          PGPASSWORD: test
+        run: |
+          createdb -h 127.0.0.1 -U postgres precision_test
+          psql -X -h 127.0.0.1 -U postgres -d precision_test -v ON_ERROR_STOP=1 -f tests/precision-fixtures.sql
   capacity-sql:
     runs-on: ubuntu-latest
     services:
