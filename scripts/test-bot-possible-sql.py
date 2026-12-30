@@ -31,7 +31,21 @@ try:
         assert sql.count('\nbegin;\n')==1 and sql.endswith('commit;\n')
         return sql.replace('\nbegin;\n','\n',1).removesuffix('commit;\n')
     assert suite.count('__EV_TODAY__')==1 and suite.count('__EV_TODAY_ROLLBACK__')==1
-    run(test_dsn,suite.replace('__MIGRATION__',migration).replace('__EV_TODAY__',inside_transaction(proposal)).replace('__EV_TODAY_ROLLBACK__',inside_transaction(rollback)))
+    import re
+    base_bands=(root/'docs/proposals/bot-bands.sql').read_text()
+    parity=(root/'docs/proposals/bot-bands-ev-parity.sql').read_text()
+    key=re.search(r'create function scanner\.band_key\([\s\S]*?\$\$;',base_bands).group()
+    gate=re.search(r'create or replace function scanner\.band_range_silent\([\s\S]*?\$\$;',parity).group()
+    preview=(root/'docs/proposals/possibles-dynamic-filters.sql').read_text()
+    preview_rollback=(root/'docs/proposals/possibles-dynamic-filters-rollback.sql').read_text()
+    for marker in ('__BAND_KEY__','__BAND_GATE__','__BAND_PREVIEW__','__BAND_PREVIEW_ROLLBACK__'):
+        assert suite.count(marker)==1
+    run(test_dsn,suite.replace('__MIGRATION__',migration)
+        .replace('__EV_TODAY__',inside_transaction(proposal))
+        .replace('__EV_TODAY_ROLLBACK__',inside_transaction(rollback))
+        .replace('__BAND_KEY__',key).replace('__BAND_GATE__',gate)
+        .replace('__BAND_PREVIEW__',inside_transaction(preview))
+        .replace('__BAND_PREVIEW_ROLLBACK__',inside_transaction(preview_rollback)))
     print('PASS: actual bot preview RPC in disposable PostgreSQL; rules, dates, ownership, permissions, deduplication.')
 finally:
     run(dsn,'drop database '+db+' with (force);')
