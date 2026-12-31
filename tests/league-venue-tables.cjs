@@ -130,6 +130,28 @@ async function run(){
  check(document.querySelector('.lgStandings tfoot td:last-child').textContent==='—','PPP column has no goal means')
  check(calls.filter(c=>c.p.endsWith('sc_league_tables')).length===1,'tables should be cached without duplicate RPC calls')
  check(noOverflow(),'body overflow on away last 5')
+ document.querySelector('[data-league-tab="poisson"]').click();await wait()
+ check(document.querySelector('[data-league-tab="poisson"]').getAttribute('aria-selected')==='true','Poisson tab active')
+ check(document.querySelector('.tpBody').textContent.includes('Muestra insuficiente')&&!document.querySelector('.tpMatrix'),'5 window rejects incomplete sample')
+ document.querySelector('[data-lg-win="season"]').click();await wait()
+ check(document.querySelector('.tpMatrix tbody').rows.length===9,'matrix has 9 rows')
+ check(document.querySelector('.tpMatrix tbody tr').cells.length===10,'matrix has 9 score columns')
+ check(document.querySelector('.tpBody').textContent.includes('Cuota justa')&&document.querySelector('.tpBody').textContent.includes('Más de 1.5'),'full markets')
+ check(noOverflow(),'body overflow on Poisson season')
+ const pick=(key,val)=>{const el=document.querySelector('[data-tp-field="'+key+'"]');el.value=val;el.dispatchEvent(new Event('change',{bubbles:true}))}
+ pick('fixture','simulation');await wait()
+ pick('home','541');await wait();pick('away','529');await wait()
+ check(document.querySelector('.tpBody').textContent.includes('Simulación hipotética')&&document.querySelector('.tpMatrix'),'hypothetical matchup')
+ document.querySelector('[data-lg-win="5"]').click();await wait()
+ check(document.querySelector('.tpMatrix'),'complete rolling sample')
+ pick('smooth','pure');await wait()
+ check(document.querySelector('[data-tp-field="smooth"]').value==='pure','pure selection retained')
+ check(noOverflow(),'body overflow on Poisson simulation')
+ check(calls.filter(c=>c.p.endsWith('sc_league_tables')).length===1,'Poisson reuses tables RPC')
+ pick('fixture',String(g.id));await wait()
+ document.querySelector('[data-league-tab="tables"]').click();await wait()
+ check(document.querySelector('.lgStandings tbody').textContent.includes('2.60'),'return to prior tables')
+
  const tick=scoreIntervals.find(x=>x.ms===15000).fn
  g.status='2H';g.hg=0;g.ag=0
  scoreUpdates=[{id:g.id,kick:g.kick,status:'2H',hg:1,ag:0}]
@@ -140,6 +162,10 @@ async function run(){
  await tick();await wait()
  check(calls.filter(c=>c.p.endsWith('sc_league_tables')).length===2,'FT triggers one query')
  check(document.querySelector('.lgStandings tbody').textContent.includes('2.80'),'table refreshed without switching view')
+ document.querySelector('[data-league-tab="poisson"]').click();await wait()
+ check(!document.querySelector('.tpMatrix')&&document.querySelector('.tpBody').textContent.includes('El partido ya comenzó'),'FT cannot be recomputed using current tables')
+ document.querySelector('[data-league-tab="tables"]').click();await wait()
+
  sampleTables.tables['5'].away.rows[0].ppg=2.90
  scoreUpdates=[{id:g.id,kick:g.kick,status:'FT',hg:2,ag:0}]
  await tick();await wait()
@@ -160,7 +186,7 @@ try {
   const frame = '<!doctype html><html><head><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data:"><style>' + css + '</style></head><body><div id=msg></div><main id=app></main><script>' + setup + source + probe + '</script></body></html>'
   for (const width of [320, 390, 1280]) {
     fs.writeFileSync(outer, '<!doctype html><html><body><iframe style="border:0" width="' + width + '" height="850" srcdoc="' + frame.replaceAll('&', '&amp;').replaceAll('"', '&quot;') + '"></iframe></body></html>')
-    const out = execFileSync(chrome, ['--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--window-size=1400,1000', '--virtual-time-budget=1200', '--dump-dom', pathToFileURL(outer).href], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, timeout: 30000, stdio: ['ignore', 'pipe', 'ignore'] })
+    const out = execFileSync(chrome, ['--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--window-size=1400,1000', '--virtual-time-budget=3500', '--dump-dom', pathToFileURL(outer).href], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, timeout: 30000, stdio: ['ignore', 'pipe', 'ignore'] })
     const match = out.match(/<body[^>]*data-probe="([^"]+)"/)
     assert.ok(match, 'Missing Chromium probe at ' + width)
     const result = JSON.parse(match[1].replaceAll('&quot;', '"').replaceAll('&amp;', '&'))
