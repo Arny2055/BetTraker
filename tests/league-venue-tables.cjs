@@ -41,7 +41,11 @@ const fmt=x=>Number(x).toFixed(2),signed=x=>fmt(x),esc=x=>String(x??'').replaceA
 const markets=['1','X','2','O','U','Y','N'],labels={'1':'Local',X:'Empate','2':'Visitante',O:'Over 2.5',U:'Under 2.5',Y:'BTTS Sí',N:'BTTS No'}
 const day=date(Date.now()),version=1,tab='games',leagues=[{id:140,name:'La Liga',country:'Spain',season:2026}],pushOptions=[['goal','Goles']],defaultEvents=['goal'],pushControl=()=>'',togglePhone=async()=>{},jumpGame=null
 let session={email:'synthetic@example.invalid'},calls=[]
-const syncAccount=()=>true,render=()=>{},accountPage=()=>{},error=e=>{throw e},api=async()=>[]
+const syncAccount=()=>true,render=()=>{},accountPage=()=>{},error=e=>{throw e}
+let scoreUpdates=[]
+const api=async path=>path.startsWith('games?')?scoreUpdates:[]
+const scoreIntervals=[]
+const setInterval=(fn,ms)=>{scoreIntervals.push({fn,ms});return scoreIntervals.length},clearInterval=()=>{}
 const future=new Date(Date.now()+3600000).toISOString(),past=new Date(Date.now()-3600000).toISOString()
 const g={id:7,lid:140,h:529,a:541,home:'FC Barcelona',away:'Real Madrid',kick:future,status:'NS',hg:null,ag:null,hn:10,an:10,x:1.8,y:1.2,probs:{'1':.5,X:.25,'2':.25,O:.55,U:.45,Y:.52,N:.48},prices:{}}
 const sampleTables={
@@ -126,6 +130,24 @@ async function run(){
  check(document.querySelector('.lgStandings tfoot td:last-child').textContent==='—','PPP column has no goal means')
  check(calls.filter(c=>c.p.endsWith('sc_league_tables')).length===1,'tables should be cached without duplicate RPC calls')
  check(noOverflow(),'body overflow on away last 5')
+ const tick=scoreIntervals.find(x=>x.ms===15000).fn
+ g.status='2H';g.hg=0;g.ag=0
+ scoreUpdates=[{id:g.id,kick:g.kick,status:'2H',hg:1,ag:0}]
+ await tick();await wait()
+ check(calls.filter(c=>c.p.endsWith('sc_league_tables')).length===1,'live score should not invalidate FT tables')
+ sampleTables.tables['5'].away.rows[0].ppg=2.80
+ scoreUpdates=[{id:g.id,kick:g.kick,status:'FT',hg:1,ag:0}]
+ await tick();await wait()
+ check(calls.filter(c=>c.p.endsWith('sc_league_tables')).length===2,'FT triggers one query')
+ check(document.querySelector('.lgStandings tbody').textContent.includes('2.80'),'table refreshed without switching view')
+ sampleTables.tables['5'].away.rows[0].ppg=2.90
+ scoreUpdates=[{id:g.id,kick:g.kick,status:'FT',hg:2,ag:0}]
+ await tick();await wait()
+ check(calls.filter(c=>c.p.endsWith('sc_league_tables')).length===3,'FT correction triggers one query')
+ check(document.querySelector('.lgStandings tbody').textContent.includes('2.90'),'correction rendered')
+ await tick();await wait()
+ check(calls.filter(c=>c.p.endsWith('sc_league_tables')).length===3,'unchanged result no extra query')
+ check(noOverflow(),'body overflow after automatic refresh')
  stopScores();return {width:window.innerWidth,ok:true}
 }
 run().then(r=>parent.document.body.dataset.probe=JSON.stringify(r)).catch(e=>parent.document.body.dataset.probe=JSON.stringify({ok:false,error:e.stack}))
