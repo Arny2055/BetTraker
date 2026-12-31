@@ -414,7 +414,7 @@ body:has(#scores) header{margin:8px 0 14px}
  #scores .qtCard .preQuoteTable .preQuoteEv{font-size:12px}
 }
 /* League venue tables (Home / Away · Season / 5 / 10 / 15) */
-#scores .lgTabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin:0 6px 10px;background:#051620;border:1px solid #163947;border-radius:10px;overflow:hidden}
+#scores .lgTabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:0 6px 10px;background:#051620;border:1px solid #163947;border-radius:10px;overflow:hidden}
 #scores .lgTabs button{min-height:42px;padding:8px 6px;border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;color:#8eb0c0;font-size:13px;font-weight:700}
 #scores .lgTabs button[aria-selected=true]{color:#75ffda;background:#091c27;border-bottom-color:#59f3c2}
 #scores .lgTablesBox{margin:0 6px 12px;display:grid;gap:9px;min-width:0}
@@ -451,6 +451,22 @@ body:has(#scores) header{margin:8px 0 14px}
  #scores .lgStandings th,#scores .lgStandings td{padding:8px 6px}
  #scores .lgStandings th:nth-child(2),#scores .lgStandings td:nth-child(2){max-width:220px}
 }
+
+#scores .tpBody{display:grid;gap:9px;padding:12px;min-width:0}
+#scores .tpBody label{display:grid;gap:4px;font-size:12px;color:#b0c9d5;min-width:0}
+#scores .tpBody select{width:100%;min-width:0;min-height:40px;font-size:14px}
+#scores .tpBody small,#scores .tpCut{font-size:11.5px;color:#a2bac7;line-height:1.4}
+#scores .tpSelectors,#scores .tpTeams{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 10px}
+#scores .tpTeams{padding:10px;border:1px solid #183d4c;border-radius:9px;text-align:center;overflow-wrap:anywhere}
+#scores .tpTeams b{color:#75ffda;font-size:25px;font-variant-numeric:tabular-nums}
+#scores .tpBody h3{font-size:14px;margin:6px 0 0}
+#scores .tpMarket,#scores .tpMatrix{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:12px}
+#scores .tpMarket th,#scores .tpMarket td,#scores .tpMatrix th,#scores .tpMatrix td{padding:6px 4px;border-bottom:1px solid #153541;text-align:right}
+#scores .tpMarket th:first-child{text-align:left;font-weight:550}
+#scores .tpMatrix{min-width:565px;font-size:11px}
+#scores .tpMatrix th{color:#a2bac7}
+#scores .tpMatrix .tpPeak{background:#15483f;color:#75ffda;font-weight:700}
+
 /* BOT VISUAL THEME — same palette as Partidos. No script or data changes. */
 body:has(#tabs #bots.on):not(:has(#scores)){background:#03121b;padding-top:6px}
 body:has(#tabs #bots.on):not(:has(#scores)) header{margin:8px 0 14px}
@@ -1494,6 +1510,97 @@ function leagueTableHtml(data,side='home',win='season'){
   +'<div class=lgTableWrap><table class=lgStandings><thead><tr><th>#</th><th>Equipo</th><th>PJ</th><th>G</th><th>E</th><th>P</th><th>GF</th><th>GC</th><th>DG</th><th>Pts</th><th>PPP</th></tr></thead><tbody>'+body+'</tbody>'+foot+'</table></div>'
   +'<div class=lgTableFoot>'+coverageNote+'Clasificación descriptiva de FT elegibles, '+(side==='home'?'local como local':'visitante como visitante')+'. '+(win==='season'?'Temporada actual.':'Últimos partidos disponibles; puede incluir temporadas anteriores. ')+'Orden: Pts, DG, GF, PPP. No es una clasificación oficial.</div>'+modelNote+'</div>'
 }
+// Independent, current-table Poisson. This is not the operational Fuerzas model.
+const tablePoissonWindows=['season','5','10','15']
+function tablePoissonCount(v){return Number.isSafeInteger(v)&&v>=0}
+function tablePoissonRow(r){return !!r&&['gp','gf','ga'].every(k=>tablePoissonCount(r[k]))}
+function tablePoissonPmf(lambda){
+ if(!Number.isFinite(lambda)||lambda<0||lambda>100)return null
+ const p=[Math.exp(-lambda)]
+ let mass=p[0]
+ // At least 0..8; extend support until omitted mass is negligible.
+ for(let k=1;k<=512&&(k<=8||mass<1-1e-14);k++){
+  p.push(p[k-1]*lambda/k);mass+=p[k]
+ }
+ return mass>=1-1e-12?{p,mass}:null
+}
+function tablePoissonCalculate(data,win,h,a,smooth=win!=='season'){
+ const t=data?.tables?.[win]
+ const fail=reason=>({ok:false,reason})
+ if(!tablePoissonWindows.includes(win)||!t)return fail('Ventana no disponible.')
+ if(!Number.isSafeInteger(h)||!Number.isSafeInteger(a)||h<=0||a<=0||h===a)return fail('Selecciona dos equipos distintos.')
+ const home=t.home?.rows?.find(r=>r.id===h),away=t.away?.rows?.find(r=>r.id===a)
+ if(!tablePoissonRow(home)||!tablePoissonRow(away))return fail('Sin datos válidos para ambos equipos.')
+ const min=win==='season'?4:Number(win)
+ if((win==='season'&&(home.gp<min||away.gp<min))||(win!=='season'&&(home.gp!==min||away.gp!==min)))return fail('Muestra insuficiente: '+home.gp+'L / '+away.gp+'V; se requieren '+min+' PJ por condición.')
+ const hs=t.home?.summary,as=t.away?.summary
+ if(!tablePoissonRow(hs)||!tablePoissonRow(as)||hs.gp<home.gp||as.gp<away.gp||hs.gf<home.gf||as.gf<away.gf||hs.ga<home.ga||as.ga<away.ga||hs.gf===0||as.gf===0)return fail('Medias de liga insuficientes o inválidas.')
+ // Use the exact totals in each displayed table, not a rounded mean or the deduplicated model pool.
+ const muH=hs.gf/hs.gp,muA=as.gf/as.gp
+ const prior=win!=='season'&&smooth?2:0
+ const hg=home.gf/home.gp,hc=home.ga/home.gp,ag=away.gf/away.gp,ac=away.ga/away.gp
+ const attackH=(home.gf+prior*muH)/(home.gp+prior)/muH
+ const defenseH=(home.ga+prior*muA)/(home.gp+prior)/muA
+ const attackA=(away.gf+prior*muA)/(away.gp+prior)/muA
+ const defenseA=(away.ga+prior*muH)/(away.gp+prior)/muH
+ const lambdaH=attackH*defenseA*muH,lambdaA=attackA*defenseH*muA
+ const H=tablePoissonPmf(lambdaH),A=tablePoissonPmf(lambdaA),T=tablePoissonPmf(lambdaH+lambdaA)
+ if(!H||!A||!T)return fail('Parámetros fuera del rango numérico admitido (λ total ≤ 100).')
+ let local=0,draw=0,visitor=0
+ for(let i=0;i<H.p.length;i++)for(let j=0;j<A.p.length;j++){
+  const p=H.p[i]*A.p[j]
+  if(i>j)local+=p
+  else if(i===j)draw+=p
+  else visitor+=p
+ }
+ const mass=local+draw+visitor
+ const under=k=>Math.min(1,T.p.slice(0,k+1).reduce((s,p)=>s+p,0))
+ const btts=-Math.expm1(-lambdaH)*-Math.expm1(-lambdaA)
+ const probabilities={'1':local/mass,'X':draw/mass,'2':visitor/mass,U15:under(1),U25:under(2),U35:under(3),Y:btts,N:1-btts}
+ for(const n of ['15','25','35'])probabilities['O'+n]=1-probabilities['U'+n]
+ const matrix=Array.from({length:9},(_,i)=>Array.from({length:9},(_,j)=>H.p[i]*A.p[j]))
+ const covered=matrix.flat().reduce((s,p)=>s+p,0)
+ return {ok:true,home,away,muH,muA,prior,hg,hc,ag,ac,attackH,defenseH,attackA,defenseA,lambdaH,lambdaA,probabilities,matrix,outside:Math.max(0,1-covered)}
+}
+function tablePoissonUpcoming(g,lid,data,now=Date.now()){
+ const kick=Date.parse(g?.kick),cut=Date.parse(data?.as_of)
+ return g?.lid===lid&&(g.season==null||g.season===data?.season)&&g.status==='NS'&&Number.isFinite(kick)&&kick>now&&Number.isFinite(cut)&&cut<=now&&cut<kick
+}
+function tablePoissonHtml(data,win,fixtures,state,stale=false,now=Date.now()){
+ const lid=Number(data?.lid),t=data?.tables?.[win],cut=Date.parse(data?.as_of)
+ const games=(fixtures||[]).filter(g=>tablePoissonUpcoming(g,lid,data,now)).sort((a,b)=>Date.parse(a.kick)-Date.parse(b.kick))
+ const selected=String(state.fixture??(games.length?games[0].id:'simulation'))
+ const game=games.find(g=>String(g.id)===selected)
+ const simulation=selected==='simulation'
+ // Preserve a now-ineligible selection; never silently substitute a different match.
+ const selectOptions='<option value="simulation"'+(simulation?' selected':'')+'>Simulación de equipos</option>'+
+  (!simulation&&!game?'<option value="'+esc(selected)+'" selected>Partido ya no disponible</option>':'')+
+  games.map(g=>'<option value="'+Number(g.id)+'"'+(String(g.id)===selected?' selected':'')+'>'+esc(g.home+' – '+g.away+' · '+time(g.kick))+'</option>').join('')
+ const teams=(side,key)=>'<select data-tp-field="'+key+'" aria-label="'+(side==='home'?'Equipo local':'Equipo visitante')+'"><option value="">Seleccionar equipo</option>'+
+  (t?.[side]?.rows||[]).filter(r=>Number.isSafeInteger(r.id)&&r.id>0).map(r=>'<option value="'+r.id+'"'+(Number(state[key])===r.id?' selected':'')+'>'+esc(r.name)+'</option>').join('')+'</select>'
+ const smooth=state.smooth!=='pure'
+ const controls='<div class=lgWinTabs role=group aria-label="Ventana de partidos">'+leagueTableWindows.map(([k,v])=>'<button type=button data-lg-win="'+k+'" aria-pressed="'+(win===k)+'">'+v+'</button>').join('')+'</div>'+
+  '<div class=lgTableCard><div class=lgTableHead><strong>Poisson de tablas · DIST.POISSON</strong></div><div class=tpBody><label>Partido próximo o simulación<select data-tp-field=fixture>'+selectOptions+'</select></label>'+
+  (simulation?'<div class=tpSelectors><label>Local en casa'+teams('home','home')+'</label><label>Visitante fuera'+teams('away','away')+'</label></div><small>Simulación hipotética con las tablas actuales; no es una captura histórica.</small>':'')+
+  (win==='season'?'<small>Temporada · cálculo puro, sin suavizado.</small>':'<label>Tratamiento de muestra<select data-tp-field=smooth><option value="smooth"'+(smooth?' selected':'')+'>Suavizado (2 partidos equivalentes)</option><option value="pure"'+(!smooth?' selected':'')+'>Puro · DIST.POISSON</option></select></label>')+
+  '<small>Medias de cada tabla: GF totales / PJ totales. Local como local y visitante como visitante.</small>'
+ const end='</div></div>'
+ if(stale||!Number.isFinite(cut)||cut>now)return controls+'<p role=status>Tablas sin corte vigente. Espera la actualización para calcular.</p>'+end
+ if(!simulation&&!game)return controls+'<p role=status>El partido ya comenzó o no está disponible. No se recalcula un partido iniciado con las tablas actuales.</p>'+end
+ const m=tablePoissonCalculate(data,win,simulation?Number(state.home):game.h,simulation?Number(state.away):game.a,smooth)
+ if(!m.ok)return controls+'<p role=status>'+esc(m.reason)+'</p>'+end
+ const fmt3=n=>n.toFixed(3),pct=p=>(p*100).toFixed(2)+'%',fair=p=>p>0&&Number.isFinite(1/p)?(1/p).toFixed(2):'—'
+ const marketLabels=[['1','Local'],['X','Empate'],['2','Visitante'],['O15','Más de 1.5'],['U15','Menos de 1.5'],['O25','Más de 2.5'],['U25','Menos de 2.5'],['O35','Más de 3.5'],['U35','Menos de 3.5'],['Y','Ambos marcan · Sí'],['N','Ambos marcan · No']]
+ const stat=(label,h,a)=>'<tr><th scope=row>'+label+'</th><td>'+fmt3(h)+'</td><td>'+fmt3(a)+'</td></tr>'
+ const max=Math.max(...m.matrix.flat())
+ const matrix='<div class=lgTableWrap tabindex=0 aria-label="Matriz de marcadores exactos"><table class=tpMatrix><thead><tr><th>L / V</th>'+m.matrix.map((_,i)=>'<th scope=col>'+i+'</th>').join('')+'</tr></thead><tbody>'+m.matrix.map((ps,i)=>'<tr><th scope=row>'+i+'</th>'+ps.map(p=>'<td'+(p===max?' class=tpPeak':'')+'>'+pct(p)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'
+ return controls+'<div class=tpCut>Datos al '+esc(date(data.as_of)+' '+time(data.as_of))+' · '+m.home.gp+'L / '+m.away.gp+'V</div>'+
+  '<div class=tpTeams><strong>'+esc(m.home.name)+'</strong><strong>'+esc(m.away.name)+'</strong><b>'+fmt3(m.lambdaH)+'</b><b>'+fmt3(m.lambdaA)+'</b><small>λ local</small><small>λ visitante</small></div>'+
+  '<table class=tpMarket><thead><tr><th>Parámetro</th><th>Local</th><th>Visita</th></tr></thead><tbody>'+stat('GF / PJ',m.hg,m.ag)+stat('GC / PJ',m.hc,m.ac)+stat('Media liga μ',m.muH,m.muA)+stat('Fuerza ataque',m.attackH,m.attackA)+stat('Fuerza defensa',m.defenseH,m.defenseA)+'</tbody></table>'+
+  '<h3>Probabilidades y cuotas justas teóricas</h3><table class=tpMarket><thead><tr><th>Mercado</th><th>Prob.</th><th>Cuota justa</th></tr></thead><tbody>'+marketLabels.map(([k,label])=>'<tr><th scope=row>'+label+'</th><td>'+pct(m.probabilities[k])+'</td><td>'+fair(m.probabilities[k])+'</td></tr>').join('')+'</tbody></table>'+
+  '<h3>Marcadores exactos · 0–8</h3><small>Filas: goles local. Columnas: goles visitante.</small>'+matrix+
+  '<small>Masa fuera de 0–8: '+(m.outside*100).toFixed(6)+'%. Los mercados incluyen la cola de la distribución, no se limitan a la matriz visible.</small><small>Modelo experimental de consulta; no genera señales, no modifica bots ni afirma rentabilidad.</small>'+end
+}
 const leagueTableTtl=300000,leagueTableRetryMs=30000
 function leagueTableOwner(){
  const owner=session?.email??null
@@ -1528,7 +1635,13 @@ async function loadLeagueTables(root,lid){
  function paint(){
   if(!visible())return
   const notice=entry.error?'<div class=lgTableFoot>'+entry.error+' <button type=button data-league-tables-retry>Reintentar</button></div>':entry.data&&(entry.at===null||Date.now()-entry.at>=leagueTableTtl)?'<div class=lgTableFoot role=status>Actualización pendiente · mostrando la última consulta.</div>':''
-  box.innerHTML=entry.data?leagueTableHtml(entry.data,leagueTableSide,leagueTableWin)+notice
+  const poisson=box.dataset.view==='poisson'
+  if(poisson&&!entry.poissonState)entry.poissonState={}
+  if(poisson&&entry.data&&entry.poissonState.fixture==null){
+   const first=(box._poissonFixtures||[]).find(g=>tablePoissonUpcoming(g,id,entry.data))
+   entry.poissonState.fixture=first?String(first.id):'simulation'
+  }
+  box.innerHTML=entry.data?(poisson?tablePoissonHtml(entry.data,leagueTableWin,box._poissonFixtures,entry.poissonState,entry.at===null||Date.now()-entry.at>=leagueTableTtl):leagueTableHtml(entry.data,leagueTableSide,leagueTableWin))+notice
    :entry.error?'<div class=favoriteEmpty>'+notice+'</div>'
    :'<p class=qtModelMeta style="padding:8px 4px">Consultando tablas de la liga…</p>'
  }
@@ -1559,7 +1672,15 @@ function refreshOpenLeagueTables(root){
  if(!box)return
  const owner=leagueTableOwner(),id=Number(box.dataset.lid)
  if(!owner)return
- if(leagueTableDue(leagueTableCache.get(id)))void loadLeagueTables(root,id)
+ const entry=leagueTableCache.get(id)
+ if(box.dataset.view==='poisson'&&entry?.data&&entry.at!==null&&!entry.pending){
+  const selected=entry.poissonState?.fixture,fixture=(box._poissonFixtures||[]).find(g=>String(g.id)===selected)
+  const eligible=fixture&&tablePoissonUpcoming(fixture,id,entry.data)
+  if(!eligible&&box.querySelector('[data-tp-field=fixture] option:checked')?.textContent!=='Partido ya no disponible'&&selected&&selected!=='simulation'){
+   void loadLeagueTables(root,id);return
+  }
+ }
+ if(leagueTableDue(entry))void loadLeagueTables(root,id)
 }
 function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  const following=watch.matches||{}
@@ -1768,12 +1889,12 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  }
  const matches=visibleRows.filter(g=>g.lid===league.id)
  const buckets=[['En vivo',matches.filter(isPlaying)],['Pendientes',matches.filter(favoritePending)],['Finalizados',matches.filter(isDone)],['Otros estados',matches.filter(g=>!isPlaying(g)&&!isDone(g)&&!favoritePending(g))]]
- const lgTabs='<div class=lgTabs role=tablist aria-label="Vista de liga"><button type=button role=tab data-league-tab=matches aria-selected="'+(leagueTableTab==='matches')+'">Partidos ('+matches.length+')</button><button type=button role=tab data-league-tab=tables aria-selected="'+(leagueTableTab==='tables')+'">Tablas</button></div>'
- const bodyHtml=leagueTableTab==='tables'
-  ?'<div class=lgTablesBox data-league-tables data-lid="'+league.id+'"><p class=qtModelMeta style="padding:8px 4px">Consultando tablas…</p></div>'
+ const lgTabs='<div class=lgTabs role=tablist aria-label="Vista de liga"><button type=button role=tab data-league-tab=matches aria-selected="'+(leagueTableTab==='matches')+'">Partidos ('+matches.length+')</button><button type=button role=tab data-league-tab=tables aria-selected="'+(leagueTableTab==='tables')+'">Tablas</button><button type=button role=tab data-league-tab=poisson aria-selected="'+(leagueTableTab==='poisson')+'">Poisson tablas</button></div>'
+ const bodyHtml=leagueTableTab!=='matches'
+  ?'<div class=lgTablesBox data-league-tables data-lid="'+league.id+'" data-view="'+leagueTableTab+'"><p class=qtModelMeta style="padding:8px 4px">Consultando tablas…</p></div>'
   :(matches.length?buckets.map(([name,group])=>group.length?'<h3>'+name+' · '+group.length+'<span>Cuotas previas · 1 X 2</span></h3>'+group.map(matchEntry).join(''):'').join(''):'<p>Sin partidos en esta fecha. Elige otro día en el calendario.</p>')
  view.innerHTML='<div class=backline><button data-back>‹ Ligas</button><strong>'+day.split('-').reverse().join('.')+'</strong></div><div class=leagueTitle>'+crest(league.id,league.name,'leagues')+heading(league)+star(league)+'</div>'+lgTabs+bodyHtml
- if(leagueTableTab==='tables')loadLeagueTables(view,league.id)
+ if(leagueTableTab!=='matches'){view.querySelector('[data-league-tables]')._poissonFixtures=rows.filter(g=>g.lid===league.id);loadLeagueTables(view,league.id)}
  else bindFixtures(matches,opened)
  }
  view.onclick=async e=>{
@@ -1781,7 +1902,7 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  if(!b||!active())return
  const d=b.dataset
  if('statsLogin' in d){accountPage();return}
- if(d.leagueTab&&['matches','tables'].includes(d.leagueTab)){leagueTableTab=d.leagueTab;draw();return}
+ if(d.leagueTab&&['matches','tables','poisson'].includes(d.leagueTab)){leagueTableTab=d.leagueTab;draw();return}
  if(d.lgSide&&['home','away'].includes(d.lgSide)){leagueTableSide=d.lgSide;if(openedLeague!=null)loadLeagueTables(view,openedLeague);return}
  if(d.lgWin&&['season','5','10','15'].includes(d.lgWin)){leagueTableWin=d.lgWin;if(openedLeague!=null)loadLeagueTables(view,openedLeague);return}
  if('leagueTablesRetry' in d){if(openedLeague!=null){invalidateLeagueTables(openedLeague);loadLeagueTables(view,openedLeague)}return}
@@ -1850,6 +1971,14 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  }else if(d.league){savedScroll=window.scrollY;openedLeague=Number(d.league);leagueTableTab='matches';draw();if(d.jump)showGame(d.jump);else window.scrollTo(0,0)}
  else if('back' in d){openedLeague=null;leagueTableTab='matches';draw();window.scrollTo(0,savedScroll)}
  else if(d.mode){scoreMode=d.mode;scoreQuery='';openedLeague=null;leagueTableTab='matches';draw()}
+ }
+ view.onchange=e=>{
+ const key=e.target.dataset.tpField
+ if(!active()||leagueTableTab!=='poisson'||!['fixture','home','away','smooth'].includes(key))return
+ const owner=leagueTableOwner(),entry=leagueTableCache.get(Number(openedLeague))
+ if(!owner||!entry?.poissonState)return
+ entry.poissonState[key]=e.target.value
+ void loadLeagueTables(view,openedLeague)
  }
  view.onkeydown=e=>{
  const b=e.target.closest('[data-qt-tab]')
