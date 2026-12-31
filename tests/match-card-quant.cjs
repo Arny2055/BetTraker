@@ -26,28 +26,32 @@ const unit=vm.runInNewContext(setup+source+`
 (()=>{
  const league=leagues[0],pre=qtHeaderHtml(g,league,null,false),playing=qtHeaderHtml(live,league,quote,true),finished=qtHeaderHtml(end,league,quote,false)
  const table=qtModelsTableHtml(g,false),privateTable=qtModelsTableHtml(g,true),archiveTable=qtModelsTableHtml(archived,false,true)
- const full=card(g,league),archivedSummary=matchPrematchModelHtml(archived,geoModel,false)
+ const full=card(g,league),archivedSummary=matchPrematchModelHtml(archived,geoModel,true),archivedNoEv=matchPrematchModelHtml(archived,geoModel,false)
  const bad=qtSummaryTiles(null,{'1':[3,'X',future]},future)
  const expired=qtQuoteHtml(live,{...quote,expires_at:archiveStamp})
  const restricted=qtQuoteHtml(live,{...quote,state:'suspended'})
  session=null;const guest=card(g,league)
- return {pre,playing,finished,table,privateTable,archiveTable,full,archivedSummary,bad,expired,restricted,guest}
+ return {pre,playing,finished,table,privateTable,archiveTable,full,archivedSummary,archivedNoEv,bad,expired,restricted,guest}
 })()`,{document:{getElementById:()=>null}})
 assert.match(unit.pre,/football\/teams\/11.png/);assert.match(unit.pre,/football\/teams\/22.png/);assert.match(unit.pre,/Prepartido/);assert.match(unit.pre,/vs/)
 assert.match(unit.playing,/70′/);assert.match(unit.playing,/2 : 1/);assert.match(unit.playing,/LIVE · 1 X 2/);assert.match(unit.playing,/1\.40/);assert.match(unit.playing,/Siguiendo/)
 assert.match(unit.finished,/3 : 2/);assert.match(unit.finished,/PRE · 1 X 2/);assert.doesNotMatch(unit.finished,/LIVE · 1 X 2/)
 assert.match(unit.table,/60\.00%/);assert.doesNotMatch(unit.table,/Consensus/);assert.match(unit.privateTable,/99\.00%/);assert.match(unit.archiveTable,/40\.00%/);assert.doesNotMatch(unit.archiveTable,/60\.00%/)
-assert.match(unit.full,/data-pre-ev="19\.999/);assert.match(unit.full,/data-qt-best/);assert.doesNotMatch(unit.full,/>\+20\.00%/);assert.doesNotMatch(unit.archivedSummary,/>\+\d/)
+assert.match(unit.full,/data-pre-ev="19\.999/);assert.match(unit.full,/data-qt-best/);assert.match(unit.full,/data-ev-state="ref">\+20\.00%<small>ref\.<\/small>/)
+assert.doesNotMatch(unit.full,/qtTile|qtGrid3|qtGrid2/);assert.match(unit.full,/qtProbBar/);assert.match(unit.full,/qtQualityDetails/)
+assert.match(unit.archivedSummary,/-20\.00%/);assert.doesNotMatch(unit.archivedNoEv,/-20\.00%|>\+\d/)
 assert.match(unit.bad,/Sin probabilidades/);assert.doesNotMatch(unit.bad,/PRE 3\.00/)
-assert.match(unit.expired,/PRE · 1 X 2/);assert.match(unit.restricted,/LIVE suspendidas/);assert.doesNotMatch(unit.guest,/60\.00%|data-qt-best|data-pre-quality/)
-console.log('PASS: Quant card headers, verified-live fallback, real model data, permission/missing/guest guards.')
+assert.match(unit.expired,/PRE · 1 X 2/);assert.match(unit.restricted,/LIVE suspendidas/);assert.doesNotMatch(unit.guest,/60\.00%|20\.00%|data-qt-best|data-pre-quality/)
+console.log('PASS: Quant card headers, verified-live fallback, honest EV states, no duplicate tiles, permission/missing/guest guards.')
 // Real Chromium verification uses a same-origin iframe with exact CSS viewport (Chrome's
 // outer desktop window may clamp at 500px). No outside requests; all RPC responses synthetic.
 const probe=`
 const check=(v,m)=>{if(!v)throw Error(m)}
 const wait=()=>new Promise(r=>setTimeout(r,40))
 async function run(){
- openedLeague=9;scoreboard([g,live,end],false,[],version,past,future,{matches:{}})
+ const staleGame={...g,id:10}
+ const staleQuality={status:'stale',captured_at:stamp,provider_at:archiveStamp,bookmakers:9,markets_found:2,markets:{'1':{quote_seen:stamp,quote_price:2,quote_book:'Casa prueba',quote_status:'stale',quote_source:archiveStamp},X:{quote_seen:stamp,quote_price:5.5,quote_book:'Casa prueba',quote_status:'stale',quote_source:archiveStamp}}}
+ openedLeague=9;scoreboard([g,staleGame,live,end],false,[],version,past,future,{matches:{}})
  const find=id=>document.querySelector('[data-game="'+id+'"]')
  const click=(root,k)=>root.querySelector('[data-qt-tab="'+k+'"]').click()
  const pane=(root,k)=>root.querySelector('[data-qt-pane="'+k+'"]')
@@ -55,18 +59,36 @@ async function run(){
  const noOverflow=()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth
  const verifyLayout=()=>{check(noOverflow(),'body overflow');for(const card of document.querySelectorAll('.qtCard')){check(card.scrollWidth<=card.clientWidth+1,'card overflow');for(const b of card.querySelectorAll('[data-qt-tab]'))check(b.getBoundingClientRect().height>=40,'tab touch target')}}
  let pre=find(7);pre.open=true;await wait()
- check(selected(pre,'summary'),'NS summary default');check(pre.querySelectorAll('.qtTeam .crest').length===2,'crests');check(pre.querySelector('[data-qt-best]').textContent.includes('+20.00%'),'verified EV banner')
- check(pre.querySelector('[data-pre-market="X"] td[data-pre-ev]').textContent==='—','unverified EV suppressed')
+ check(selected(pre,'summary'),'NS summary default');check(pre.querySelectorAll('.qtTeam .crest').length===2,'crests')
+ check(pre.querySelectorAll('.qtTile').length===0,'no duplicate summary tiles')
+ check(!pre.querySelector('.qtQualityDetails').open,'quality details collapsed by default')
+ check(pre.querySelector('[data-qt-best]').dataset.verified==='true'&&pre.querySelector('[data-qt-best]').textContent.includes('+20.00%'),'verified EV banner')
+ const evFresh=pre.querySelector('[data-pre-market="1"] td[data-pre-ev]')
+ check(evFresh.dataset.evState==='fresh'&&!evFresh.classList.contains('ref')&&evFresh.textContent==='+20.00%','fresh EV verified')
+ const evUnverified=pre.querySelector('[data-pre-market="X"] td[data-pre-ev]')
+ check(evUnverified.dataset.evState==='ref'&&evUnverified.classList.contains('ref')&&evUnverified.textContent.includes('+10.00%'),'unverified EV shown as honest reference')
+ check(pre.querySelector('[data-pre-market="X"]').dataset.qtVerified==='false','unverified row not marked verified')
  check(!calls.some(c=>c.p.endsWith('sc_match_stats')),'NS requested live stats');verifyLayout()
+ // Stale-only source match (e.g. provider timestamp > 6h): EV still shown as ref, banner clearly warns no alerts.
+ const savedQuality=quality;quality=staleQuality
+ let staleEl=find(10);staleEl.open=true;await wait()
+ check(staleEl.querySelector('[data-qt-best]').dataset.verified==='ref'&&staleEl.querySelector('[data-qt-best]').textContent.includes('+20.00%')&&staleEl.querySelector('[data-qt-best]').textContent.includes('no genera alertas'),'stale ref banner')
+ const evStale=staleEl.querySelector('[data-pre-market="1"] td[data-pre-ev]')
+ check(evStale.dataset.evState==='ref'&&evStale.textContent.includes('+20.00%')&&evStale.textContent.includes('ref.'),'stale EV shown as ref')
+ check(staleEl.querySelector('[data-qt-quality-summary]').textContent.includes('9 casas'),'quality summary updated')
+ verifyLayout()
+ quality=savedQuality
  click(pre,'models');check(selected(pre,'models'),'models select');check(!pane(pre,'models').textContent.includes('Consensus'),'consensus permission');verifyLayout()
  click(pre,'freq');check(selected(pre,'freq'),'freq select');check(!!pane(pre,'freq').querySelector('[data-freq-period="5"]'),'frequency selector')
  pane(pre,'freq').querySelector('[data-freq-period="5"]').click();await wait();check(pane(pre,'freq').querySelector('[data-freq-period="5"]').getAttribute('aria-pressed')==='true','frequency window');verifyLayout()
  click(pre,'stats');check(selected(pre,'stats'),'NS stats tab');check(pane(pre,'stats').textContent.includes('al iniciar'),'NS no statistics');
  check(!calls.some(c=>c.p.endsWith('sc_match_stats')),'NS stats tab requested live stats')
- // A started game uses archived data, not current board probabilities.
+ // A started game uses archived data, not current board probabilities, and restores archived EV.
  let game=find(8);game.open=true;await wait();check(selected(game,'stats'),'started stats default')
  check(game.querySelector('.matchStatsBody').textContent.includes('Remates totales'),'live stats');verifyLayout()
- click(game,'summary');await wait();check(selected(game,'summary'),'started summary');check(pane(game,'summary').textContent.includes('40.00%')&&!pane(game,'summary').textContent.includes('60.00%'),'archived summary');verifyLayout()
+ click(game,'summary');await wait();check(selected(game,'summary'),'started summary')
+ check(pane(game,'summary').textContent.includes('40.00%')&&!pane(game,'summary').textContent.includes('60.00%'),'archived summary')
+ check(pane(game,'summary').textContent.includes('-20.00%'),'archived EV restored');verifyLayout()
  click(game,'models');check(pane(game,'models').textContent.includes('40.00%'),'archived models');verifyLayout()
  click(game,'freq');verifyLayout();check(calls.filter(c=>c.p.endsWith('sc_match_prematch')&&c.b.target===8).length===1,'duplicate archive call')
  // Arrow navigation and model redraw preserve the selected pane.
