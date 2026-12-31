@@ -1042,7 +1042,8 @@ window.onunhandledrejection=e=>error(e.reason)
 async function request(path,data,method=data?'POST':'GET',retry=true){
 const initialOwner=session?.email
 let headers={apikey:key,'Content-Type':'application/json'}
-const privateData=(!!session&&path.startsWith('rest/v1/sc_board?'))||path.startsWith('rest/v1/rpc/')||path==='functions/v1/betags-r2-history'||/^rest\/v1\/sc_(bots|picks|copilot_decisions)/.test(path)
+// Every scanner REST read must retain the signed-in session, including leagues, games and prices.
+ const privateData=(!!session&&path.startsWith('rest/v1/sc_'))||path.startsWith('rest/v1/rpc/')||path==='functions/v1/betags-r2-history'||/^rest\/v1\/sc_(bots|picks|copilot_decisions)/.test(path)
 if(privateData){
 const owner=session?.email
 if(!await ensureSession()||session?.email!==owner){if(!session)accountPage();throw Error('Entra a tu cuenta para consultar tus bots.')}
