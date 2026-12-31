@@ -5,14 +5,16 @@ set local lock_timeout='3s';
 set local statement_timeout='30s';
 -- Issue #133: helpers for the independent table Poisson engine.
 -- Include in the transactional forward proposal; not a standalone deployment.
-create or replace function scanner.table_poisson_stats(
- p_lid integer, p_season integer, p_win integer, p_cutoff timestamptz
+create or replace function scanner.table_poisson_all_stats(
+ p_lid integer,p_season integer,p_wins integer[],p_cutoff timestamptz
 ) returns jsonb language sql stable set search_path='' as $$
- -- Current cut only. Never retrospectively reconstruct a forecast using current FT data.
- with valid as (
+ -- Read the canonical historical pool once, even when several windows are requested.
+ with requested as materialized (
+   select distinct w win from unnest(p_wins) w where w in (0,5,10,15)
+ ), valid as (
    select 1 from public.sc_leagues l
-   where l.id=p_lid and l.season=p_season and l.active
-     and p_win in (0,5,10,15) and p_cutoff=now()
+   where l.id=p_lid and l.season=p_season and l.active and p_cutoff=now()
+     and exists(select 1 from requested)
  ), active_teams as materialized (
    select distinct team from (
      select g.h team from public.sc_games g where g.lid=p_lid and g.season=p_season and g.h>0
@@ -21,22 +23,32 @@ create or replace function scanner.table_poisson_stats(
    ) t where exists(select 1 from valid)
  ), eligible as materialized (
    select f.* from valid cross join lateral scanner.window_training_games(p_lid,p_cutoff) f
- ), venue_games as (
+ ), venue_games as materialized (
    select 'home' side,f.h team,f.season,f.hg gf,f.ag ga,row_number() over(partition by f.h order by f.kick desc,f.id desc) rn
    from eligible f join active_teams t on t.team=f.h
    union all
    select 'away',f.a,f.season,f.ag,f.hg,row_number() over(partition by f.a order by f.kick desc,f.id desc)
    from eligible f join active_teams t on t.team=f.a
  ), per_team as (
-   select side,team,count(*)::int gp,sum(gf)::bigint gf,sum(ga)::bigint ga
-   from venue_games where (p_win=0 and season=p_season) or (p_win>0 and rn<=p_win)
-   group by side,team
+   select w.win,side,team,count(*)::int gp,sum(gf)::bigint gf,sum(ga)::bigint ga
+   from venue_games cross join requested w
+   where (w.win=0 and season=p_season) or (w.win>0 and rn<=w.win)
+   group by w.win,side,team
  ), by_side as (
-   select side,jsonb_build_object('summary',jsonb_build_object('gp',sum(gp),'gf',sum(gf),'ga',sum(ga)),
+   select win,side,jsonb_build_object('summary',jsonb_build_object('gp',sum(gp),'gf',sum(gf),'ga',sum(ga)),
        'teams',jsonb_object_agg(team::text,jsonb_build_object('gp',gp,'gf',gf,'ga',ga))) payload
-   from per_team group by side
+   from per_team group by win,side
+ ), by_win as (
+   select win,jsonb_object_agg(side,payload) payload from by_side group by win
  )
- select jsonb_object_agg(side,payload) from by_side
+ select jsonb_object_agg(win::text,payload) from by_win
+$$;
+revoke all on function scanner.table_poisson_all_stats(integer,integer,integer[],timestamptz) from public,anon,authenticated;
+
+create or replace function scanner.table_poisson_stats(
+ p_lid integer,p_season integer,p_win integer,p_cutoff timestamptz
+) returns jsonb language sql stable set search_path='' as $$
+ select scanner.table_poisson_all_stats(p_lid,p_season,array[p_win],p_cutoff)->p_win::text
 $$;
 revoke all on function scanner.table_poisson_stats(integer,integer,integer,timestamptz) from public,anon,authenticated;
 
@@ -119,15 +131,20 @@ begin
        'table_poisson_v1',$after$, 1, false),
   ($sig$scanner.scan_poisson_windows(timestamptz)$sig$, $before$b.poisson_window in (5, 10, 15)$before$, $after$(b.poisson_window in (5, 10, 15) or b.model = 'table_poisson_v1')$after$, 4, false),
   ($sig$scanner.scan_poisson_windows(timestamptz)$sig$, $before$  fixtures as materialized (
-    select g.id, g.lid, g.season, g.h, g.a, g.kick, w.win, wf.*$before$, $after$  table_inputs as materialized (
-    select x.lid,x.season,x.win,scanner.table_poisson_stats(x.lid,x.season,x.win,p_as_of) as stats
-    from (
-      select distinct l.id lid,l.season,b.poisson_window win
-      from public.sc_bots b join public.sc_leagues l on l.id=any(b.leagues) and l.active
-      where b.model='table_poisson_v1' and b.deleted_at is null and scanner.bot_access_ok(b)
-        and exists (select 1 from public.sc_games g where g.lid=l.id and g.season=l.season
-          and g.status='NS' and g.kick>p_as_of and g.kick<=p_as_of+interval '48 hours')
-    ) x
+    select g.id, g.lid, g.season, g.h, g.a, g.kick, w.win, wf.*$before$, $after$  table_leagues as materialized (
+    select l.id lid,l.season,array_agg(distinct b.poisson_window) wins
+    from public.sc_bots b join public.sc_leagues l on l.id=any(b.leagues) and l.active
+    where b.model='table_poisson_v1' and b.deleted_at is null and scanner.bot_access_ok(b)
+      and exists (select 1 from public.sc_games g where g.lid=l.id and g.season=l.season
+        and g.status='NS' and g.kick>p_as_of and g.kick<=p_as_of+interval '48 hours')
+    group by l.id,l.season
+  ),
+  table_payloads as materialized (
+    select lid,season,wins,scanner.table_poisson_all_stats(lid,season,wins,p_as_of) payload from table_leagues
+  ),
+  table_inputs as materialized (
+    select p.lid,p.season,w.win,p.payload->w.win::text stats
+    from table_payloads p cross join lateral unnest(p.wins) w(win)
   ),
   fixtures as materialized (
     select g.id, g.lid, g.season, g.h, g.a, g.kick, w.win, wf.*,
@@ -174,6 +191,8 @@ begin
   ($sig$scanner.freeze_model()$sig$, $before$  g_row record;
 begin$before$, $after$  g_row record;
   tp jsonb;
+  table_wins integer[];
+  table_stats jsonb;
 begin$after$, 1, false),
   ($sig$scanner.freeze_model()$sig$, $before$  return new;
 end$before$, $after$  -- Independent model; leave legacy snapshots and Consensus untouched.
@@ -181,11 +200,13 @@ end$before$, $after$  -- Independent model; leave legacy snapshots and Consensus
     select id,lid,season,h,a,kick into g_row from public.sc_games
       where id=new.fid and status='NS' and kick=new.kickoff;
     if found then
-      for w in select distinct sb.poisson_window from public.sc_bots sb
-        where sb.model='table_poisson_v1' and sb.deleted_at is null and scanner.bot_access_ok(sb)
-          and g_row.lid=any(sb.leagues)
-      loop
-        tp:=scanner.table_poisson_prediction(scanner.table_poisson_stats(g_row.lid,g_row.season,w,now()),g_row.h,g_row.a,w);
+      select array_agg(distinct sb.poisson_window) into table_wins from public.sc_bots sb
+      where sb.model='table_poisson_v1' and sb.deleted_at is null and scanner.bot_access_ok(sb)
+        and g_row.lid=any(sb.leagues);
+      if table_wins is not null then
+      table_stats:=scanner.table_poisson_all_stats(g_row.lid,g_row.season,table_wins,now());
+      foreach w in array table_wins loop
+        tp:=scanner.table_poisson_prediction(table_stats->w::text,g_row.h,g_row.a,w);
         if tp->'probabilities' is not null then
           tp:=tp||jsonb_build_object('observed_at',now());
           if w=0 then
@@ -197,6 +218,7 @@ end$before$, $after$  -- Independent model; leave legacy snapshots and Consensus
           end if;
         end if;
       end loop;
+      end if;
     end if;
   end if;
   return new;

@@ -8,7 +8,7 @@ Modelo independiente `table_poisson_v1`. No reemplaza Poisson de fuerzas ni modi
 - Se reutilizan reglas de cuotas, probabilidad, EV, frecuencia, liga, silencio y horarios de bots. Cada ventana conserva su clave de historial independiente. El backtest sólo puede usar observaciones propias anteriores al inicio, no datos actuales reconstruidos para partidos pasados; no se garantiza que exista muestra al activar. Los filtros rentables necesitan acumular historial suficiente.
 - El Profit de liga/mercado en Telegram para este modelo se limita a la ventana congelada en la señal; cambiar el bot no mezcla su historial de ventanas. Los demás modelos conservan la semántica previa.
 - El laboratorio comparativo Copilot mantiene su universo previo; este modelo no se incorpora automáticamente a Consensus ni a las comparativas actuales.
-- No se crean nuevos cron ni peticiones al proveedor. Los cálculos por liga/ventana se materializan durante la consulta de posibles y el scanner existente. El snapshot de cuotas también incorpora el modelo si hay configuración y snapshot base disponible.
+- No se crean nuevos cron ni peticiones al proveedor. El scanner materializa una lectura del conjunto canónico por liga y calcula conjuntamente las ventanas solicitadas. El snapshot de cuotas reutiliza una única lectura por fixture para las ventanas configuradas; Posibles calcula solo la ventana solicitada. No se comparte caché entre transacciones ni se escriben datos auxiliares.
 
 ## Despliegue (pendiente, no ejecutado por este PR)
 

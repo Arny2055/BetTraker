@@ -5,7 +5,7 @@ alter table public.sc_bots add constraint sc_bots_model_check check(model in
 create function public.sc_capacity() returns jsonb language sql as $$select jsonb_build_object('permissions','{}'::jsonb)$$;
 -- Production-equivalent league summary: regression of window isolation for new model.
 create function scanner.alert_league_profit(p_bot uuid,p_model text,p_lid integer,p_market text,p_fid integer)
-returns jsonb language sql stable set search_path='' as $
+returns jsonb language sql stable set search_path='' as $$
  select jsonb_build_object(
   'league',jsonb_build_object('n',count(*),'profit',round(sum(p.profit),2)),
   'market',jsonb_build_object('n',count(*) filter(where p.market=p_market),'profit',round(sum(p.profit) filter(where p.market=p_market),2)))
@@ -13,7 +13,7 @@ returns jsonb language sql stable set search_path='' as $
  where p.bot=p_bot and p.rules->>'model'=p_model and g.lid=p_lid and p.fid<>p_fid
  and p.eval_state='eligible' and p.profit<>0 and p.created<=now()
  and g.status in ('FT','AET','PEN') and g.hg is not null and g.ag is not null
-$;
+$$;
 \ir ../docs/proposals/table-poisson-bots.sql
 
 do $$
@@ -23,7 +23,7 @@ declare
  b_ids uuid[]:=array[gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid()];
  wins int[]:=array[0,5,10,15]; w int; j int; i int;
  k timestamptz:=now()+interval '6 hours'; seen_at timestamptz:=now()-interval '2 minutes';
- s jsonb; p jsonb; pos jsonb; snap jsonb; bt jsonb; wanted float8[]:=array[0.8318958755496457,0.7049746820185745,0.7631336087339674,0.7849501823833465];
+ all_stats jsonb; s jsonb; p jsonb; pos jsonb; snap jsonb; bt jsonb; wanted float8[]:=array[0.8318958755496457,0.7049746820185745,0.7631336087339674,0.7849501823833465];
  wanted_x float8[]:=array[2.6666666666666665,2.299319727891157,2.4490740740740744,2.512110726643599];
  wanted_y float8[]:=array[0.5,0.8265306122448981,0.6805555555555557,0.6245674740484429];
  hist_key text; n_before int;
@@ -45,10 +45,13 @@ begin
  (91201,777,2026,1,2,'T1','T2',k,'NS',1.5,1.0,15,15,public.sc_poisson(1.5,1.0)),
  (91202,777,2026,3,2,'T3','T2',k+interval '1 hour','NS',1,1,0,15,null);
  assert scanner.table_poisson_stats(777,2026,5,now()-interval '1 second') is null, 'historical recomputation permitted';
+ all_stats:=scanner.table_poisson_all_stats(777,2026,array[0,5,10,15,5,7],now());
+ assert (select count(*) from jsonb_object_keys(all_stats))=4;
  for j in 1..4 loop
   w:=wins[j];
   insert into public.sc_bots(id,owner,model,poisson_window,leagues,markets) values(b_ids[j],u,'table_poisson_v1',w,array[777],array['1','O']);
   s:=scanner.table_poisson_stats(777,2026,w,now());
+  assert s=all_stats->w::text, 'batch stats not equal to individual window';
   assert (s#>>'{home,summary,gf}')::float8/(s#>>'{home,summary,gp}')::float8=1.5;
   assert (s#>>'{away,summary,gf}')::float8/(s#>>'{away,summary,gp}')::float8=2;
   p:=scanner.table_poisson_prediction(s,1,2,w);
@@ -132,6 +135,7 @@ do $$begin
  assert not(public.sc_capacity()?'table_poisson_ready');
  assert strpos(pg_get_functiondef('scanner.alert_league_profit(uuid,text,integer,text,integer)'::regprocedure),'table_poisson_v1')=0;
  assert to_regprocedure('scanner.table_poisson_stats(integer,integer,integer,timestamptz)') is null;
+ assert to_regprocedure('scanner.table_poisson_all_stats(integer,integer,integer[],timestamptz)') is null;
  assert exists(select 1 from scanner.market_history where model='table_poisson_v1:w5');
  assert scanner.model_history_key('geo_poisson_v1',5)='geo_poisson_v1:w5';
 end$$;

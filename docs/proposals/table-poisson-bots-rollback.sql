@@ -31,11 +31,13 @@ begin
     select id,lid,season,h,a,kick into g_row from public.sc_games
       where id=new.fid and status='NS' and kick=new.kickoff;
     if found then
-      for w in select distinct sb.poisson_window from public.sc_bots sb
-        where sb.model='table_poisson_v1' and sb.deleted_at is null and scanner.bot_access_ok(sb)
-          and g_row.lid=any(sb.leagues)
-      loop
-        tp:=scanner.table_poisson_prediction(scanner.table_poisson_stats(g_row.lid,g_row.season,w,now()),g_row.h,g_row.a,w);
+      select array_agg(distinct sb.poisson_window) into table_wins from public.sc_bots sb
+      where sb.model='table_poisson_v1' and sb.deleted_at is null and scanner.bot_access_ok(sb)
+        and g_row.lid=any(sb.leagues);
+      if table_wins is not null then
+      table_stats:=scanner.table_poisson_all_stats(g_row.lid,g_row.season,table_wins,now());
+      foreach w in array table_wins loop
+        tp:=scanner.table_poisson_prediction(table_stats->w::text,g_row.h,g_row.a,w);
         if tp->'probabilities' is not null then
           tp:=tp||jsonb_build_object('observed_at',now());
           if w=0 then
@@ -47,6 +49,7 @@ begin
           end if;
         end if;
       end loop;
+      end if;
     end if;
   end if;
   return new;
@@ -54,6 +57,8 @@ end$before$, $after$  return new;
 end$after$, 1, false),
   ($sig$scanner.freeze_model()$sig$, $before$  g_row record;
   tp jsonb;
+  table_wins integer[];
+  table_stats jsonb;
 begin$before$, $after$  g_row record;
 begin$after$, 1, false),
   ($sig$public.sc_bot_possibles(uuid)$sig$, $before$from boards_window where ((b.poisson_window=0 and hn>=4 and an>=4) or (b.poisson_window>0 and hn=b.poisson_window and an=b.poisson_window)) and model_probs is not null$before$, $after$from boards_window where hn = b.poisson_window and an = b.poisson_window and model_probs is not null$after$, 1, false),
@@ -95,15 +100,20 @@ begin$after$, 1, false),
     where g.status = 'NS'
       and (wf.home_n is not null or t.stats is not null)$before$, $after$    cross join lateral scanner.poisson_window_fixture(g.lid, g.season, g.h, g.a, g.kick, w.win, p_as_of) wf
     where g.status = 'NS'$after$, 1, false),
-  ($sig$scanner.scan_poisson_windows(timestamptz)$sig$, $before$  table_inputs as materialized (
-    select x.lid,x.season,x.win,scanner.table_poisson_stats(x.lid,x.season,x.win,p_as_of) as stats
-    from (
-      select distinct l.id lid,l.season,b.poisson_window win
-      from public.sc_bots b join public.sc_leagues l on l.id=any(b.leagues) and l.active
-      where b.model='table_poisson_v1' and b.deleted_at is null and scanner.bot_access_ok(b)
-        and exists (select 1 from public.sc_games g where g.lid=l.id and g.season=l.season
-          and g.status='NS' and g.kick>p_as_of and g.kick<=p_as_of+interval '48 hours')
-    ) x
+  ($sig$scanner.scan_poisson_windows(timestamptz)$sig$, $before$  table_leagues as materialized (
+    select l.id lid,l.season,array_agg(distinct b.poisson_window) wins
+    from public.sc_bots b join public.sc_leagues l on l.id=any(b.leagues) and l.active
+    where b.model='table_poisson_v1' and b.deleted_at is null and scanner.bot_access_ok(b)
+      and exists (select 1 from public.sc_games g where g.lid=l.id and g.season=l.season
+        and g.status='NS' and g.kick>p_as_of and g.kick<=p_as_of+interval '48 hours')
+    group by l.id,l.season
+  ),
+  table_payloads as materialized (
+    select lid,season,wins,scanner.table_poisson_all_stats(lid,season,wins,p_as_of) payload from table_leagues
+  ),
+  table_inputs as materialized (
+    select p.lid,p.season,w.win,p.payload->w.win::text stats
+    from table_payloads p cross join lateral unnest(p.wins) w(win)
   ),
   fixtures as materialized (
     select g.id, g.lid, g.season, g.h, g.a, g.kick, w.win, wf.*,
@@ -139,5 +149,6 @@ end $constraints$;
 drop function scanner.table_poisson_prediction(jsonb,integer,integer,integer);
 drop function scanner.table_poisson_markets(float8,float8);
 drop function scanner.table_poisson_stats(integer,integer,integer,timestamptz);
+drop function scanner.table_poisson_all_stats(integer,integer,integer[],timestamptz);
 notify pgrst,'reload schema';
 commit;
