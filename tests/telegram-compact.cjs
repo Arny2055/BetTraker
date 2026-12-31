@@ -42,7 +42,7 @@ assert.match(message({...pick,ev:'-12.345'}),/<b>-12\.35%<\/b>/)
 for(const ev of [null,undefined,'', ' ', 'NaN',Infinity,false]){
  assert.match(message({...pick,ev}),/EV\) · No disponible/)
 }
-for(const [model,label] of Object.entries({geo_poisson_v1:'Poisson geométrico',force_poisson_v1:'Poisson de fuerzas',maher_poisson_v1:'Poisson Maher',dixon_coles_poisson_v1:'Poisson Dixon-Coles',cmp_poisson_v1:'Poisson Conway-Maxwell',consensus_v1:'Consensus adaptativo',frequency_bayes_v1:'Frecuencia bayesiana',frequency_pure_v1:'Frecuencia pura'})){
+for(const [model,label] of Object.entries({geo_poisson_v1:'Poisson geométrico',force_poisson_v1:'Poisson de fuerzas',table_poisson_v1:'Poisson de tablas',maher_poisson_v1:'Poisson Maher',dixon_coles_poisson_v1:'Poisson Dixon-Coles',cmp_poisson_v1:'Poisson Conway-Maxwell',consensus_v1:'Consensus adaptativo',frequency_bayes_v1:'Frecuencia bayesiana',frequency_pure_v1:'Frecuencia pura'})){
  assert.ok(message({...pick,model}).includes('Modelo · <b>'+label+'</b>'))
 }
 assert.ok(message({...pick,model:'new<&>'}).includes('Modelo · <b>new&lt;&amp;&gt;</b>'))

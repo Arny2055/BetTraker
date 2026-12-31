@@ -9,7 +9,7 @@ const labels:Record<string,string>={'1':'Victoria local','X':'Empate','2':'Victo
 function html(value:unknown){
  return String(value??'').replace(/[\r\n\t]+/g,' ').trim().replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
 }
-const models:Record<string,string>={'geo_poisson_v1':'Poisson geométrico','force_poisson_v1':'Poisson de fuerzas','maher_poisson_v1':'Poisson Maher','dixon_coles_poisson_v1':'Poisson Dixon-Coles','cmp_poisson_v1':'Poisson Conway-Maxwell','consensus_v1':'Consensus adaptativo','frequency_pure_v1':'Frecuencia pura','frequency_bayes_v1':'Frecuencia bayesiana'};
+const models:Record<string,string>={'geo_poisson_v1':'Poisson geométrico','force_poisson_v1':'Poisson de fuerzas','table_poisson_v1':'Poisson de tablas','maher_poisson_v1':'Poisson Maher','dixon_coles_poisson_v1':'Poisson Dixon-Coles','cmp_poisson_v1':'Poisson Conway-Maxwell','consensus_v1':'Consensus adaptativo','frequency_pure_v1':'Frecuencia pura','frequency_bayes_v1':'Frecuencia bayesiana'};
 function modelLabel(value:unknown){
  const key=typeof value==='string'?value.trim():''
  return key?(Object.hasOwn(models,key)?models[key]:key):'No disponible'
