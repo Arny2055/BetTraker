@@ -2079,9 +2079,41 @@ async function loadEvProfitDecisions(bot,alive){
   cursor=next
  }
 }
+function botFilteredProfit(statsRows){
+ if(!Array.isArray(statsRows))throw Error('Historial de filtros inválido')
+ const names=['','EV','Probabilidad','EV + Probabilidad','Cuota','EV + Cuota','Probabilidad + Cuota','EV + Probabilidad + Cuota']
+ const seen=new Set(),items=[]
+ for(const r of statsRows){
+  if(!r||!Number.isInteger(r.mask)||!names[r.mask]||!Number.isInteger(r.subset))throw Error('Combinación inválida')
+  // Comparisons share the same picks. Count only the complete mask per market.
+  if(r.mask!==r.subset)continue
+  const key=JSON.stringify([r.market,r.mask])
+  if(!r.market||seen.has(key)||![r.total,r.approved,r.settled,r.muted_pass].every(n=>Number.isSafeInteger(n)&&n>=0)||
+     r.approved>r.total||r.settled>r.approved||r.muted_pass>r.approved||
+     (r.settled?!Number.isFinite(r.profit):r.profit!==null))throw Error('Muestra inválida')
+  seen.add(key);items.push(r)
+ }
+ if(!items.length)return '<small>Aún no hay decisiones de filtros registradas para las reglas y la ventana actuales.</small>'
+ const sum=k=>items.reduce((n,r)=>n+(r[k]??0),0),money=n=>'<strong class="'+(n>0?'pos':n<0?'neg':'')+'">'+signed(n)+'</strong>'
+ const detail=r=>'<div class=btScopeRow><span>'+esc(labels[r.market]||r.market)+' · '+names[r.mask]+'<small>'+r.approved+' de '+r.total+' aprobadas · '+r.settled+' liquidadas</small></span>'+(r.settled?money(r.profit):'—')+'</div>'
+ return '<h2>'+(sum('settled')?money(sum('profit')):'—')+'</h2><p>'+sum('approved')+' de '+sum('total')+' aprobadas · '+sum('settled')+' liquidadas · '+sum('muted_pass')+' aprobadas en silencio</p>'+
+  (sum('settled')?'':'<p>Sin señales aprobadas con resultado confirmado.</p>')+
+  '<div class=btScopeRows>'+items.map(detail).join('')+'</div>'+
+  '<small>Primera evaluación con las reglas y la ventana actuales. Cada señal debe pasar todos los filtros activos en ese momento. Se usa el stake registrado en cada señal, sin la simulación de abajo. Incluye bots silenciados y no acredita envío por Telegram.</small>'
+}
+async function loadBotFilteredProfit(b,node){
+ if(!b.canEvFilter||!node?.isConnected)return
+ try{
+  const result=await request('rest/v1/rpc/sc_bot_bands',{target:b.id,op:'get'})
+  if(node.isConnected)node.innerHTML=botFilteredProfit(result.stats)
+ }catch{
+  if(node.isConnected)node.textContent='No se pudo consultar el Profit con filtros. Actualiza para reintentar.'
+ }
+}
 function profitPanel(b,ps){
 const area=$('detail')
-area.innerHTML='<section><h3>Stake fijo por señal</h3><form id=stakeForm><div class=row><label>Stake<input name=amount type=number inputmode=decimal min=0.01 max=999999999999.99 step=0.01 required value="'+b.stake+'"></label><label>Medida<select name=unit><option value=u>Unidades</option><option value=MXN>Pesos MXN</option></select></label></div><button class=on>Guardar stake</button> <small role=status id=stakeNotice></small></form><p>Simulación con el mismo stake para todo el historial de este bot. Las señales pendientes, anuladas, aplazadas y reprogramadas quedan fuera del ROI.</p></section><section id=totals></section>'
+area.innerHTML=(b.canEvFilter?'<section><em>PROFIT CON FILTROS</em><div id=botFilteredProfit role=status>Consultando decisiones de filtros…</div></section>':'')+'<section><h3>Stake fijo por señal</h3><form id=stakeForm><div class=row><label>Stake<input name=amount type=number inputmode=decimal min=0.01 max=999999999999.99 step=0.01 required value="'+b.stake+'"></label><label>Medida<select name=unit><option value=u>Unidades</option><option value=MXN>Pesos MXN</option></select></label></div><button class=on>Guardar stake</button> <small role=status id=stakeNotice></small></form><p>Simulación con el mismo stake para todo el historial de este bot. Las señales pendientes, anuladas, aplazadas y reprogramadas quedan fuera del ROI.</p></section><section id=totals></section>'
+if(b.canEvFilter)loadBotFilteredProfit(b,$('botFilteredProfit'))
 const form=$('stakeForm'),notice=$('stakeNotice'),out=$('totals')
 form.elements.unit.value=b.stake_unit
 let evDecisions=null
@@ -2089,7 +2121,7 @@ function preview(){
 const amount=form.elements.amount.valueAsNumber,unit=form.elements.unit.value
 if(!form.checkValidity()){out.textContent='Elige un stake positivo con hasta dos decimales.';return}
 const s=stats(ps,amount),openRisk=new Set([...out.querySelectorAll('details[data-profit-risk][open]')].map(d=>d.dataset.profitRisk))
-out.innerHTML='<em>PROFIT NETO · TOTAL DEL BOT</em><h2>'+signed(s.profit)+' '+unit+'</h2><p>ROI '+s.roi+' · Total apostado '+fmt(s.total)+' '+unit+'</p><p>'+s.wins+' ganadas · '+s.losses+' perdidas<br>'+s.pending+' pendientes · '+s.voided+' anuladas<br>'+s.postponed+' aplazadas · '+s.rescheduled+' reprogramadas</p>'+yieldComparison(b,ps,amount,unit)+(b.canEvFilter&&b.model!==pureFrequency?evStrategyProfit(b,ps,evDecisions,amount,unit,openRisk):'')+clvSummary(ps)+marketBreakdown(b,ps,amount,unit,true,true,openRisk)
+out.innerHTML='<em>PROFIT NETO · TOTAL DEL BOT (TODAS LAS SEÑALES)</em><h2>'+signed(s.profit)+' '+unit+'</h2><p>ROI '+s.roi+' · Total apostado '+fmt(s.total)+' '+unit+'</p><p>'+s.wins+' ganadas · '+s.losses+' perdidas<br>'+s.pending+' pendientes · '+s.voided+' anuladas<br>'+s.postponed+' aplazadas · '+s.rescheduled+' reprogramadas</p>'+yieldComparison(b,ps,amount,unit)+(b.canEvFilter&&b.model!==pureFrequency?evStrategyProfit(b,ps,evDecisions,amount,unit,openRisk):'')+clvSummary(ps)+marketBreakdown(b,ps,amount,unit,true,true,openRisk)
 }
 form.oninput=()=>{notice.textContent='Vista previa';preview()}
 form.onsubmit=async e=>{
