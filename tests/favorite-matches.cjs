@@ -26,7 +26,7 @@ const context = vm.createContext({
  app:makeNode(),window:{scrollY:0,scrollTo(){},addEventListener(){},removeEventListener(){}},
  navigator:{onLine:true},localStorage:{getItem:()=>null,setItem(){}},
  date,time:d=>new Date(d).toISOString().slice(11,16),zone:'America/Mexico_City',day:today,version:1,tab:'games',session:{email:'test@example.invalid'},
- leagues:[league],availableModels:()=>'',boardModel:'geo',consensusModel:'consensus',
+ leagues:[league],availableModels:()=>'',availableBoardModels:()=>'',boardModel:'geo',tablePoissonModel:'table_poisson_v1',consensusModel:'consensus',
  esc:x=>String(x??''),fmt:x=>Number(x).toFixed(2),nation:x=>({flag:'●',name:x}),card:g=>'Detalles '+g.id,
  pushOptions:[['goal','Goles'],['finish','Final']],defaultEvents:['start','goal','finish'],pushControl:()=>'',togglePhone:async()=>{},jumpGame:null,
  setInterval:f=>{if(intervalCount++%3===0)timer=f;return intervalCount},clearInterval(){},

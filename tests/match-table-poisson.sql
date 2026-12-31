@@ -32,7 +32,7 @@ begin
  assert not (v->'models' ? 'table_poisson_v1:w5');
  assert not (v->'models' ? 'consensus_v1');
  assert (scanner.match_prematch_snapshot(1,true)->'models') ? 'consensus_v1';
- assert (v->'models'-'table_poisson_v1')=old->'models';
+ assert ((v->'models')-'table_poisson_v1'::text)=(old->'models');
  assert v->'prices'=old->'prices', 'do not change existing fallback prices';
  assert scanner.match_prematch_snapshot(2,false)->'models'='{}'::jsonb;
  assert not has_function_privilege('anon','scanner.match_prematch_snapshot(integer,boolean)','EXECUTE');

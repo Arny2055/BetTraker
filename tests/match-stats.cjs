@@ -19,7 +19,7 @@ view.querySelectorAll=s=>s==='.fixture[open]'?opened:[]
 view.querySelector=s=>s==='[data-game="11"]'&&opened.length?match:null
 const context=vm.createContext({
  $,document:{createElement:makeNode,hidden:false,addEventListener(){},removeEventListener(){}},app:makeNode(),window:{scrollY:0,scrollTo(){},addEventListener(){},removeEventListener(){}},navigator:{onLine:true},localStorage:{getItem:()=>null,setItem(){}},
- date:()=>today,time:()=> '11:00',zone:'America/Mexico_City',day:today,version:1,tab:'games',session:{email:'test@example.invalid'},leagues:[league],availableModels:()=>'',boardModel:'geo',consensusModel:'consensus',
+ date:()=>today,time:()=> '11:00',zone:'America/Mexico_City',day:today,version:1,tab:'games',session:{email:'test@example.invalid'},leagues:[league],availableModels:()=>'',availableBoardModels:()=>'',boardModel:'geo',tablePoissonModel:'table_poisson_v1',consensusModel:'consensus',
  esc:s=>String(s??'').replaceAll('<','&lt;'),fmt:x=>Number(x).toFixed(2),nation:x=>({flag:'●',name:x}),card:()=>'',pushOptions:[],defaultEvents:[],pushControl:()=>'',togglePhone:async()=>{},jumpGame:null,
  setInterval:f=>{timers.push(f);return timers.length},clearInterval(){},queueMicrotask:f=>Promise.resolve().then(f),
  request:async (path,data)=>{calls.push({path,data});return currentResponse},api:async()=>[],render:()=>{},accountPage:()=>{},error:e=>{throw Error(e)}
