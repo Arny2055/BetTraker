@@ -83,7 +83,16 @@ jobs:
           PGPASSWORD: test
         run: |
           createdb -h 127.0.0.1 -U postgres league_tables_test
-          psql -X -h 127.0.0.1 -U postgres -d league_tables_test -v ON_ERROR_STOP=1 -f tests/league-venue-tables.sql
+          canonical=$(mktemp)
+          trap 'rm -f "$canonical"' EXIT
+          python3 - <<'PYTHON' > "$canonical"
+          from pathlib import Path
+          s = Path("docs/proposals/bot-poisson-windows.sql").read_text()
+          start = s.index("create or replace function scanner.window_training_games(")
+          end = s.index("revoke all on function scanner.window_training_games", start)
+          print(s[start:end])
+          PYTHON
+          psql -X -h 127.0.0.1 -U postgres -d league_tables_test -v ON_ERROR_STOP=1 -v canonical_file="$canonical" -f tests/league-venue-parity.sql
           dropdb -h 127.0.0.1 -U postgres league_tables_test
   capacity-sql:
     runs-on: ubuntu-latest

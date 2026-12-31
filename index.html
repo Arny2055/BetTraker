@@ -1464,25 +1464,31 @@ const leagueTableCache=new Map()
 let leagueTableTab='matches',leagueTableSide='home',leagueTableWin='season',leagueTableSession=null
 const leagueTableWindows=[['season','Temp.'],['5','Últ. 5'],['10','Últ. 10'],['15','Últ. 15']]
 function leagueTableHtml(data,side='home',win='season'){
- const tbl=data?.tables?.[win]?.[side],rows=tbl?.rows||[],sum=tbl?.summary||{}
- const sideLabel=side==='home'?'Tabla Local':'Tabla Visitante'
+ const tableWin=data?.tables?.[win],tbl=tableWin?.[side],rows=tbl?.rows||[],sum=tbl?.summary||{},pool=tableWin?.model_pool
+ const sideLabel=side==='home'?'Tabla Local':'Tabla Visitante',target=win==='season'?0:Number(win)
  const winLabel=win==='season'?'Temporada '+esc(data?.season??''):'Últimos '+esc(win)+' ('+(side==='home'?'en casa':'de visita')+')'
- const avgGf=sum.avg_gf==null?'—':Number(sum.avg_gf).toFixed(2),avgGa=sum.avg_ga==null?'—':Number(sum.avg_ga).toFixed(2)
+ const mean=v=>v!=null&&Number.isFinite(Number(v))?Number(v).toFixed(2):'—'
+ const avgGf=mean(sum.avg_gf),avgGa=mean(sum.avg_ga),played=rows.filter(r=>Number(r.gp)>0).length,complete=target?rows.filter(r=>Number(r.gp)===target).length:0
  const controls='<div class=lgSideTabs role=group aria-label="Condición">'
   +'<button type=button data-lg-side=home aria-pressed="'+(side==='home')+'">Tabla Local</button>'
   +'<button type=button data-lg-side=away aria-pressed="'+(side==='away')+'">Tabla Visitante</button>'
   +'</div><div class=lgWinTabs role=group aria-label="Ventana de partidos">'
   +leagueTableWindows.map(([k,t])=>'<button type=button data-lg-win="'+k+'" aria-pressed="'+(win===k)+'">'+t+'</button>').join('')
   +'</div>'
- if(!rows.length)return controls+'<div class=lgTableCard><div class=lgTableHead><strong>'+sideLabel+' · '+winLabel+'</strong></div><p style="padding:12px;margin:0"><small>Sin resultados FT disponibles para esta liga en la ventana seleccionada.</small></p></div>'
- const body=rows.map((r,idx)=>{
-  const gd=Number(r.gd||0),gdText=(gd>0?'+':'')+gd,ppg=Number(r.ppg||0).toFixed(2)
-  return '<tr><td>'+(idx+1)+'</td><td><div class=lgTeamRow>'+crest(r.id,r.name)+'<span>'+esc(r.name)+'</span></div></td><td class=lgGp>'+Number(r.gp||0)+'</td><td>'+Number(r.w||0)+'</td><td>'+Number(r.d||0)+'</td><td>'+Number(r.l||0)+'</td><td class=lgGf>'+Number(r.gf||0)+'</td><td class=lgGa>'+Number(r.ga||0)+'</td><td>'+gdText+'</td><td class=lgPts>'+Number(r.pts||0)+'</td><td class=lgPpg>'+ppg+'</td></tr>'
+ const title='<div class=lgTableCard><div class=lgTableHead><strong>'+sideLabel+' · '+winLabel+'</strong></div>'
+ if(!rows.length||!played)return controls+title+'<p style="padding:12px;margin:0"><small>Sin resultados FT elegibles para esta liga en la ventana seleccionada.</small></p></div>'
+ let rank=0
+ const body=rows.map(r=>{
+  const gp=Number(r.gp||0),gd=Number(r.gd||0),gdText=(gd>0?'+':'')+gd,ppg=gp>0?mean(r.ppg):'—'
+  const coverage=target&&gp<target?' <small title="Muestra incompleta de '+target+' partidos">/ '+target+'</small>':''
+  return '<tr><td>'+(gp>0?++rank:'—')+'</td><td><div class=lgTeamRow>'+crest(r.id,r.name)+'<span>'+esc(r.name)+'</span></div></td><td class=lgGp>'+gp+coverage+'</td><td>'+Number(r.w||0)+'</td><td>'+Number(r.d||0)+'</td><td>'+Number(r.l||0)+'</td><td class=lgGf>'+Number(r.gf||0)+'</td><td class=lgGa>'+Number(r.ga||0)+'</td><td>'+gdText+'</td><td class=lgPts>'+Number(r.pts||0)+'</td><td class=lgPpg>'+ppg+'</td></tr>'
  }).join('')
- const foot='<tfoot><tr><td></td><td>Media liga ('+Number(sum.teams||rows.length)+')</td><td>'+Number(sum.gp||0)+'</td><td>—</td><td>—</td><td>—</td><td>'+Number(sum.gf||0)+'</td><td>'+Number(sum.ga||0)+'</td><td>—</td><td>—</td><td>'+avgGf+' / '+avgGa+'</td></tr></tfoot>'
- return controls+'<div class=lgTableCard><div class=lgTableHead><strong>'+sideLabel+' · '+winLabel+'</strong><span>Media por partido: <b>'+avgGf+'</b> GF · '+avgGa+' GC</span></div>'
+ const foot='<tfoot><tr><td></td><td>Totales ('+played+'/'+rows.length+')</td><td>'+Number(sum.gp||0)+'</td><td>—</td><td>—</td><td>—</td><td>'+Number(sum.gf||0)+'</td><td>'+Number(sum.ga||0)+'</td><td>—</td><td>—</td><td>—</td></tr></tfoot>'
+ const coverageNote=target?'Muestra completa: '+complete+'/'+rows.length+' equipos con '+target+' PJ. '+(complete<rows.length?'Los demás tienen muestra incompleta. ':''):'Equipos con resultados: '+played+'/'+rows.length+'. '
+ const modelNote=target?(pool&&Number(pool.games)>0?'<div class=lgTableFoot>Referencia Geo/Fuerzas al corte actual · '+Number(pool.games)+' partidos únicos · Media goles local <b>'+mean(pool.mu_home)+'</b> · visitante <b>'+mean(pool.mu_away)+'</b>. No equivale necesariamente a los parámetros de un entrenamiento anterior.</div>':'<div class=lgTableFoot>Referencia de goles del modelo no disponible.</div>'):''
+ return controls+'<div class=lgTableCard><div class=lgTableHead><strong>'+sideLabel+' · '+winLabel+'</strong><span>Media por partido (esta condición): <b>'+avgGf+'</b> GF · '+avgGa+' GC</span></div>'
   +'<div class=lgTableWrap><table class=lgStandings><thead><tr><th>#</th><th>Equipo</th><th>PJ</th><th>G</th><th>E</th><th>P</th><th>GF</th><th>GC</th><th>DG</th><th>Pts</th><th>PPP</th></tr></thead><tbody>'+body+'</tbody>'+foot+'</table></div>'
-  +'<div class=lgTableFoot>Solo partidos FT en esa condición ('+(side==='home'?'local como local':'visitante como visitante')+'). '+(win==='season'?'Temporada actual.':'En Últ. 5/10/15 completa con temporada previa si el equipo aún no alcanza el corte.')+' Orden: Pts, DG, GF, PPP.</div></div>'
+  +'<div class=lgTableFoot>'+coverageNote+'Clasificación descriptiva de FT elegibles, '+(side==='home'?'local como local':'visitante como visitante')+'. '+(win==='season'?'Temporada actual.':'Últimos partidos disponibles; puede incluir temporadas anteriores. ')+'Orden: Pts, DG, GF, PPP. No es una clasificación oficial.</div>'+modelNote+'</div>'
 }
 async function loadLeagueTables(root,lid){
  const box=root.querySelector('[data-league-tables]')

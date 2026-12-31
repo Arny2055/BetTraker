@@ -58,13 +58,15 @@ const sampleTables={
       ]}
     },
     '5':{
+      model_pool:{games:12,mu_home:2.1,mu_away:1.3},
       home:{summary:{teams:2,gp:10,gf:28,ga:8,avg_gf:2.8,avg_ga:0.8},rows:[
         {id:529,name:'FC Barcelona',gp:5,w:5,d:0,l:0,gf:16,ga:4,gd:12,pts:15,ppg:3.0},
         {id:541,name:'Real Madrid',gp:5,w:4,d:0,l:1,gf:12,ga:4,gd:8,pts:12,ppg:2.4}
       ]},
-      away:{summary:{teams:2,gp:10,gf:22,ga:7,avg_gf:2.2,avg_ga:0.7},rows:[
+      away:{summary:{teams:3,gp:8,gf:22,ga:7,avg_gf:2.75,avg_ga:0.875},rows:[
         {id:529,name:'FC Barcelona',gp:5,w:4,d:1,l:0,gf:13,ga:3,gd:10,pts:13,ppg:2.6},
-        {id:541,name:'Real Madrid',gp:5,w:3,d:1,l:1,gf:9,ga:4,gd:5,pts:10,ppg:2.0}
+        {id:541,name:'Real Madrid',gp:3,w:2,d:1,l:0,gf:9,ga:4,gd:5,pts:7,ppg:2.33},
+        {id:542,name:'Equipo sin muestra',gp:0,w:0,d:0,l:0,gf:0,ga:0,gd:0,pts:0,ppg:null}
       ]}
     },
     '10':{home:{summary:{teams:2,gp:18,gf:61,ga:17,avg_gf:3.389,avg_ga:0.944},rows:[]},away:{summary:{teams:2,gp:18,gf:57,ga:15,avg_gf:3.167,avg_ga:0.833},rows:[]}},
@@ -79,6 +81,29 @@ assert.match(unitHtml, /FC Barcelona/)
 assert.match(unitHtml, /\+25/)
 assert.match(unitHtml, /2\.70/)
 assert.match(unitHtml, /Media por partido/)
+const partial = vm.runInNewContext(setup + source + `leagueTableHtml(sampleTables,'away','5')`, { document: { getElementById: () => null } })
+assert.match(partial, /Muestra completa: 1\/3/)
+assert.match(partial, /Muestra incompleta de 5 partidos/)
+assert.match(partial, /Equipo sin muestra/)
+assert.match(partial, /12 partidos únicos/)
+assert.match(partial, /Media goles local <b>2\.10/)
+assert.match(partial, /class=lgPpg>—/)
+assert.match(partial, /<tfoot>[\s\S]*<td>—<\/td><\/tr><\/tfoot>/)
+const empty = vm.runInNewContext(setup + source + `leagueTableHtml({tables:{'5':{home:{rows:[{id:1,name:'A',gp:0,ppg:0}],summary:{gp:0}}}}},'home','5')`, { document: { getElementById: () => null } })
+assert.match(empty, /Sin resultados FT elegibles/)
+assert.doesNotMatch(empty, /lgStandings/)
+const parity = fs.readFileSync(path.join(root, 'docs/proposals/league-venue-parity.sql'), 'utf8')
+const parityRollback = fs.readFileSync(path.join(root, 'docs/proposals/league-venue-parity-rollback.sql'), 'utf8')
+for(const sql of [parity, parityRollback]){
+  assert.match(sql, /create or replace function public\.sc_league_tables/)
+  assert.match(sql, /security definer/i)
+  assert.match(sql, /set search_path = ''/)
+  assert.doesNotMatch(sql, /\b(?:grant execute|revoke all|drop function)\b/i)
+}
+assert.match(parity, /scanner\.window_training_games\(p_lid, v_as_of\)/)
+assert.match(parity, /select distinct wkey, id, hg, ag/)
+assert.ok(parityRollback.includes(fwd.slice(fwd.indexOf('create or replace function'), fwd.indexOf('revoke all on function'))))
+
 
 const probe = `
 const check=(v,m)=>{if(!v)throw Error(m)}
@@ -95,6 +120,10 @@ async function run(){
  check(document.querySelector('.lgTableHead').textContent.includes('Tabla Visitante')&&document.querySelector('.lgStandings tbody').textContent.includes('3.00'),'away switch works')
  document.querySelector('[data-lg-win="5"]').click();await wait()
  check(document.querySelector('.lgTableHead').textContent.includes('Últimos 5')&&document.querySelector('.lgStandings tbody').textContent.includes('2.60'),'window 5 switch works')
+ check(document.querySelector('.lgTableCard').textContent.includes('Muestra completa: 1/3'),'partial coverage')
+ check(document.querySelector('.lgTableCard').textContent.includes('12 partidos únicos'),'deduplicated reference')
+ check(document.querySelector('.lgStandings tbody tr:last-child .lgPpg').textContent==='—','missing PPP is not zero')
+ check(document.querySelector('.lgStandings tfoot td:last-child').textContent==='—','PPP column has no goal means')
  check(calls.filter(c=>c.p.endsWith('sc_league_tables')).length===1,'tables should be cached without duplicate RPC calls')
  check(noOverflow(),'body overflow on away last 5')
  stopScores();return {width:window.innerWidth,ok:true}
