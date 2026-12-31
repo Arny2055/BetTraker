@@ -46,7 +46,10 @@ const endIdx = scriptMatch[1].indexOf("$('games').onclick=")
 assert.ok(startIdx > 0 && endIdx > startIdx, 'could not locate edit() boundaries in index.html')
 const editSrc = scriptMatch[1].slice(startIdx, endIdx)
 
-async function runEditScenario({ rowsByIds }) {
+const botModelHelper = scriptMatch[1].slice(scriptMatch[1].indexOf('function availableBotModels('), scriptMatch[1].indexOf('let boardModel='))
+assert.ok(botModelHelper.startsWith('function availableBotModels('))
+
+async function runEditScenario({ rowsByIds, tableReady = false }) {
   const warnings = []
   const elements = new Map()
   const app = { innerHTML: '' }
@@ -113,6 +116,7 @@ async function runEditScenario({ rowsByIds }) {
     dixonModel: 'dixon',
     maherModel: 'maher',
     forceModel: 'force',
+    tablePoissonModel: 'table_poisson_v1',
     pureFrequency: 'frequency_pure_v1',
     bayesFrequency: 'frequency_bayes_v1',
     poissonWindowOf: x => ([0, 5, 10, 15].includes(Number(x?.poisson_window ?? x ?? 0)) ? Number(x?.poisson_window ?? x ?? 0) : 0),
@@ -124,8 +128,8 @@ async function runEditScenario({ rowsByIds }) {
     Error, Set, Number, String, Array, Object, Math, Date, Event: class {}, FormData: class {},
   })
 
-  vm.runInContext(editSrc, ctx, { filename: 'index.html:edit' })
-  await ctx.edit({ id: 7, name: 'Bot Hist', model: 'geo', leagues: [39, 999, 888] }, false, false, false, {})
+  vm.runInContext(botModelHelper + '\n' + editSrc, ctx, { filename: 'index.html:edit' })
+  await ctx.edit({ id: 7, name: 'Bot Hist', model: 'geo', leagues: [39, 999, 888] }, false, false, false, { table_poisson_ready: tableReady })
   return { html: app.innerHTML, warnings }
 }
 
@@ -178,6 +182,9 @@ async function run() {
   assert.ok(!okRun.html.includes('id=leagueLoadWarn'), 'should not show #leagueLoadWarn when lookup succeeds')
   assert.ok(okRun.html.includes('value="999" checked>Spain · Cup Old (histórica/inactiva)'))
   assert.equal(okRun.warnings.length, 0, 'should not warn when lookup succeeds')
+  assert.ok(!okRun.html.includes('value="table_poisson_v1"'), 'Unavailable table engine must not appear')
+  const readyRun=await runEditScenario({rowsByIds: async()=>[],tableReady:true})
+  assert.ok(readyRun.html.includes('value="table_poisson_v1">Poisson de tablas'), 'Ready engine must appear')
 
   console.log('ux-a11y-errors: ok (focus target, reduced motion, executed edit() error/timeout/success, sanitized logs)')
 }
