@@ -1229,6 +1229,7 @@ return allowed?modelOptions:modelOptions.replace('<option value="consensus_v1">C
 function availableBotModels(allowed,tableReady,existingModel){
  return availableModels(allowed)+(tableReady||existingModel===tablePoissonModel?'<option value="table_poisson_v1"'+(tableReady?'':' disabled')+'>Poisson de tablas'+(tableReady?'':' · No disponible')+'</option>':'')
 }
+function availableBoardModels(allowed){return availableModels(allowed)+'<option value="table_poisson_v1">Poisson de tablas</option>'}
 let boardModel=geoModel
 const nationCodes='Algeria:DZ Argentina:AR Armenia:AM Australia:AU Austria:AT Belgium:BE Bolivia:BO Bosnia:BA Chile:CL Colombia:CO Costa-Rica:CR Croatia:HR Cyprus:CY Czech-Republic:CZ Denmark:DK Ecuador:EC Egypt:EG England:GB Ethiopia:ET France:FR Georgia:GE Germany:DE Greece:GR Hungary:HU India:IN Israel:IL Italy:IT Japan:JP Lebanon:LB Macedonia:MK Malta:MT Mexico:MX Morocco:MA Netherlands:NL Nigeria:NG Northern-Ireland:GB Norway:NO Peru:PE Poland:PL Portugal:PT Romania:RO Russia:RU Saudi-Arabia:SA Scotland:GB Serbia:RS Slovakia:SK South-Africa:ZA South-Korea:KR Spain:ES Switzerland:CH Thailand:TH Turkey:TR Ukraine:UA United-Arab-Emirates:AE USA:US'
 const regions=Object.fromEntries(nationCodes.split(' ').map(pair=>pair.split(':')))
@@ -1374,7 +1375,7 @@ function qtHeaderHtml(g,l,liveQuote,followed){
  const side=(id,name)=>'<div class=qtTeam>'+crest(id,name)+'<span>'+esc(name)+'</span></div>'
  return '<div class=qtHeader><div class=qtMeta><span class=qtLeague>'+esc(n.flag+' '+n.name+' · '+l.name)+'</span><button type=button class=qtFollowBtn data-follow="'+g.id+'" aria-pressed="'+!!followed+'">'+(followed?'★ Siguiendo':'☆ Seguir')+'</button></div><div class=qtScoreboard>'+side(g.h,g.home)+'<div class=qtCenter><span class="qtBadge matchClock'+(playing?' live':'')+'">'+esc(phaseLabel(g))+'</span><div class="qtScore'+(planned?' pre':'')+'">'+(planned?'vs':esc(g.hg??'—')+' : '+esc(g.ag??'—'))+'</div><span class=qtKick>'+esc(planned?'Prepartido':time(g.kick))+'</span></div>'+side(g.a,g.away)+'</div><div class=qtQuoteStrip data-qt-quote>'+qtQuoteHtml(g,liveQuote)+'</div></div>'
 }
-const qtTabs=[['summary','Resumen'],['models','6 Modelos'],['freq','Frecuencias'],['stats','Stats']]
+const qtTabs=[['summary','Resumen'],['models','Modelos'],['freq','Frecuencias'],['stats','Stats']]
 function qtTabMarkup(g,selected,contents){
  const id=Number(g.id)
  return '<div class=qtTabs role=tablist aria-label="Datos del partido">'+qtTabs.map(([k,t])=>'<button type=button role=tab id="qt-tab-'+id+'-'+k+'" aria-controls="qt-pane-'+id+'-'+k+'" aria-selected="'+(selected===k)+'" tabindex="'+(selected===k?0:-1)+'" data-qt-tab="'+k+'" data-id="'+id+'">'+(k==='stats'&&isPlaying(g)?'En vivo':t)+'</button>').join('')+'</div>'+qtTabs.map(([k])=>'<section class=qtPane role=tabpanel id="qt-pane-'+id+'-'+k+'" aria-labelledby="qt-tab-'+id+'-'+k+'" data-qt-pane="'+k+'"'+(selected===k?'':' hidden')+'>'+contents[k]+'</section>').join('')
@@ -1566,6 +1567,13 @@ function tablePoissonUpcoming(g,lid,data,now=Date.now()){
  const kick=Date.parse(g?.kick),cut=Date.parse(data?.as_of)
  return g?.lid===lid&&(g.season==null||g.season===data?.season)&&g.status==='NS'&&Number.isFinite(kick)&&kick>now&&Number.isFinite(cut)&&cut<=now&&cut<kick
 }
+function tablePoissonFixtureSnapshot(g,data,now=Date.now()){
+ if(Number(data?.lid)!==g.lid||!tablePoissonUpcoming(g,g.lid,data,now))return null
+ const m=tablePoissonCalculate(data,'season',g.h,g.a,false)
+ if(!m.ok)return null
+ const {probabilities:p}=m
+ return {probs:{'1':p['1'],X:p.X,'2':p['2'],O:p.O25,U:p.U25,Y:p.Y,N:p.N},x:m.lambdaH,y:m.lambdaA,hn:m.home.gp,an:m.away.gp}
+}
 function tablePoissonHtml(data,win,fixtures,state,stale=false,now=Date.now()){
  const lid=Number(data?.lid),t=data?.tables?.[win],cut=Date.parse(data?.as_of)
  const games=(fixtures||[]).filter(g=>tablePoissonUpcoming(g,lid,data,now)).sort((a,b)=>Date.parse(a.kick)-Date.parse(b.kick))
@@ -1620,32 +1628,15 @@ function invalidateLeagueTables(lid){
 function leagueTableDue(entry,now=Date.now()){
  return !entry||!entry.pending&&now>=entry.retryAt&&(entry.at===null||now-entry.at>=leagueTableTtl)
 }
-async function loadLeagueTables(root,lid){
- const id=Number(lid),box=root.querySelector('[data-league-tables]')
- if(!box||Number(box.dataset.lid)!==id)return
+function getLeagueTableEntry(id){
  const owner=leagueTableOwner()
- if(!owner){
-  box.innerHTML='<div class=favoriteEmpty>Inicia sesión para consultar las tablas Local y Visitante de esta liga.<button type=button data-stats-login>Entrar a mi cuenta</button></div>'
-  return
- }
+ if(!owner)return null
  let entry=leagueTableCache.get(id)
  if(!entry){entry={data:null,at:null,revision:0,pending:null,retryAt:0,error:null};leagueTableCache.set(id,entry)}
  const current=()=>session?.email===owner&&leagueTableSession===owner&&leagueTableCache.get(id)===entry
- const visible=()=>current()&&box.isConnected&&Number(box.dataset.lid)===id
- function paint(){
-  if(!visible())return
-  const notice=entry.error?'<div class=lgTableFoot>'+entry.error+' <button type=button data-league-tables-retry>Reintentar</button></div>':entry.data&&(entry.at===null||Date.now()-entry.at>=leagueTableTtl)?'<div class=lgTableFoot role=status>Actualización pendiente · mostrando la última consulta.</div>':''
-  const poisson=box.dataset.view==='poisson'
-  if(poisson&&!entry.poissonState)entry.poissonState={}
-  if(poisson&&entry.data&&entry.poissonState.fixture==null){
-   const first=(box._poissonFixtures||[]).find(g=>tablePoissonUpcoming(g,id,entry.data))
-   entry.poissonState.fixture=first?String(first.id):'simulation'
-  }
-  box.innerHTML=entry.data?(poisson?tablePoissonHtml(entry.data,leagueTableWin,box._poissonFixtures,entry.poissonState,entry.at===null||Date.now()-entry.at>=leagueTableTtl):leagueTableHtml(entry.data,leagueTableSide,leagueTableWin))+notice
-   :entry.error?'<div class=favoriteEmpty>'+notice+'</div>'
-   :'<p class=qtModelMeta style="padding:8px 4px">Consultando tablas de la liga…</p>'
- }
- paint()
+ return {entry,current}
+}
+async function fetchLeagueTableEntry(id,entry,current){
  if(!entry.pending&&!leagueTableDue(entry))return
  if(!entry.pending){
   const revision=entry.revision
@@ -1664,6 +1655,32 @@ async function loadLeagueTables(root,lid){
   })().finally(()=>{entry.pending=null})
  }
  await entry.pending
+}
+async function loadLeagueTables(root,lid){
+ const id=Number(lid),box=root.querySelector('[data-league-tables]')
+ if(!box||Number(box.dataset.lid)!==id)return
+ const owner=leagueTableOwner()
+ if(!owner){
+  box.innerHTML='<div class=favoriteEmpty>Inicia sesión para consultar las tablas Local y Visitante de esta liga.<button type=button data-stats-login>Entrar a mi cuenta</button></div>'
+  return
+ }
+ const {entry,current}=getLeagueTableEntry(id)
+ const visible=()=>current()&&box.isConnected&&Number(box.dataset.lid)===id
+ function paint(){
+  if(!visible())return
+  const notice=entry.error?'<div class=lgTableFoot>'+entry.error+' <button type=button data-league-tables-retry>Reintentar</button></div>':entry.data&&(entry.at===null||Date.now()-entry.at>=leagueTableTtl)?'<div class=lgTableFoot role=status>Actualización pendiente · mostrando la última consulta.</div>':''
+  const poisson=box.dataset.view==='poisson'
+  if(poisson&&!entry.poissonState)entry.poissonState={}
+  if(poisson&&entry.data&&entry.poissonState.fixture==null){
+   const first=(box._poissonFixtures||[]).find(g=>tablePoissonUpcoming(g,id,entry.data))
+   entry.poissonState.fixture=first?String(first.id):'simulation'
+  }
+  box.innerHTML=entry.data?(poisson?tablePoissonHtml(entry.data,leagueTableWin,box._poissonFixtures,entry.poissonState,entry.at===null||Date.now()-entry.at>=leagueTableTtl):leagueTableHtml(entry.data,leagueTableSide,leagueTableWin))+notice
+   :entry.error?'<div class=favoriteEmpty>'+notice+'</div>'
+   :'<p class=qtModelMeta style="padding:8px 4px">Consultando tablas de la liga…</p>'
+ }
+ paint()
+ await fetchLeagueTableEntry(id,entry,current)
  paint()
 }
 function refreshOpenLeagueTables(root){
@@ -1731,7 +1748,7 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  const active=()=>version===v&&board.isConnected&&tab==='games'
  app.replaceChildren(board)
  board.classList.toggle('showingFavorites',matchMode)
- board.innerHTML='<div class=followNav><button id=allMatches aria-pressed="'+!matchMode+'">Ligas y partidos</button><button id=followedMatches aria-pressed="'+matchMode+'"><span class=favIcon>★</span> Favoritos <span class=followBadge id=followCount></span></button></div><div class=week>'+dayStrip()+'</div><div class=scoreTools><select id=boardModel aria-label="Modelo de pronóstico">'+availableModels(allowConsensus)+'</select><button id=today>Hoy</button><label class=calendar>Fecha<input aria-label="Elegir fecha" type=date id=day value="'+day+'"></label></div><div id=scoreView></div>'
+ board.innerHTML='<div class=followNav><button id=allMatches aria-pressed="'+!matchMode+'">Ligas y partidos</button><button id=followedMatches aria-pressed="'+matchMode+'"><span class=favIcon>★</span> Favoritos <span class=followBadge id=followCount></span></button></div><div class=week>'+dayStrip()+'</div><div class=scoreTools><select id=boardModel aria-label="Modelo de pronóstico">'+availableBoardModels(allowConsensus)+'</select><button id=today>Hoy</button><label class=calendar>Fecha<input aria-label="Elegir fecha" type=date id=day value="'+day+'"></label></div><div id=scoreView></div>'
  const view=$('scoreView')
  const statsCache=new Map(),statsSelection=new Map(),openWatchSettings=new Set(),matchCardTab=new Map(),statsPendingSince=new Map()
  let statsReading=false,statsFailed=false
@@ -1814,6 +1831,44 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  }
  $('competitionList').innerHTML=group(true)+group(false)||'<p>'+(scoreMode==='fav'&&!favorites.size?'Marca la estrella de una liga para seguirla.':'Sin competiciones para esta selección.')+'</p>'
  }
+ // Lazy, account-scoped season prediction. Reuse the league tables cache and its in-flight request.
+ function refreshMatchTablePoisson(root,g,selected){
+  if(!session||g.status!=='NS'||(boardModel!==tablePoissonModel&&selected!=='models'))return
+  const owner=session,id=g.lid,kick=g.kick,handle=getLeagueTableEntry(id)
+  if(!handle)return
+  const {entry,current}=handle
+  const valid=()=>active()&&session===owner&&current()&&root.isConnected&&g.status==='NS'&&g.kick===kick
+  const paint=()=>{
+   if(!valid())return
+   const fresh=entry.at!==null&&Date.now()-entry.at<leagueTableTtl
+   const snapshot=fresh?tablePoissonFixtureSnapshot(g,entry.data):null
+   const tag=JSON.stringify([entry.revision,entry.at,!!snapshot,entry.error])
+   if(root.dataset.tablePoissonStamp===tag)return
+   root.dataset.tablePoissonStamp=tag
+   const modelGame={...g,table_poisson_snapshot:snapshot}
+   const models=root.querySelector('[data-qt-pane=models]'),summary=root.querySelector('[data-qt-pane=summary]')
+   if(models)models.innerHTML=qtModelsTableHtml(modelGame,allowConsensus)+(snapshot?'': '<small role=status>Poisson de tablas: '+(entry.error?'No se pudieron consultar las tablas.':entry.pending?'Consultando tablas…':'Sin muestra completa, tablas vigentes o corte prepartido válido.')+'</small>')
+   if(summary&&boardModel===tablePoissonModel){
+    summary.innerHTML=card(modelGame,leagueMeta(g),allowConsensus)
+    loadPreQuoteQuality(root,g.id)
+   }
+  }
+  // Immediately clear an expired prediction; only display a current pre-kickoff calculation.
+  const previous=root.dataset.tablePoissonStamp
+  if(previous!==undefined||entry.at!==null||entry.error)paint()
+  if(!leagueTableDue(entry)&&!entry.pending){paint();return}
+  if(Date.parse(g.kick)<=Date.now()) {paint();return}
+  if(root._tablePoissonPending===entry)return
+  root._tablePoissonPending=entry
+  void fetchLeagueTableEntry(id,entry,current).then(paint).finally(()=>{if(root._tablePoissonPending===entry)root._tablePoissonPending=null})
+ }
+ function refreshOpenMatchTablePoisson(){
+  if(!session||document.hidden||!navigator.onLine)return
+  for(const item of view.querySelectorAll('.fixture[open]')){
+   const g=rows.find(x=>x.id===Number(item.dataset.game))
+   if(g)refreshMatchTablePoisson(item.lastElementChild,g,matchCardTab.get(g.id)||'summary')
+  }
+ }
  function bindFixtures(matches,opened){
  const byId=new Map(matches.map(g=>[String(g.id),g]))
  view.querySelectorAll('.fixture').forEach(el=>{
@@ -1832,7 +1887,7 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  stats:started?statsCard(g,leagueMeta(g),statsSelection.get(g.id)||'all',latestStats(g,statsSelection.get(g.id)||'all'),!!session,statsFailed):'<small>'+(planned?'Estadísticas en vivo disponibles al iniciar el partido.':'Estadísticas no disponibles para este estado.')+'</small>'
  }
  root.innerHTML='<div class=qtCard>'+qtHeaderHtml(g,leagueMeta(g),session?.email===quoteOwner?liveQuotes.get(g.id):null,!!following[g.id])+qtTabMarkup(g,selected,contents)+(settings?'<details class=matchWatchDetails'+(openWatchSettings.has(String(g.id))?' open':'')+'><summary>★ Avisos y favoritos</summary>'+settings+'</details>':'')+'</div>'
- if(planned&&session){loadPreQuoteQuality(root,g.id);loadMatchPrematch(root,g,'ns')}
+ if(planned&&session){if(boardModel!==tablePoissonModel)loadPreQuoteQuality(root,g.id);loadMatchPrematch(root,g,'ns')}
  if(started&&session&&selected!=='stats')loadMatchPrematch(root,g,'started')
  if(started)queueMicrotask(refreshStats)
  }else{
@@ -1841,6 +1896,7 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  if(q&&session&&q.dataset.state!=='loading'&&(!q.dataset.at||Date.now()-Number(q.dataset.at)>120000))loadPreQuoteQuality(root,g.id)
  if(started&&session&&selected!=='stats')loadMatchPrematch(root,g,'started')
  }
+ if(planned)refreshMatchTablePoisson(root,g,selected)
  }
  el.ontoggle=fill
  if(opened.has(el.dataset.game)){el.open=true;fill()}
@@ -1913,6 +1969,7 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  item.querySelectorAll('[data-qt-tab]').forEach(btn=>{const selected=btn.dataset.qtTab===d.qtTab;btn.setAttribute('aria-selected',String(selected));btn.tabIndex=selected?0:-1})
  item.querySelectorAll('[data-qt-pane]').forEach(pane=>pane.hidden=pane.dataset.qtPane!==d.qtTab)
  if(session&&statsEligible(g)&&d.qtTab!=='stats')loadMatchPrematch(item.lastElementChild,g,'started')
+ if(d.qtTab==='models'||d.qtTab==='summary')refreshMatchTablePoisson(item.lastElementChild,g,d.qtTab)
  return
  }
  if(d.statsPeriod){
@@ -2001,7 +2058,7 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  for(const root of view.querySelectorAll('.qtCard'))qtExpireBest(root)
  if(reading||document.hidden||!navigator.onLine)return
  if(matchMode&&!favoriteMatches(rows,following).length)return
- if(!matchMode&&date(Date.now())!==day&&!rows.some(isPlaying)){refreshOpenLeagueTables(view);return}
+ if(!matchMode&&date(Date.now())!==day&&!rows.some(isPlaying)){refreshOpenLeagueTables(view);refreshOpenMatchTablePoisson();return}
  reading=true
  try{
  const updates=matchMode?await rowsByIds('games',favoriteMatches(rows,following).map(g=>g.id),'id,status,hg,ag,kick,elapsed,added'):await api('games?select=id,status,hg,ag,kick,elapsed,added&kick=gte.'+start+'&kick=lt.'+end+'&order=kick,id')
@@ -2040,7 +2097,7 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  else draw()
  }
  }catch{if(active())$('msg').textContent=staleMessage}
- finally{reading=false;if(active())refreshOpenLeagueTables(view)}
+ finally{reading=false;if(active()){refreshOpenLeagueTables(view);refreshOpenMatchTablePoisson()}}
  }
  stopScores()
  const timer=setInterval(tick,15000)
@@ -2280,11 +2337,12 @@ function qtModelSnapshot(g,m){
  if(m===maherModel)return {probs:g.maher_probs,x:g.maher_home,y:g.maher_away,hn:g.maher_home_n,an:g.maher_away_n}
  if(m===dixonModel)return {probs:g.dixon_probs,x:g.dixon_home,y:g.dixon_away,hn:g.dixon_home_n,an:g.dixon_away_n}
  if(m===cmpModel)return {probs:g.cmp_probs,x:g.cmp_home,y:g.cmp_away,hn:g.cmp_home_n,an:g.cmp_away_n}
+ if(m===tablePoissonModel)return g.table_poisson_snapshot||{}
  if(m===consensusModel)return {probs:g.consensus_probs}
  return {}
 }
 function qtModelsTableHtml(g,allowed,archived=false){
- const ms=[geoModel,forceModel,maherModel,dixonModel,cmpModel,...(allowed?[consensusModel]:[])]
+ const ms=[geoModel,forceModel,maherModel,dixonModel,cmpModel,tablePoissonModel,...(allowed?[consensusModel]:[])]
  const rows=ms.map(m=>{
   const snap=archived?g?.models?.[m]:qtModelSnapshot(g,m)
   const h=archived?snap?.home_n:snap?.hn,a=archived?snap?.away_n:snap?.an
@@ -2399,7 +2457,7 @@ function card(g,leagueOverride){
  const number=v=>typeof v==='number'&&Number.isFinite(v)?fmt(v):'—'
  let s='<article><div class=qtModelHead><strong>'+esc(modelName(selected))+' · Temporada actual</strong>'
  if(!session)s+='</div><p class=qtModelMeta>Inicia sesión para consultar el pronóstico.</p>'
- else if(!probs)s+='</div><p class=qtModelMeta>Sin muestra completa o inicio pendiente de confirmar.</p>'
+ else if(!probs)s+='</div><p class=qtModelMeta>'+(selected===tablePoissonModel?'Poisson de tablas: requiere tablas vigentes y al menos 4 partidos por condición antes del inicio.':'Sin muestra completa o inicio pendiente de confirmar.')+'</p>'
  else if(selected===consensusModel)s+='</div>'+consensusInfo(g.consensus_weights)
  else s+='<p class=qtModelMeta>'+(selected===cmpModel?'μ ':'λ ')+number(m.x)+' / '+number(m.y)+' · '+(m.hn??'—')+'L / '+(m.an??'—')+'V'+(selected===dixonModel&&g.dixon_rho!=null?' · ρ '+Number(g.dixon_rho).toFixed(3):'')+(selected===cmpModel&&g.cmp_nu!=null?' · ν '+Number(g.cmp_nu).toFixed(3):'')+'</p></div>'
  if(session)s+='<div class=qtBest data-qt-best aria-live=polite>Verificando la fuente de cuotas…</div>'

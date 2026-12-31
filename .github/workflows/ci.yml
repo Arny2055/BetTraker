@@ -101,6 +101,13 @@ jobs:
           PYTHON
           psql -X -h 127.0.0.1 -U postgres -d league_tables_test -v ON_ERROR_STOP=1 -v canonical_file="$canonical" -f tests/league-venue-parity.sql
           dropdb -h 127.0.0.1 -U postgres league_tables_test
+      - name: Verify archived table Poisson reading and rollback in a disposable database
+        env:
+          PGPASSWORD: test
+        run: |
+          createdb -h 127.0.0.1 -U postgres match_table_poisson_test
+          psql -X -h 127.0.0.1 -U postgres -d match_table_poisson_test -v ON_ERROR_STOP=1 -f tests/match-table-poisson.sql
+          dropdb -h 127.0.0.1 -U postgres match_table_poisson_test
   capacity-sql:
     runs-on: ubuntu-latest
     services:

@@ -18,24 +18,33 @@ const g={id:7,lid:9,h:11,a:22,home:'Club Deportivo de Nombre Extenso',away:'Visi
 const live={...g,id:8,kick:past,status:'2H',elapsed:70,hg:2,ag:1,prices:{'1':[2,'Casa prueba',archiveStamp]}}
 const end={...live,id:9,status:'FT',hg:3,ag:2}
 const archived={models:{geo_poisson_v1:{probs:{...probs,'1':.4,X:.3,'2':.3},home_n:4,away_n:5,observed:archiveStamp},consensus_v1:{probs:{'1':.99}}},prices:live.prices,frequency_source:'captured',frequency_snapshot:{scopes:{home_venue:{n:5,counts:{O:3}},away_venue:{n:5,counts:{O:2}},home_venue_5:{n:5,counts:{O:3}},away_venue_5:{n:5,counts:{O:2}},league:{n:10,counts:{O:5}}}}}
+const venueHome={rows:[{id:11,gp:8,gf:16,ga:8}],summary:{gp:100,gf:160,ga:120}},venueAway={rows:[{id:22,gp:9,gf:9,ga:18}],summary:{gp:100,gf:120,ga:160}}
+const leagueTables={lid:9,season:2026,as_of:stamp,tables:{season:{home:venueHome,away:venueAway}}}
+archived.models.table_poisson_v1={probs:{...probs,'1':.31,X:.32,'2':.37},home_n:8,away_n:9,observed:archiveStamp}
 const quote={fid:8,kick:past,state:'available',expires_at:future,prices:[1.4,4,9]}
 let quality={status:'fresh',captured_at:stamp,provider_at:stamp,bookmakers:1,markets_found:2,markets:{'1':{quote_seen:stamp,quote_price:2,quote_book:'Casa prueba',quote_status:'fresh',quote_source:stamp},X:{quote_seen:stamp,quote_price:5.5,quote_book:'Casa prueba',quote_status:'unverified',quote_source:stamp}}}
-const request=async(p,b)=>{calls.push({p,b});if(p.endsWith('sc_pre_quote_quality'))return quality;if(p.endsWith('sc_match_prematch'))return archived;if(p.endsWith('sc_match_stats'))return b.p_requests.map(x=>({fid:x.fid,kind:x.kind,state:'ready',final:x.fid===9,fetched_at:stamp,elapsed:70,payload:{teams:[{team:{id:11},statistics:[{type:'Total Shots',value:6}]}]}}));if(p.endsWith('sc_live_board_quotes'))return [quote];if(p.endsWith('sc_watch_game'))return [];throw Error('Unexpected RPC '+p)}
+const request=async(p,b)=>{calls.push({p,b});if(p.endsWith('sc_pre_quote_quality'))return quality;if(p.endsWith('sc_match_prematch'))return archived;if(p.endsWith('sc_league_tables'))return leagueTables;if(p.endsWith('sc_match_stats'))return b.p_requests.map(x=>({fid:x.fid,kind:x.kind,state:'ready',final:x.fid===9,fetched_at:stamp,elapsed:70,payload:{teams:[{team:{id:11},statistics:[{type:'Total Shots',value:6}]}]}}));if(p.endsWith('sc_live_board_quotes'))return [quote];if(p.endsWith('sc_watch_game'))return [];throw Error('Unexpected RPC '+p)}
 `
 const unit=vm.runInNewContext(setup+source+`
 (()=>{
  const league=leagues[0],pre=qtHeaderHtml(g,league,null,false),playing=qtHeaderHtml(live,league,quote,true),finished=qtHeaderHtml(end,league,quote,false)
  const table=qtModelsTableHtml(g,false),privateTable=qtModelsTableHtml(g,true),archiveTable=qtModelsTableHtml(archived,false,true)
+ const tp=tablePoissonFixtureSnapshot(g,leagueTables),tpTable=qtModelsTableHtml({...g,table_poisson_snapshot:tp},false)
+ const selector=availableBoardModels(false),botSelector=availableBotModels(false,false)
+ const endedPrediction=tablePoissonFixtureSnapshot(live,leagueTables),latePrediction=tablePoissonFixtureSnapshot(g,leagueTables,Date.parse(future))
  const full=card(g,league),archivedSummary=matchPrematchModelHtml(archived,geoModel,true),archivedNoEv=matchPrematchModelHtml(archived,geoModel,false)
  const bad=qtSummaryTiles(null,{'1':[3,'X',future]},future)
  const expired=qtQuoteHtml(live,{...quote,expires_at:archiveStamp})
  const restricted=qtQuoteHtml(live,{...quote,state:'suspended'})
  session=null;const guest=card(g,league)
- return {pre,playing,finished,table,privateTable,archiveTable,full,archivedSummary,archivedNoEv,bad,expired,restricted,guest}
+ return {pre,playing,finished,table,privateTable,archiveTable,tp,tpTable,selector,botSelector,endedPrediction,latePrediction,full,archivedSummary,archivedNoEv,bad,expired,restricted,guest}
 })()`,{document:{getElementById:()=>null}})
 assert.match(unit.pre,/football\/teams\/11.png/);assert.match(unit.pre,/football\/teams\/22.png/);assert.match(unit.pre,/Prepartido/);assert.match(unit.pre,/vs/)
 assert.match(unit.playing,/70′/);assert.match(unit.playing,/2 : 1/);assert.match(unit.playing,/LIVE · 1 X 2/);assert.match(unit.playing,/1\.40/);assert.match(unit.playing,/Siguiendo/)
 assert.match(unit.finished,/3 : 2/);assert.match(unit.finished,/PRE · 1 X 2/);assert.doesNotMatch(unit.finished,/LIVE · 1 X 2/)
+assert.match(unit.selector,/table_poisson_v1/);assert.doesNotMatch(unit.botSelector,/table_poisson_v1/)
+assert.ok(unit.tp);assert.equal(unit.tp.hn,8);assert.equal(unit.tp.an,9);assert.ok(Math.abs(unit.tp.probs.O+unit.tp.probs.U-1)<1e-12);assert.equal(unit.endedPrediction,null);assert.equal(unit.latePrediction,null)
+assert.match(unit.tpTable,/Poisson de tablas/);assert.match(unit.tpTable,/8L \/ 9V/);assert.match(unit.archiveTable,/31\.00%/)
 assert.match(unit.table,/60\.00%/);assert.doesNotMatch(unit.table,/Consensus/);assert.match(unit.privateTable,/99\.00%/);assert.match(unit.archiveTable,/40\.00%/);assert.doesNotMatch(unit.archiveTable,/60\.00%/)
 assert.match(unit.full,/data-pre-ev="19\.999/);assert.match(unit.full,/data-qt-best/);assert.match(unit.full,/data-ev-state="ref">\+20\.00%<small>ref\.<\/small>/)
 assert.doesNotMatch(unit.full,/qtTile|qtGrid3|qtGrid2/);assert.match(unit.full,/qtProbBar/);assert.match(unit.full,/qtQualityDetails/)
@@ -78,7 +87,8 @@ async function run(){
  check(staleEl.querySelector('[data-qt-quality-summary]').textContent.includes('9 casas'),'quality summary updated')
  verifyLayout()
  quality=savedQuality
- click(pre,'models');check(selected(pre,'models'),'models select');check(!pane(pre,'models').textContent.includes('Consensus'),'consensus permission');verifyLayout()
+ check(!calls.some(c=>c.p.endsWith('sc_league_tables')),'tables requested before needed')
+ click(pre,'models');await wait();check(pane(pre,'models').textContent.includes('Poisson de tablas')&&pane(pre,'models').textContent.includes('8L / 9V'),'table prediction in models');check(selected(pre,'models'),'models select');check(!pane(pre,'models').textContent.includes('Consensus'),'consensus permission');verifyLayout()
  click(pre,'freq');check(selected(pre,'freq'),'freq select');check(!!pane(pre,'freq').querySelector('[data-freq-period="5"]'),'frequency selector')
  pane(pre,'freq').querySelector('[data-freq-period="5"]').click();await wait();check(pane(pre,'freq').querySelector('[data-freq-period="5"]').getAttribute('aria-pressed')==='true','frequency window');verifyLayout()
  click(pre,'stats');check(selected(pre,'stats'),'NS stats tab');check(pane(pre,'stats').textContent.includes('al iniciar'),'NS no statistics');
@@ -94,6 +104,10 @@ async function run(){
  // Arrow navigation and model redraw preserve the selected pane.
  const active=game.querySelector('[data-qt-tab="freq"]');active.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));check(selected(game,'models'),'keyboard')
  $('boardModel').value=maherModel;$('boardModel').dispatchEvent(new Event('change'));await wait();game=find(8);pre=find(7);check(selected(game,'models')&&selected(pre,'stats'),'redraw loses tab state')
+ $('boardModel').value=tablePoissonModel;$('boardModel').dispatchEvent(new Event('change'));await wait();pre=find(7);game=find(8)
+ click(pre,'summary');await wait();check(pane(pre,'summary').textContent.includes('Poisson de tablas')&&pane(pre,'summary').textContent.includes('8L / 9V'),'table model summary')
+ click(game,'summary');await wait();check(pane(game,'summary').textContent.includes('31.00%')&&!pane(game,'summary').textContent.includes('60.00%'),'historical table prediction')
+ check(calls.filter(c=>c.p.endsWith('sc_league_tables')).length===1,'reuse league table cache across cards and renders');verifyLayout()
  const final=find(9);final.open=true;await wait();check(selected(final,'stats'),'FT stats default');check(final.querySelector('.qtScore').textContent==='3 : 2','final score');verifyLayout()
  check(calls.every(c=>c.p.startsWith('rest/v1/rpc/')),'unexpected network path')
  stopScores();return {width:window.innerWidth,ok:true}
