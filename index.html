@@ -1490,32 +1490,72 @@ function leagueTableHtml(data,side='home',win='season'){
   +'<div class=lgTableWrap><table class=lgStandings><thead><tr><th>#</th><th>Equipo</th><th>PJ</th><th>G</th><th>E</th><th>P</th><th>GF</th><th>GC</th><th>DG</th><th>Pts</th><th>PPP</th></tr></thead><tbody>'+body+'</tbody>'+foot+'</table></div>'
   +'<div class=lgTableFoot>'+coverageNote+'Clasificación descriptiva de FT elegibles, '+(side==='home'?'local como local':'visitante como visitante')+'. '+(win==='season'?'Temporada actual.':'Últimos partidos disponibles; puede incluir temporadas anteriores. ')+'Orden: Pts, DG, GF, PPP. No es una clasificación oficial.</div>'+modelNote+'</div>'
 }
+const leagueTableTtl=300000,leagueTableRetryMs=30000
+function leagueTableOwner(){
+ const owner=session?.email??null
+ if(leagueTableSession!==owner){leagueTableCache.clear();leagueTableSession=owner}
+ return owner
+}
+function leagueTableResultChanged(before,after){
+ // Only FT belongs to the canonical window sample; live score changes do not invalidate tables.
+ const was=before.status==='FT',now=after.status==='FT'
+ return was!==now||was&&(before.hg!==after.hg||before.ag!==after.ag||Date.parse(before.kick)!==Date.parse(after.kick))
+}
+function invalidateLeagueTables(lid){
+ leagueTableOwner()
+ const entry=leagueTableCache.get(Number(lid))
+ if(entry){entry.revision++;entry.at=null;entry.retryAt=0}
+}
+function leagueTableDue(entry,now=Date.now()){
+ return !entry||!entry.pending&&now>=entry.retryAt&&(entry.at===null||now-entry.at>=leagueTableTtl)
+}
 async function loadLeagueTables(root,lid){
- const box=root.querySelector('[data-league-tables]')
- if(!box||Number(box.dataset.lid)!==Number(lid))return
- if(!session){
+ const id=Number(lid),box=root.querySelector('[data-league-tables]')
+ if(!box||Number(box.dataset.lid)!==id)return
+ const owner=leagueTableOwner()
+ if(!owner){
   box.innerHTML='<div class=favoriteEmpty>Inicia sesión para consultar las tablas Local y Visitante de esta liga.<button type=button data-stats-login>Entrar a mi cuenta</button></div>'
   return
  }
- const owner=session.email
- if(leagueTableSession!==owner){leagueTableCache.clear();leagueTableSession=owner}
- const cached=leagueTableCache.get(Number(lid))
- if(cached&&Date.now()-cached.at<300000){
-  box.innerHTML=leagueTableHtml(cached.data,leagueTableSide,leagueTableWin)
-  return
+ let entry=leagueTableCache.get(id)
+ if(!entry){entry={data:null,at:null,revision:0,pending:null,retryAt:0,error:null};leagueTableCache.set(id,entry)}
+ const current=()=>session?.email===owner&&leagueTableSession===owner&&leagueTableCache.get(id)===entry
+ const visible=()=>current()&&box.isConnected&&Number(box.dataset.lid)===id
+ function paint(){
+  if(!visible())return
+  const notice=entry.error?'<div class=lgTableFoot>'+entry.error+' <button type=button data-league-tables-retry>Reintentar</button></div>':entry.data&&(entry.at===null||Date.now()-entry.at>=leagueTableTtl)?'<div class=lgTableFoot role=status>Actualización pendiente · mostrando la última consulta.</div>':''
+  box.innerHTML=entry.data?leagueTableHtml(entry.data,leagueTableSide,leagueTableWin)+notice
+   :entry.error?'<div class=favoriteEmpty>'+notice+'</div>'
+   :'<p class=qtModelMeta style="padding:8px 4px">Consultando tablas de la liga…</p>'
  }
- box.innerHTML='<p class=qtModelMeta style="padding:8px 4px">Consultando tablas de la liga…</p>'
- try{
-  const data=await request('rest/v1/rpc/sc_league_tables',{p_lid:Number(lid)})
-  if(!box.isConnected||session?.email!==owner||Number(box.dataset.lid)!==Number(lid))return
-  if(!data){box.innerHTML='<p class=qtModelMeta style="padding:8px 4px">Tablas no disponibles para esta liga.</p>';return}
-  leagueTableCache.set(Number(lid),{data,at:Date.now()})
-  box.innerHTML=leagueTableHtml(data,leagueTableSide,leagueTableWin)
- }catch{
-  if(box.isConnected&&session?.email===owner&&Number(box.dataset.lid)===Number(lid)){
-   box.innerHTML='<div class=favoriteEmpty>No se pudieron cargar las tablas de esta liga.<button type=button data-league-tables-retry>Reintentar</button></div>'
-  }
+ paint()
+ if(!entry.pending&&!leagueTableDue(entry))return
+ if(!entry.pending){
+  const revision=entry.revision
+  entry.pending=(async()=>{
+   try{
+    const data=await request('rest/v1/rpc/sc_league_tables',{p_lid:id})
+    if(!current()||entry.revision!==revision)return
+    if(!data)throw Error('Tablas no disponibles')
+    entry.data=data;entry.at=Date.now();entry.retryAt=0;entry.error=null
+   }catch{
+    if(current()&&entry.revision===revision){
+     entry.at=null;entry.retryAt=Date.now()+leagueTableRetryMs
+     entry.error=entry.data?'No se pudieron actualizar las tablas; se muestra la última consulta.':'No se pudieron cargar las tablas de esta liga.'
+    }
+   }
+  })().finally(()=>{entry.pending=null})
  }
+ await entry.pending
+ paint()
+}
+function refreshOpenLeagueTables(root){
+ if(document.hidden||!navigator.onLine)return
+ const box=root.querySelector('[data-league-tables]')
+ if(!box)return
+ const owner=leagueTableOwner(),id=Number(box.dataset.lid)
+ if(!owner)return
+ if(leagueTableDue(leagueTableCache.get(id)))void loadLeagueTables(root,id)
 }
 function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  const following=watch.matches||{}
@@ -1740,7 +1780,7 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  if(d.leagueTab&&['matches','tables'].includes(d.leagueTab)){leagueTableTab=d.leagueTab;draw();return}
  if(d.lgSide&&['home','away'].includes(d.lgSide)){leagueTableSide=d.lgSide;if(openedLeague!=null)loadLeagueTables(view,openedLeague);return}
  if(d.lgWin&&['season','5','10','15'].includes(d.lgWin)){leagueTableWin=d.lgWin;if(openedLeague!=null)loadLeagueTables(view,openedLeague);return}
- if('leagueTablesRetry' in d){if(openedLeague!=null){leagueTableCache.delete(Number(openedLeague));loadLeagueTables(view,openedLeague)}return}
+ if('leagueTablesRetry' in d){if(openedLeague!=null){invalidateLeagueTables(openedLeague);loadLeagueTables(view,openedLeague)}return}
  if(d.qtTab){
  const g=rows.find(g=>g.id===Number(d.id)),item=view.querySelector('[data-game="'+Number(d.id)+'"]')
  if(!g||!item||!qtTabs.some(([key])=>key===d.qtTab))return
@@ -1828,7 +1868,7 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  for(const root of view.querySelectorAll('.qtCard'))qtExpireBest(root)
  if(reading||document.hidden||!navigator.onLine)return
  if(matchMode&&!favoriteMatches(rows,following).length)return
- if(!matchMode&&date(Date.now())!==day&&!rows.some(isPlaying))return
+ if(!matchMode&&date(Date.now())!==day&&!rows.some(isPlaying)){refreshOpenLeagueTables(view);return}
  reading=true
  try{
  const updates=matchMode?await rowsByIds('games',favoriteMatches(rows,following).map(g=>g.id),'id,status,hg,ag,kick,elapsed,added'):await api('games?select=id,status,hg,ag,kick,elapsed,added&kick=gte.'+start+'&kick=lt.'+end+'&order=kick,id')
@@ -1836,11 +1876,12 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  if($('msg').textContent===staleMessage)$('msg').textContent=''
  const map=new Map(updates.map(g=>[g.id,g]))
  let changed=false
- const refreshPre=[]
+ const refreshPre=[],invalidLeagues=new Set()
  for(const g of rows){
  const n=map.get(g.id)
  if(n&&(n.status!==g.status||n.hg!==g.hg||n.ag!==g.ag||Date.parse(n.kick)!==Date.parse(g.kick))){
  const moved=Date.parse(n.kick)!==Date.parse(g.kick)
+ if(leagueTableResultChanged(g,n))invalidLeagues.add(g.lid)
  if(moved){g.prices={};g.preScheduleChangedAt=Date.now()}
  if(moved||(!isPlaying(g)&&!isDone(g)&&(isPlaying(n)||isDone(n))))refreshPre.push(g)
  Object.assign(g,n);changed=true}
@@ -1852,6 +1893,7 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  if(fav)fav.textContent=phaseLabel(g)+' ›'
  }
  }
+ for(const lid of invalidLeagues)invalidateLeagueTables(lid)
  if(refreshPre.length){
   try{
    const prices=await loadPublicPrePrices(refreshPre)
@@ -1865,7 +1907,7 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  else draw()
  }
  }catch{if(active())$('msg').textContent=staleMessage}
- finally{reading=false}
+ finally{reading=false;if(active())refreshOpenLeagueTables(view)}
  }
  stopScores()
  const timer=setInterval(tick,15000)
