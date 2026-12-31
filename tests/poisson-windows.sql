@@ -788,6 +788,9 @@ begin
   perform scanner.refresh_consensus();
 end$$;
 
+-- #133: test independent model on the same ephemeral schema, then reverse its own changes.
+\ir table-poisson-bots.sql
+
 -- 5. Full rollback verification
 \ir ../docs/proposals/poisson-window-possibles-rollback.sql
 \ir ../docs/proposals/poisson-window-integrity-rollback.sql
