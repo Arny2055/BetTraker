@@ -3,6 +3,17 @@
 alter table public.sc_bots add constraint sc_bots_model_check check(model in
  ('geo_poisson_v1','force_poisson_v1','maher_poisson_v1','dixon_coles_poisson_v1','cmp_poisson_v1','consensus_v1','frequency_pure_v1','frequency_bayes_v1'));
 create function public.sc_capacity() returns jsonb language sql as $$select jsonb_build_object('permissions','{}'::jsonb)$$;
+-- Production-equivalent league summary: regression of window isolation for new model.
+create function scanner.alert_league_profit(p_bot uuid,p_model text,p_lid integer,p_market text,p_fid integer)
+returns jsonb language sql stable set search_path='' as $
+ select jsonb_build_object(
+  'league',jsonb_build_object('n',count(*),'profit',round(sum(p.profit),2)),
+  'market',jsonb_build_object('n',count(*) filter(where p.market=p_market),'profit',round(sum(p.profit) filter(where p.market=p_market),2)))
+ from public.sc_picks p join public.sc_games g on g.id=p.fid and g.kick=p.entry_kick
+ where p.bot=p_bot and p.rules->>'model'=p_model and g.lid=p_lid and p.fid<>p_fid
+ and p.eval_state='eligible' and p.profit<>0 and p.created<=now()
+ and g.status in ('FT','AET','PEN') and g.hg is not null and g.ag is not null
+$;
 \ir ../docs/proposals/table-poisson-bots.sql
 
 do $$
@@ -94,6 +105,23 @@ begin
   bt:=public.sc_backtest_prices(b_ids[j],current_date-3,current_date,null,0);
   assert (bt->>'total')::int=1, 'history mixed between models/windows or incomplete rows accepted';
  end loop;
+ -- Telegram league profit must follow the window frozen in the actual signal, not current configuration.
+ insert into public.sc_picks(bot,fid,market,entry_kick,price,book,prob,ev,seen,rules,profit)
+ select b_ids[2],g.id,'1',g.kick,2.5,'BookA',0.6,50,g.kick-interval '1 hour',
+   jsonb_build_object('model','table_poisson_v1','poisson_window',case g.id when 91001 then 5 when 91002 then 10 else 15 end),
+   case g.id when 91001 then 1.5 when 91002 then -1 else 2 end
+ from public.sc_games g where g.id in (91001,91002,91003);
+ -- A subsequent change to the configured window cannot change the already-recorded signal's metrics.
+ update public.sc_bots set poisson_window=15 where id=b_ids[2];
+ assert (scanner.alert_league_profit(b_ids[2],'table_poisson_v1',777,'1',91201)#>>'{market,n}')::int=1;
+ assert (scanner.alert_league_profit(b_ids[2],'table_poisson_v1',777,'1',91201)#>>'{market,profit}')::numeric=1.5;
+ assert (scanner.alert_league_profit(b_ids[2],'table_poisson_v1',777,'X',91201)#>>'{league,n}')::int=0;
+ -- Older models retain their prior behavior; no cross-model records are admitted.
+ insert into public.sc_picks(bot,fid,market,entry_kick,price,book,prob,ev,seen,rules,profit)
+ select b_ids[2],g.id,'O',g.kick,2.5,'BookA',0.6,50,g.kick-interval '1 hour',
+   jsonb_build_object('model','geo_poisson_v1','poisson_window',case when g.id=91001 then 5 else 10 end),1
+ from public.sc_games g where g.id in (91001,91002);
+ assert (scanner.alert_league_profit(b_ids[2],'geo_poisson_v1',777,'O',91201)#>>'{market,n}')::int=2;
  -- Rollback guard requires no dependent configurations; synthetic teardown only. History remains.
  delete from scanner.alerts where bot=any(b_ids);
  delete from public.sc_picks where bot=any(b_ids);
@@ -102,6 +130,7 @@ end $$;
 \ir ../docs/proposals/table-poisson-bots-rollback.sql
 do $$begin
  assert not(public.sc_capacity()?'table_poisson_ready');
+ assert strpos(pg_get_functiondef('scanner.alert_league_profit(uuid,text,integer,text,integer)'::regprocedure),'table_poisson_v1')=0;
  assert to_regprocedure('scanner.table_poisson_stats(integer,integer,integer,timestamptz)') is null;
  assert exists(select 1 from scanner.market_history where model='table_poisson_v1:w5');
  assert scanner.model_history_key('geo_poisson_v1',5)='geo_poisson_v1:w5';

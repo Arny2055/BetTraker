@@ -107,6 +107,14 @@ do $patch$
 declare r record; ddl text; fn regprocedure;
 begin
  for r in select * from (values
+  ($sig$scanner.alert_league_profit(uuid,text,integer,text,integer)$sig$, $before$ where p.bot=p_bot and p.rules->>'model'=p_model and g.lid=p_lid and p.fid<>p_fid$before$, $after$ where p.bot=p_bot and p.rules->>'model'=p_model and g.lid=p_lid and p.fid<>p_fid
+ and (p_model <> 'table_poisson_v1' or exists (
+   select 1 from public.sc_picks origin join public.sc_games og on og.id=origin.fid and og.kick=origin.entry_kick
+   where origin.bot=p_bot and origin.fid=p_fid and origin.market=p_market
+     and origin.rules->>'model'=p_model
+     and origin.rules->>'poisson_window' in ('0','5','10','15')
+     and origin.rules->>'poisson_window'=p.rules->>'poisson_window'
+ ))$after$, 1, false),
   ($sig$scanner.model_history_key(text,integer)$sig$, $before$       'force_poisson_v1',$before$, $after$       'force_poisson_v1',
        'table_poisson_v1',$after$, 1, false),
   ($sig$scanner.scan_poisson_windows(timestamptz)$sig$, $before$b.poisson_window in (5, 10, 15)$before$, $after$(b.poisson_window in (5, 10, 15) or b.model = 'table_poisson_v1')$after$, 4, false),

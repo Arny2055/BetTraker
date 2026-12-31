@@ -6,6 +6,7 @@ Modelo independiente `table_poisson_v1`. No reemplaza Poisson de fuerzas ni modi
 - `lambda_home = attack_home * defense_away * mu_home`; equivalente para el visitante. Distribuciones Poisson independientes; la suma de masa se verifica con tolerancia numérica, sin truncar artificialmente a 8 para mercados agregados.
 - 1X2, O/U 2.5 y BTTS: mercados operativos existentes. O/U 1.5 y 3.5 se calculan, pero no se habilitan en bots hasta ampliar de forma separada la ingestión, liquidación y esquema de estos mercados.
 - Se reutilizan reglas de cuotas, probabilidad, EV, frecuencia, liga, silencio y horarios de bots. Cada ventana conserva su clave de historial independiente. El backtest sólo puede usar observaciones propias anteriores al inicio, no datos actuales reconstruidos para partidos pasados; no se garantiza que exista muestra al activar. Los filtros rentables necesitan acumular historial suficiente.
+- El Profit de liga/mercado en Telegram para este modelo se limita a la ventana congelada en la señal; cambiar el bot no mezcla su historial de ventanas. Los demás modelos conservan la semántica previa.
 - El laboratorio comparativo Copilot mantiene su universo previo; este modelo no se incorpora automáticamente a Consensus ni a las comparativas actuales.
 - No se crean nuevos cron ni peticiones al proveedor. Los cálculos por liga/ventana se materializan durante la consulta de posibles y el scanner existente. El snapshot de cuotas también incorpora el modelo si hay configuración y snapshot base disponible.
 

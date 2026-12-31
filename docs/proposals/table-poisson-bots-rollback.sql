@@ -12,6 +12,14 @@ do $patch$
 declare r record; ddl text; fn regprocedure;
 begin
  for r in select * from (values
+  ($sig$scanner.alert_league_profit(uuid,text,integer,text,integer)$sig$, $before$ where p.bot=p_bot and p.rules->>'model'=p_model and g.lid=p_lid and p.fid<>p_fid
+ and (p_model <> 'table_poisson_v1' or exists (
+   select 1 from public.sc_picks origin join public.sc_games og on og.id=origin.fid and og.kick=origin.entry_kick
+   where origin.bot=p_bot and origin.fid=p_fid and origin.market=p_market
+     and origin.rules->>'model'=p_model
+     and origin.rules->>'poisson_window' in ('0','5','10','15')
+     and origin.rules->>'poisson_window'=p.rules->>'poisson_window'
+ ))$before$, $after$ where p.bot=p_bot and p.rules->>'model'=p_model and g.lid=p_lid and p.fid<>p_fid$after$, 1, false),
   ($sig$scanner.freeze_model()$sig$, $before$sb.deleted_at is null and sb.model<>'table_poisson_v1' and sb.poisson_window in (5, 10, 15)$before$, $after$sb.deleted_at is null and sb.poisson_window in (5, 10, 15)$after$, 2, false),
   ($sig$public.sc_backtest_prices(uuid,date,date,text,integer)$sig$, $before$(b.model<>'table_poisson_v1' and b.poisson_window=0 and h.home_n is null and h.away_n is null$before$, $after$(b.poisson_window=0 and h.home_n is null and h.away_n is null$after$, 1, false),
   ($sig$scanner.run_copilot_lab()$sig$, $before$and b0.deleted_at is null and b0.model<>'table_poisson_v1'$before$, $after$and b0.deleted_at is null$after$, 1, true),
