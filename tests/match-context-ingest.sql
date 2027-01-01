@@ -21,7 +21,7 @@ insert into public.sc_games values
  (4,20,2026,7,8,clock_timestamp()+interval '3h 10m','NS',null,null);
 insert into scanner.match_stat_jobs values(3,'full',true,'FT',clock_timestamp()-interval '1h','{"teams":[{"team":{"id":5}},{"team":{"id":6}}]}'::jsonb);
 insert into scanner.api_football_usage values(true,0,10000,clock_timestamp());
-insert into scanner.context_ingest_scope values(10,2026,true,true,true);
+insert into scanner.context_ingest_scope(lid,season) values(10,2026);
 do $$
 declare reply jsonb; v uuid; cfg scanner.context_ingest_config%rowtype;
 begin
@@ -39,10 +39,17 @@ begin
  if (reply->>'cached')::integer<>1 or reply?'claim' then raise exception 'cache-only failed';end if;
  reply:=public.sc_context_ingest_claim('synthetic-context-ci');
  if (reply->>'cached')::integer<>0 then raise exception 'cache dedup failed';end if;
- update scanner.context_ingest_config set enabled=true,daily_cap=2;
+ update scanner.context_ingest_config set enabled=true,daily_cap=3;
  update scanner.api_football_usage set checked_at=now()-interval '20min';
  if public.sc_context_ingest_claim('synthetic-context-ci')?'claim' then raise exception 'stale telemetry allowed';end if;
  update scanner.api_football_usage set checked_at=clock_timestamp();
+ reply:=public.sc_context_ingest_claim('synthetic-context-ci');
+ if reply->'item'->>'kind' is distinct from 'coverage' then raise exception 'scope probe missing';end if;
+ v:=(reply->>'claim')::uuid;
+ if public.sc_context_ingest_claim('synthetic-context-ci')?'claim' then raise exception 'parallel probe allowed';end if;
+ if not public.sc_context_ingest_finish('synthetic-context-ci',v,'ok',9000,
+  '{"kind":"coverage","lid":10,"season":2026,"injuries":true,"lineups":true,"statistics":true}'::jsonb)
+ then raise exception 'coverage finish failed';end if;
  reply:=public.sc_context_ingest_claim('synthetic-context-ci');
  if (reply->'item'->>'fid')::int<>1 then raise exception 'scope/priority failed: %',reply;end if;
  v:=(reply->>'claim')::uuid;
@@ -60,7 +67,7 @@ begin
  then raise exception 'changed kickoff accepted';end if;
  if not exists(select 1 from scanner.context_ingest_calls where id=v and outcome='expired' and payload is null) then raise exception 'expiry not audited';end if;
  if public.sc_context_ingest_claim('synthetic-context-ci')?'claim' then raise exception 'daily cap breached';end if;
- update scanner.context_ingest_config set daily_cap=3;
+ update scanner.context_ingest_config set daily_cap=4;
  update scanner.api_football_usage set used=9999;
  if public.sc_context_ingest_claim('synthetic-context-ci')?'claim' then raise exception 'reserve breached';end if;
 end $$;
