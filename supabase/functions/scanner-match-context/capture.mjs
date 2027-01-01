@@ -7,6 +7,7 @@ function validItem(c){
  ((c.stage==='early'&&c.kind==='injuries')||(['late','final'].includes(c.stage)&&c.kind==='fixture'));
 }
 export function endpoint(item){
+ if(item?.kind==='coverage'&&item.stage==='coverage'&&pos(item.lid)&&pos(item.season))return 'leagues?id='+item.lid+'&season='+item.season;
  if(!validItem(item))throw Error('Invalid capture claim');
  return item.kind==='injuries'?'injuries?fixture='+item.fid:'fixtures?id='+item.fid;
 }
@@ -37,12 +38,22 @@ const lineup=(r,team)=>{
   startXI:ids.map(id=>({player:{id}}))};
 };
 export function normalizeCapture(c,body,receivedAt){
- if(!validItem(c)||!validDate(receivedAt))return fail('invalid');
- if(c.stage!=='final'&&Date.parse(receivedAt)>=Date.parse(c.kick))return fail('invalid');
+ const coverage=c?.kind==='coverage'&&c.stage==='coverage'&&pos(c.lid)&&pos(c.season);
+ if((!coverage&&!validItem(c))||!validDate(receivedAt))return fail('invalid');
+ if(!coverage&&c.stage!=='final'&&Date.parse(receivedAt)>=Date.parse(c.kick))return fail('invalid');
  if(c.stage==='final'&&Date.parse(receivedAt)<Date.parse(c.kick)+90*60000)return fail('invalid');
  if(!body||!Array.isArray(body.response)||!Number.isInteger(body.results)||body.results!==body.response.length||
     !body.errors||typeof body.errors!=='object'||Object.keys(body.errors).length||
     !body.paging||!Number.isInteger(body.paging.total)||body.paging.total>1||body.paging.current!==1)return fail('provider_error');
+ if(coverage){
+   if(body.response.length!==1||body.response[0]?.league?.id!==c.lid)return fail('unavailable');
+   const seasons=body.response[0]?.seasons;
+   const matching=Array.isArray(seasons)?seasons.filter(s=>s.year===c.season):[];
+   if(matching.length!==1)return fail('unavailable');
+   const cv=matching[0].coverage;
+   if(typeof cv?.injuries!=='boolean'||typeof cv?.fixtures?.lineups!=='boolean'||typeof cv?.fixtures?.statistics_fixtures!=='boolean')return fail('unavailable');
+   return {outcome:'ok',payload:{kind:'coverage',lid:c.lid,season:c.season,injuries:cv.injuries,lineups:cv.fixtures.lineups,statistics:cv.fixtures.statistics_fixtures}};
+ }
  const base={fixtureId:c.fid,kind:c.kind,stage:c.stage};
  if(c.kind==='injuries'){
    if(body.response.length>200)return fail('invalid');
