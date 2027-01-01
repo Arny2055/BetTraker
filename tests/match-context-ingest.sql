@@ -64,3 +64,25 @@ begin
  update scanner.api_football_usage set used=9999;
  if public.sc_context_ingest_claim('synthetic-context-ci')?'claim' then raise exception 'reserve breached';end if;
 end $$;
+-- Scheduling wrapper is tested in isolation using a local stub, never HTTP.
+create schema net;
+create table net.synthetic_requests(url text,headers jsonb,body jsonb,timeout_milliseconds integer);
+create function net.http_post(url text,headers jsonb,body jsonb,timeout_milliseconds integer)
+returns bigint language plpgsql as $$begin
+ insert into net.synthetic_requests values(url,headers,body,timeout_milliseconds);return 1;end$$;
+\ir ../docs/proposals/match-context-ingest-scheduling.sql
+do $$begin
+ update scanner.context_ingest_config set enabled=false,cache_enabled=false;
+ if scanner.context_ingest_wake('https://abcdefghijklmnopqrst.supabase.co/functions/v1/scanner-match-context') is not null then raise exception 'disabled wake';end if;
+ begin perform scanner.context_ingest_wake('https://example.com/');raise exception 'arbitrary endpoint accepted';
+ exception when invalid_parameter_value then null;end;
+ update scanner.context_ingest_config set cache_enabled=true;
+ if scanner.context_ingest_wake('https://abcdefghijklmnopqrst.supabase.co/functions/v1/scanner-match-context')<>1 then raise exception 'wake not issued';end if;
+ if (select count(*) from net.synthetic_requests)<>1 then raise exception 'unexpected wake count';end if;
+ if has_function_privilege('anon','scanner.context_ingest_wake(text)','EXECUTE') then raise exception 'unexpected wake ACL';end if;
+end$$;
+\ir ../docs/proposals/match-context-ingest-rollback.sql
+do $$begin
+ if to_regclass('scanner.context_ingest_calls') is not null or to_regprocedure('public.sc_context_ingest_claim(text)') is not null then raise exception 'rollback incomplete';end if;
+ if (select count(*) from public.sc_games)<>4 or (select count(*) from scanner.match_stat_jobs)<>1 then raise exception 'existing inputs modified';end if;
+end$$;
