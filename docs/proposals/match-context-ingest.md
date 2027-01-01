@@ -23,8 +23,9 @@ archive receipt time. Source fetched time is diagnostic, not a claim that curren
 scores/team identities were known earlier. Do not overwrite or backdate snapshots.
 Archive at most 100 previously unarchived source rows per invocation.
 
-For provider capture, approve exact coverage by league AND season via provider
-league coverage and observed success; do not assume that all leagues have lineups,
+For provider capture, approve candidate league AND season; the collector first reserves and requests
+season-scoped provider league coverage under the SAME quota and accepts only explicit
+boolean coverage fields before fixture claims. Failed/unknown probes authorize no calls; do not assume that all leagues have lineups,
 injury reports, shots or xG. Early injury reports: between 4 h and 2h45 before kickoff.
 Late confirmed lineups: between 40 and 10 min before kickoff; API-Football warns that
 some competitions only publish lineups after kickoff. Both teams must have valid XIs
@@ -37,7 +38,7 @@ covered response means no reported absences, not proof of full health.
 
 Prioritize pre-match observations over final details, scope all provider calls to
 approved competitions/seasons and count even abandoned reservations. One request per
-fixture/kickoff/stage/kind; provider errors consume capacity and are not silently retried.
+fixture/kickoff/stage/kind and one coverage probe per candidate season; provider errors consume capacity and are not silently retried.
 If fixture kickoff changes during capture, mark expired and do not publish its payload.
 Re-scheduled fixture generates a different reservation identity, still within budget.
 Require recent global quota telemetry, reserve headroom for normal activity, existing
@@ -63,7 +64,7 @@ emit probabilities; operational toggle integration remains in Phase C.
    privileges, correct functions/ACL, and configuration OFF. No data mutations to
    existing records, no bot or scanner change. Verify worker is deployed independently.
 3. Enable cache-only first and validate natural capture, no provider traffic.
-   Establish private coverage scope, cap and headroom using actual plan/usage; no plan
+   Establish private candidate scope, cap and headroom using actual plan/usage; no plan
    upgrade. Enable limited provider collection only after owner approves concrete cap.
    A short polling interval permits the timing windows; no external call on invalid
    quota/disabled/no eligible fixture. Monitor successful/failed capture counts, bytes,
