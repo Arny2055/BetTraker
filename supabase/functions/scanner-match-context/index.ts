@@ -18,7 +18,7 @@ Deno.serve(async req=>{
   let outcome='provider_error',payload:unknown=null;
   try{
    const path=endpoint(c.item);
-   if(c.item.stage!=='final'&&Date.now()>=Date.parse(c.item.kick))outcome='invalid';
+   if(!['final','coverage'].includes(c.item.stage)&&Date.now()>=Date.parse(c.item.kick))outcome='invalid';
    else{
     const r=await fetch('https://v3.football.api-sports.io/'+path,{headers:{'x-apisports-key':key},signal:AbortSignal.timeout(16000),redirect:'error'});
     const receivedAt=new Date().toISOString();
