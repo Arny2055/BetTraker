@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
 import {endpoint,normalizeCapture,remainingHeader,archivedInput} from '../supabase/functions/scanner-match-context/capture.mjs';
 const k='2027-01-01T20:00:00Z', early='2027-01-01T16:30:00Z', late='2027-01-01T19:30:00Z',end='2027-01-01T22:05:00Z';
+const coverage={lid:2,season:2026,stage:'coverage',kind:'coverage'};
 const e={fid:1,lid:2,season:2026,h:3,a:4,kick:k,stage:'early',kind:'injuries'};
 const l={...e,stage:'late',kind:'fixture'},f={...l,stage:'final'};
 const env=response=>({response,results:response.length,errors:[],paging:{current:1,total:1}});
 const inj=(team,id,type='Missing Fixture')=>({fixture:{id:1},team:{id:team},player:{id,type,name:'not collected'}});
+assert.equal(endpoint(coverage),'leagues?id=2&season=2026');
+const cv=env([{league:{id:2},seasons:[{year:2026,coverage:{injuries:true,fixtures:{lineups:true,statistics_fixtures:false}}}]}]);
+assert.deepEqual(normalizeCapture(coverage,cv,early).payload,{kind:'coverage',lid:2,season:2026,injuries:true,lineups:true,statistics:false});
+assert.equal(normalizeCapture({...coverage,season:2025},cv,early).outcome,'unavailable');
+assert.equal(normalizeCapture(coverage,env([{league:{id:2},seasons:[{year:2026,coverage:{fixtures:{lineups:true}}}]}]),early).outcome,'unavailable');
 assert.equal(endpoint(e),'injuries?fixture=1');
 assert.equal(endpoint(l),'fixtures?id=1');
 assert.throws(()=>endpoint({...e,fid:'1&evil=2'}));
