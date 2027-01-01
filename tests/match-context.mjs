@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {
  CONTEXT_SCHEMA, CONTEXT_MODEL, CONTEXT_BLEND, CONTEXT_FEATURE_NAMES,
- normalizeFinishedFixture, normalizePrematchFixture, buildContextFeatures,
+ normalizeFinishedFixture, normalizePrematchFixture, assemblePrematchContext, buildContextFeatures,
  scoreMarkets, fitContextModel, predictContext, strategyKey, blendForBot, marketEv, evaluateContext
 } from '../supabase/functions/_shared/match-context.mjs';
 
@@ -29,6 +29,10 @@ for(let i=1;i<=15;i++){
 }
 const historic=oldRaw.map(r=>normalizeFinishedFixture(r,iso(Date.parse(r.fixture.date)+2*3600000)));
 const pre=normalizePrematchFixture(target,decision,injury);
+const frozen=assemblePrematchContext([pre],decision);
+const calendar={fixtureId:pre.fixtureId,home:pre.home,away:pre.away,league:pre.league,kickoff:pre.kickoff,completeThrough:decision,venueComplete:true,allCompetitionsComplete:true,fixtures:historic.map(({fixtureId,home,away,league,kickoff,status,knownAt})=>({fixtureId,home,away,league,kickoff,status,knownAt}))};
+const leagueCalendar={...calendar,allCompetitionsComplete:false};
+const features=(obs=pre,history=historic,options={})=>buildContextFeatures(assemblePrematchContext([obs],decision),history,{calendar:leagueCalendar,...options});
 assert.equal(pre.injuries.home.confirmedMissing[0],1101);
 assert.deepEqual(pre.injuries.away.confirmedMissing,[]);
 assert.deepEqual(pre.injuries.away.questionable,[2201]);
@@ -39,7 +43,7 @@ assert.equal(normalizePrematchFixture(target,decision,{...injury,coverage:false}
 assert.equal(normalizePrematchFixture(target,decision,{...injury,receivedAt:iso(kickoff-day*2)}).injuries,null);
 assert.equal(normalizePrematchFixture(target,decision,{...injury,response:[{...injury.response[0],fixture:{id:123}}]}).injuries,null);
 assert.deepEqual(normalizePrematchFixture(target,decision,{...injury,response:[]}).injuries.home.confirmedMissing,[]);
-const f=buildContextFeatures(pre,historic,{window:5,calendarComplete:true});
+const f=features(pre,historic,{window:5,calendar});
 assert.equal(f.state,'ready');
 assert.deepEqual(f.homeSample,[101,102,103,104,105]);
 assert.deepEqual(f.awaySample,[201,202,203,204,205]);
@@ -50,26 +54,70 @@ assert.equal(f.homeFeatures.lineupContinuity,1);
 assert.equal(f.homeFeatures.reportedMissingCount,1);
 assert.equal(f.awayFeatures.reportedMissingCount,0);
 assert.equal(f.homeVector.length,CONTEXT_FEATURE_NAMES.length);
-assert.equal(buildContextFeatures(pre,historic,{window:10}).homeSample.length,10);
-assert.equal(buildContextFeatures(pre,historic,{window:15}).awaySample.length,15);
-assert.equal(buildContextFeatures(pre,historic.slice(0,8)).state,'blocked');
-const duplicate=buildContextFeatures(pre,[...historic,historic[0]],{window:5});
+assert.equal(features(pre,historic,{window:10}).homeSample.length,10);
+assert.equal(features(pre,historic,{window:15}).awaySample.length,15);
+assert.equal(features(pre,historic.slice(0,8)).state,'blocked');
+const duplicate=features(pre,[...historic,historic[0]],{window:5});
 assert.deepEqual(duplicate.homeSample,f.homeSample);
-assert.equal(buildContextFeatures(pre,[...historic,{...historic[0],hg:9}]).reason,'home_conflicting_fixture_observations');
+assert.equal(features(pre,[...historic,{...historic[0],hg:9}]).reason,'home_conflicting_fixture_observations');
 const future={...historic[0],fixtureId:888,kickoff:iso(kickoff-day),knownAt:iso(kickoff+day)};
-assert.deepEqual(buildContextFeatures(pre,[future,...historic]).homeSample,f.homeSample);
+assert.deepEqual(features(pre,[future,...historic]).homeSample,f.homeSample);
 const missing=[{...historic[0],homeStats:null},...historic.slice(1)];
-assert.equal(buildContextFeatures(pre,missing).reason,'home_missing_xg_or_shots');
+assert.equal(features(pre,missing).reason,'home_missing_xg_or_shots');
 const noExtras=normalizePrematchFixture({...target,lineups:[]},decision);
-assert.equal(buildContextFeatures(noExtras,historic).reason,'context_facts_missing');
-const early=buildContextFeatures(normalizePrematchFixture({...target,lineups:[]},decision,injury),historic);
+assert.equal(features(noExtras,historic).reason,'context_facts_missing');
+const early=features(normalizePrematchFixture({...target,lineups:[]},decision,injury),historic);
 assert.equal(early.state,'ready');
 assert.equal(early.homeFeatures.lineupContinuity,null);
 assert.equal(early.homeFeatures.restDays,null);
 assert.equal(early.homeFeatures.absenceStartsShare,1/11);
-const coachChanged=buildContextFeatures(normalizePrematchFixture({...target,lineups:[line(11,89),line(22)]},decision,injury),historic);
+const coachChanged=features(normalizePrematchFixture({...target,lineups:[line(11,89),line(22)]},decision,injury),historic,{calendar});
 assert.equal(coachChanged.homeFeatures.coachChanged,1);
 
+// The calendar certifies the actual latest venue games even when the stats archive is sparse.
+assert.equal(buildContextFeatures(frozen,historic).reason,'unverified_venue_calendar');
+assert.equal(features(pre,historic,{calendar:{...calendar,completeThrough:iso(kickoff-4*3600000)}}).reason,'unverified_venue_calendar');
+assert.equal(features(pre,historic,{calendar:{...calendar,fixtureId:123}}).reason,'unverified_venue_calendar');
+assert.equal(features(pre,historic,{calendar:{...calendar,fixtures:[...calendar.fixtures,{...calendar.fixtures[0],fixtureId:500,knownAt:iso(kickoff+day)}]}}).reason,'unverified_venue_calendar');
+for(const window of [5,10,15]){
+ const complete=features(pre,historic,{window});
+ assert.equal(complete.state,'ready');
+ assert.deepEqual(complete.homeSample,Array.from({length:window},(_,i)=>101+i));
+ assert.deepEqual(complete.awaySample,Array.from({length:window},(_,i)=>201+i));
+ for(const fid of [101,103,201,203]){
+  const absent=features(pre,historic.filter(x=>x.fixtureId!==fid),{window});
+  assert.match(absent.reason,/missing_expected_venue_observation/);
+ }
+}
+const mismatchedCalendar={...calendar,fixtures:calendar.fixtures.filter(x=>x.fixtureId!==101)};
+assert.equal(features(pre,historic,{calendar:mismatchedCalendar}).reason,'home_calendar_history_mismatch');
+const late=iso(kickoff-25*60000),laterCut=iso(kickoff-20*60000);
+const earlyOnly=normalizePrematchFixture({...target,lineups:[]},decision,injury);
+const lateOnly=normalizePrematchFixture(target,late);
+const earlyFrozen=assemblePrematchContext([lateOnly,earlyOnly],decision);
+assert.equal(earlyFrozen.homeLineup,null);
+assert.equal(earlyFrozen.injuries.observedAt,decision);
+const joined=assemblePrematchContext([lateOnly,earlyOnly],laterCut);
+assert.equal(joined.decisionCutoff,laterCut);
+assert.equal(joined.observedAt,late);
+assert.equal(joined.lineupObservedAt,late);
+assert.equal(joined.injuries.observedAt,decision);
+const joinedFeatures=buildContextFeatures(joined,historic,{calendar:{...calendar,completeThrough:laterCut}});
+assert.equal(joinedFeatures.state,'ready');
+assert.equal(joinedFeatures.homeFeatures.lineupContinuity,1);
+assert.equal(joinedFeatures.homeFeatures.reportedMissingCount,1);
+assert.equal(joinedFeatures.coverage.injuryObservedAt,decision);
+assert.equal(joinedFeatures.coverage.lineupObservedAt,late);
+assert.equal(assemblePrematchContext([lateOnly,{...earlyOnly,home:99}],laterCut).reason,'conflicting_prematch_identity');
+assert.equal(assemblePrematchContext([lateOnly,{...lateOnly,homeLineup:{...lateOnly.homeLineup,coach:999}}],laterCut).reason,'conflicting_lineup_observations');
+assert.equal(assemblePrematchContext([lateOnly],decision).reason,'no_prematch_observation');
+assert.equal(assemblePrematchContext([joined],laterCut).reason,'invalid_prematch_observation');
+assert.equal(features(pre,historic,{calendar:{...calendar,fixtures:[...calendar.fixtures,calendar.fixtures[0]]}}).reason,'unverified_venue_calendar');
+assert.equal(features(pre,historic.filter(x=>x.fixtureId!==101).concat({...historic[0],knownAt:iso(kickoff+day)})).reason,'home_missing_expected_venue_observation');
+assert.equal(features(pre,historic).homeFeatures.restDays,null);
+assert.equal(features(pre,historic).homeFeatures.lineupContinuity,null);
+
+// Different source receipt times are not manufactured into an identical timestamp.
 const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-10,`${a} != ${b}`);
 const p=scoreMarkets(1.7,1.2);
 close(p['1']+p.X+p['2'],1);close(p.O+p.U,1);close(p.Y+p.N,1);
@@ -80,7 +128,7 @@ assert.equal(scoreMarkets(null,2),null);
 
 // Toy data deliberately demonstrates mechanics only, not real predictive performance.
 const records=Array.from({length:6},(_,i)=>{
- const k=kickoff-(30+i)*day, features={...f,fixtureId:300+i,kickoff:iso(k),observedAt:iso(k-3*3600000)};
+ const k=kickoff-(30+i)*day, features={...f,fixtureId:300+i,kickoff:iso(k),observedAt:iso(k-3*3600000),decisionCutoff:iso(k-3*3600000)};
  return {features,result:{fixtureId:300+i,kickoff:features.kickoff,knownAt:iso(k+3*3600000),hg:1+i%3,ag:i%2}};
 });
 const trainOpts={artifactId:'synthetic-only',trainedAt:iso(kickoff-day*15),minFixtures:6};
@@ -95,8 +143,9 @@ const context=predictContext(f,artifact);
 assert.equal(context.state,'research_candidate');
 assert.equal(context.fixtureId,999);
 assert.equal(predictContext(f,{...artifact,trainedAt:iso(kickoff+day)}).state,'blocked');
+assert.equal(predictContext({...f,homeSample:[101,102,103,104,104]},artifact).state,'blocked');
 
-const base={model:'table_poisson_v1',window:5,fixtureId:999,kickoff:pre.kickoff,observedAt:decision,
+const base={model:'table_poisson_v1',window:5,fixtureId:999,kickoff:pre.kickoff,observedAt:iso(kickoff-3*3600000-60000),decisionCutoff:decision,
  probabilities:{'1':.45,X:.25,'2':.30,O:.60,U:.40,Y:.60,N:.40}};
 const approval={approved:true,modelVersion:CONTEXT_MODEL,artifactId:'synthetic-only',contextWeightBps:7500,approvedAt:iso(kickoff-day)};
 const off=blendForBot({enabled:false,base});
@@ -123,14 +172,16 @@ assert.equal(blendForBot({...args,context:{...adjusted,probabilities:{...adjuste
 assert.equal(marketEv(blendForBot({...args,context:null}),'O',2),null);
 assert.equal(strategyKey('unknown',5),null);
 const validation=Array.from({length:4},(_,i)=>{
- const k=kickoff-(i+1)*day,features={...f,fixtureId:800+i,kickoff:iso(k),observedAt:iso(k-3*3600000)};
- return {features,base:{...base,fixtureId:features.fixtureId,kickoff:features.kickoff,observedAt:features.observedAt},
+ const k=kickoff-(i+1)*day,features={...f,fixtureId:800+i,kickoff:iso(k),observedAt:iso(k-3*3600000),decisionCutoff:iso(k-3*3600000)};
+ return {features,base:{...base,fixtureId:features.fixtureId,kickoff:features.kickoff,observedAt:iso(k-3*3600000-60000),decisionCutoff:features.decisionCutoff},
  result:{fixtureId:features.fixtureId,kickoff:features.kickoff,knownAt:iso(k+3*3600000),hg:i%3,ag:i%2}};
 });
 const evalOpts={artifact,validationCutoff:decision,minFixtures:4,contextWeightBps:7500};
 const metrics=evaluateContext(validation,evalOpts);
 assert.equal(metrics.state,'research_evidence');
 assert.equal(metrics.fixtures,4);
+assert.equal(evaluateContext(validation.map((r,i)=>i===0?{...r,base:{...r.base,decisionCutoff:iso(Date.parse(r.base.decisionCutoff)+60000)}}:r),evalOpts).reason,'invalid_paired_validation_observation');
+assert.equal(evaluateContext(validation.map((r,i)=>i===0?{...r,base:{...r.base,observedAt:iso(Date.parse(r.base.decisionCutoff)+60000)}}:r),evalOpts).reason,'invalid_paired_validation_observation');
 assert.equal(metrics.base.O.observedFrequency,0);
 assert.ok(Number.isFinite(metrics.hybrid.O.brier));
 assert.equal(evaluateContext(validation,{...evalOpts,minFixtures:100}).reason,'insufficient_validation_fixtures');

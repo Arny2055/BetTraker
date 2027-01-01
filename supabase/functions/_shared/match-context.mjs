@@ -1,8 +1,8 @@
 // Pure contextual inference prototype (Issue #141). No network, database writes or signal emission.
 // Inputs must be persisted provider observations, not reconstructed future information.
 export const CONTEXT_SCHEMA = 'api-football-context-v1';
-export const CONTEXT_BLEND = 'context-blend-v1';
-export const CONTEXT_MODEL = 'context-xg-squad-poisson-v1';
+export const CONTEXT_BLEND = 'context-blend-v2';
+export const CONTEXT_MODEL = 'context-xg-squad-poisson-v2';
 const MARKETS = ['1','X','2','O','U','Y','N'];
 const BASE_MODELS = new Set(['geo_poisson_v1','force_poisson_v1','table_poisson_v1','maher_poisson_v1','dixon_coles_poisson_v1','cmp_poisson_v1','consensus_v1']);
 const DAY = 86400000;
@@ -84,10 +84,56 @@ export function normalizePrematchFixture(raw,receivedAt,injurySnapshot=null) {
     homeLineup:oneLineup(raw,f.home),awayLineup:oneLineup(raw,f.away),
     injuries:injuriesForFixture(f,injurySnapshot,at)};
 }
+// Freeze independently received observations as of a common decision cutoff.
+// Inputs are normalized trusted archive rows for the same fixture/kickoff, never future data.
+export function assemblePrematchContext(observations,decisionCutoff) {
+  const cut=timestamp(decisionCutoff);
+  if(cut===null||!Array.isArray(observations)||!observations.length)return fail('invalid_decision_cutoff');
+  if(observations.some(o=>!o||o.schema!==CONTEXT_SCHEMA||o.status!=='NS'||o.decisionCutoff!==undefined||
+    id(o.fixtureId)!==o.fixtureId||id(o.home)!==o.home||id(o.away)!==o.away||o.home===o.away||id(o.league)!==o.league||timestamp(o.observedAt)===null||
+    timestamp(o.kickoff)===null||timestamp(o.observedAt)>=timestamp(o.kickoff)))return fail('invalid_prematch_observation');
+  const visible=observations.filter(o=>timestamp(o.observedAt)<=cut).sort((a,b)=>timestamp(b.observedAt)-timestamp(a.observedAt));
+  const last=visible[0];
+  if(!last||cut>=timestamp(last.kickoff))return fail('no_prematch_observation');
+  if(visible.some(o=>o.fixtureId!==last.fixtureId||o.home!==last.home||o.away!==last.away||o.league!==last.league||!sameTime(o.kickoff,last.kickoff)))
+    return fail('conflicting_prematch_identity');
+  const lineups=visible.filter(o=>o.homeLineup||o.awayLineup);
+  const newestLineup=lineups[0];
+  if(newestLineup&&lineups.some(o=>sameTime(o.observedAt,newestLineup.observedAt)&&
+    JSON.stringify([o.homeLineup,o.awayLineup])!==JSON.stringify([newestLineup.homeLineup,newestLineup.awayLineup])))
+    return fail('conflicting_lineup_observations');
+  if(visible.some(o=>o.injuries&&(timestamp(o.injuries.observedAt)===null||timestamp(o.injuries.observedAt)>timestamp(o.observedAt))))
+    return fail('invalid_injury_timestamp');
+  const injuries=visible.map(o=>o.injuries).filter(i=>i&&cut-timestamp(i.observedAt)<=24*60*60000)
+    .sort((a,b)=>timestamp(b.observedAt)-timestamp(a.observedAt));
+  const newestInjury=injuries[0];
+  if(newestInjury&&injuries.some(i=>sameTime(i.observedAt,newestInjury.observedAt)&&JSON.stringify(i)!==JSON.stringify(newestInjury)))
+    return fail('conflicting_injury_observations');
+  return {...last,decisionCutoff:when(cut),homeLineup:newestLineup?.homeLineup??null,
+    awayLineup:newestLineup?.awayLineup??null,lineupObservedAt:newestLineup?.observedAt??null,injuries:newestInjury??null};
+}
+const sameFixture=(a,b)=>a.fixtureId===b.fixtureId&&a.home===b.home&&a.away===b.away&&a.league===b.league&&sameTime(a.kickoff,b.kickoff);
+const chronological=(a,b)=>timestamp(b.kickoff)-timestamp(a.kickoff)||b.fixtureId-a.fixtureId;
+// The trusted server must attest completeness from a calendar INDEPENDENT of the stats archive.
+// completeThrough is the decision cutoff, not a source receipt time. All entries must be known FT by that cutoff.
+function checkedCalendar(calendar,fixture) {
+  const cut=timestamp(fixture.decisionCutoff);
+  if(!calendar||calendar.venueComplete!==true||!sameFixture(calendar,fixture)||!sameTime(calendar.completeThrough,fixture.decisionCutoff)||
+    !Array.isArray(calendar.fixtures))return null;
+  const ids=new Set();
+  for(const x of calendar.fixtures){
+    if(!x||id(x.fixtureId)!==x.fixtureId||id(x.home)!==x.home||id(x.away)!==x.away||x.home===x.away||id(x.league)!==x.league||
+      x.fixtureId===fixture.fixtureId||ids.has(x.fixtureId)||x.status!=='FT'||timestamp(x.kickoff)===null||
+      timestamp(x.knownAt)===null||timestamp(x.knownAt)>cut||timestamp(x.knownAt)<timestamp(x.kickoff)+90*60000||
+      ![x.home,x.away].some(t=>t===fixture.home||t===fixture.away))return null;
+    ids.add(x.fixtureId);
+  }
+  return calendar;
+}
 function lineupOf(row,team){return row.home===team?row.homeLineup:row.awayLineup;}
-function teamEvidence(team,venue,fixture,history,window,calendarComplete){
-  const cut=timestamp(fixture.observedAt),kick=timestamp(fixture.kickoff);
-  const relevant=history.filter(x=>x.schema===CONTEXT_SCHEMA&&x.status==='FT'&&x.fixtureId!==fixture.fixtureId&&
+function teamEvidence(team,venue,fixture,history,window,calendar){
+  const cut=timestamp(fixture.decisionCutoff),kick=timestamp(fixture.kickoff);
+  const relevant=history.filter(x=>x?.schema===CONTEXT_SCHEMA&&x.status==='FT'&&x.fixtureId!==fixture.fixtureId&&
     (x.home===team||x.away===team)&&timestamp(x.knownAt)!==null&&timestamp(x.knownAt)<=cut&&
     timestamp(x.kickoff)!==null&&timestamp(x.kickoff)+90*60000<=timestamp(x.knownAt));
   // Use the last capture available before the cutoff for a fixture. A conflicting result/calendar is not usable.
@@ -102,19 +148,27 @@ function teamEvidence(team,venue,fixture,history,window,calendarComplete){
     if(!old||timestamp(x.knownAt)>timestamp(old.knownAt))byId.set(x.fixtureId,x);
   }
   if(conflict.size)return fail('conflicting_fixture_observations');
-  const games=[...byId.values()].sort((a,b)=>timestamp(b.kickoff)-timestamp(a.kickoff)||b.fixtureId-a.fixtureId);
-  const cohort=games.filter(x=>x.league===fixture.league&&(venue==='home'?x.home===team:x.away===team)).slice(0,window);
-  if(cohort.length!==window)return fail('insufficient_venue_history');
+  const expected=calendar.fixtures.filter(x=>x.home===team||x.away===team).sort(chronological);
+  const expectedVenue=expected.filter(x=>x.league===fixture.league&&(venue==='home'?x.home===team:x.away===team)).slice(0,window);
+  if(expectedVenue.length!==window)return fail('insufficient_venue_history');
+  const availableVenue=[...byId.values()].filter(x=>x.league===fixture.league&&(venue==='home'?x.home===team:x.away===team)).sort(chronological).slice(0,window);
+  const cohort=expectedVenue.map(x=>byId.get(x.fixtureId));
+  if(cohort.some((x,i)=>!x||!sameFixture(x,expectedVenue[i])))return fail('missing_expected_venue_observation');
+  if(availableVenue.some((x,i)=>!sameFixture(x,expectedVenue[i])))return fail('calendar_history_mismatch');
   const perf=cohort.map(x=>x.home===team?[x.homeStats,x.awayStats]:[x.awayStats,x.homeStats]);
   if(perf.some(([a,b])=>!a||!b||![a.xg,b.xg].every(v=>finiteRange(v,0,30))||![a.shotsOnGoal,b.shotsOnGoal].every(v=>finiteRange(v,0,100))))return fail('missing_xg_or_shots');
   const recentLineups=cohort.map(x=>lineupOf(x,team));
   const current=(venue==='home'?fixture.homeLineup:fixture.awayLineup);
-  const last=games[0]?lineupOf(games[0],team):null;
+  // A league-only calendar cannot prove the most recent match across competitions.
+  const lastExpected=calendar.allCompetitionsComplete===true?expected[0]:null;
+  const lastGame=lastExpected?byId.get(lastExpected.fixtureId):null;
+  const last=lastGame&&sameFixture(lastGame,lastExpected)?lineupOf(lastGame,team):null;
+  if(lastExpected&&[...byId.values()].some(x=>chronological(x,lastExpected)<0))return fail('calendar_history_mismatch');
   const injury=fixture.injuries?.[venue]??null;
   const availabilityValid=injury&&recentLineups.every(l=>Array.isArray(l?.starters)&&l.starters.length===11);
   const share=ids=>sum(recentLineups.map(l=>l.starters.filter(p=>ids.includes(p)).length))/(window*11);
-  const rest=calendarComplete&&games.length?(kick-timestamp(games[0].kickoff))/DAY:null;
-  return {state:'ready',sample:cohort.map(x=>x.fixtureId),lastFixture:games[0]?.fixtureId??null,
+  const rest=lastExpected?(kick-timestamp(lastExpected.kickoff))/DAY:null;
+  return {state:'ready',sample:cohort.map(x=>x.fixtureId),lastFixture:lastExpected?.fixtureId??null,
     features:{xgFor:average(perf.map(([a])=>a.xg)),xgAgainst:average(perf.map(([,b])=>b.xg)),
       shotsFor:average(perf.map(([a])=>a.shotsOnGoal)),shotsAgainst:average(perf.map(([,b])=>b.shotsOnGoal)),
       restDays:finiteRange(rest,0,365)?rest:null,
@@ -129,21 +183,26 @@ export const CONTEXT_FEATURE_NAMES=['homeSide',...['own','opponent'].flatMap(sid
 function vector(own,opponent,home) {
   return [home?1:0,...[own,opponent].flatMap(f=>FEATURES.flatMap(k=>[f[k],f[k]===null?1:0]))];
 }
-export function buildContextFeatures(fixture,history,{window=5,calendarComplete=false}={}) {
+export function buildContextFeatures(fixture,history,{window=5,calendar=null}={}) {
   if(!fixture||fixture.schema!==CONTEXT_SCHEMA||fixture.status!=='NS'||!Array.isArray(history)||
       ![5,10,15].includes(window)||timestamp(fixture.observedAt)===null||timestamp(fixture.kickoff)===null||
-      timestamp(fixture.observedAt)>=timestamp(fixture.kickoff))return fail('invalid_prematch_context');
-  const h=teamEvidence(fixture.home,'home',fixture,history,window,calendarComplete===true);
-  const a=teamEvidence(fixture.away,'away',fixture,history,window,calendarComplete===true);
+      timestamp(fixture.decisionCutoff)===null||timestamp(fixture.observedAt)>timestamp(fixture.decisionCutoff)||
+      timestamp(fixture.decisionCutoff)>=timestamp(fixture.kickoff)||
+      ((fixture.homeLineup||fixture.awayLineup)&&(timestamp(fixture.lineupObservedAt)===null||timestamp(fixture.lineupObservedAt)>timestamp(fixture.observedAt)))||
+      (fixture.injuries&&(timestamp(fixture.injuries.observedAt)===null||timestamp(fixture.injuries.observedAt)>timestamp(fixture.observedAt)||
+        timestamp(fixture.decisionCutoff)-timestamp(fixture.injuries.observedAt)>24*60*60000)))return fail('invalid_prematch_context');
+  if(!checkedCalendar(calendar,fixture))return fail('unverified_venue_calendar');
+  const h=teamEvidence(fixture.home,'home',fixture,history,window,calendar);
+  const a=teamEvidence(fixture.away,'away',fixture,history,window,calendar);
   if(h.state!=='ready'||a.state!=='ready')return fail(h.state!=='ready'?'home_'+h.reason:'away_'+a.reason);
   // A context score must contain actual contextual information for BOTH teams, not only xG/shots.
   const hasContext=f=>['restDays','reportedMissingCount','lineupContinuity','formationDefenders','coachChanged'].some(k=>f[k]!==null);
   if(!hasContext(h.features)||!hasContext(a.features))return fail('context_facts_missing');
-  const base={schema:CONTEXT_SCHEMA,fixtureId:fixture.fixtureId,league:fixture.league,home:fixture.home,away:fixture.away,kickoff:fixture.kickoff,observedAt:fixture.observedAt,window};
+  const base={schema:CONTEXT_SCHEMA,fixtureId:fixture.fixtureId,league:fixture.league,home:fixture.home,away:fixture.away,kickoff:fixture.kickoff,observedAt:fixture.observedAt,decisionCutoff:fixture.decisionCutoff,window};
   return {...base,state:'ready',homeFeatures:h.features,awayFeatures:a.features,homeSample:h.sample,awaySample:a.sample,
     homeVector:vector(h.features,a.features,true),awayVector:vector(a.features,h.features,false),
-    coverage:{homeLineup:!!fixture.homeLineup,awayLineup:!!fixture.awayLineup,reportedInjuries:!!fixture.injuries,calendarComplete:calendarComplete===true,
-      injuryObservedAt:fixture.injuries?.observedAt??null}};
+    coverage:{homeLineup:!!fixture.homeLineup,awayLineup:!!fixture.awayLineup,reportedInjuries:!!fixture.injuries,venueCalendarComplete:true,calendarComplete:calendar.allCompetitionsComplete===true,
+      injuryObservedAt:fixture.injuries?.observedAt??null,lineupObservedAt:fixture.lineupObservedAt??null}};
 }
 function marketVector(p) {
   if(!p||MARKETS.some(k=>!finiteRange(p[k],0,1)))return null;
@@ -164,8 +223,9 @@ export function scoreMarkets(homeLambda,awayLambda) {
   return marketVector({'1':hw/mass,X:draw/mass,'2':aw/mass,O:1-under,U:under,Y:yes,N:1-yes});
 }
 function validVectors(f) {
-  return f?.state==='ready'&&f.schema===CONTEXT_SCHEMA&&[5,10,15].includes(f.window)&&
-    id(f.fixtureId)!==null&&timestamp(f.kickoff)!==null&&timestamp(f.observedAt)!==null&&timestamp(f.observedAt)<timestamp(f.kickoff)&&
+  return f?.state==='ready'&&f.schema===CONTEXT_SCHEMA&&[5,10,15].includes(f.window)&&f.coverage?.venueCalendarComplete===true&&
+    [f.homeSample,f.awaySample].every(s=>Array.isArray(s)&&s.length===f.window&&unique(s).length===f.window&&s.every(v=>id(v)===v))&&
+    id(f.fixtureId)!==null&&timestamp(f.kickoff)!==null&&timestamp(f.observedAt)!==null&&timestamp(f.decisionCutoff)!==null&&timestamp(f.observedAt)<=timestamp(f.decisionCutoff)&&timestamp(f.decisionCutoff)<timestamp(f.kickoff)&&
     [f.homeVector,f.awayVector].every(v=>Array.isArray(v)&&v.length===CONTEXT_FEATURE_NAMES.length&&v.every(x=>x===null||typeof x==='number'&&Number.isFinite(x)));
 }
 const dot=(a,b)=>sum(a.map((x,i)=>x*b[i]));
@@ -216,7 +276,7 @@ export function fitContextModel(records,{artifactId,trainedAt,minFixtures=300,it
 }
 export function predictContext(features,artifact) {
   if(!validVectors(features)||artifact?.state!=='research_candidate'||artifact.version!==CONTEXT_MODEL||
-    artifact.contextWindow!==features.window||timestamp(artifact.trainedAt)===null||timestamp(artifact.trainedAt)>timestamp(features.observedAt)||
+    artifact.contextWindow!==features.window||timestamp(artifact.trainedAt)===null||timestamp(artifact.trainedAt)>timestamp(features.decisionCutoff)||
     JSON.stringify(artifact.features)!==JSON.stringify(CONTEXT_FEATURE_NAMES)||!Array.isArray(artifact.scaler)||artifact.scaler.length!==CONTEXT_FEATURE_NAMES.length||
     !artifact.scaler.every(s=>Number.isFinite(s?.mean)&&Number.isFinite(s?.scale)&&s.scale>0)||
     !Array.isArray(artifact.coefficients)||artifact.coefficients.length!==CONTEXT_FEATURE_NAMES.length+1||!artifact.coefficients.every(Number.isFinite))return fail('unusable_context_artifact');
@@ -229,7 +289,7 @@ export function predictContext(features,artifact) {
   const homeLambda=predict(features.homeVector),awayLambda=predict(features.awayVector),probabilities=scoreMarkets(homeLambda,awayLambda);
   if(!probabilities)return fail('outside_context_model_support');
   return {state:'research_candidate',schema:CONTEXT_SCHEMA,version:CONTEXT_MODEL,artifactId:artifact.artifactId,trainedAt:artifact.trainedAt,
-    fixtureId:features.fixtureId,kickoff:features.kickoff,observedAt:features.observedAt,window:features.window,
+    fixtureId:features.fixtureId,kickoff:features.kickoff,observedAt:features.observedAt,decisionCutoff:features.decisionCutoff,window:features.window,
     homeLambda,awayLambda,probabilities,coverage:features.coverage};
 }
 const validWeight=w=>Number.isInteger(w)&&w>0&&w<10000;
@@ -250,10 +310,10 @@ export function blendForBot({enabled,base,context,registryApproval,asOf,contextW
   if(enabled!==true)return {state:'base',strategyKey:rawKey,probabilities:base.probabilities,weights:{poisson:1,context:0}};
   if(!validWeight(contextWeightBps))return fail('invalid_context_weight');
   if(at===null||id(base.fixtureId)===null||timestamp(base.kickoff)===null||at>=timestamp(base.kickoff)||
-    timestamp(base.observedAt)===null||timestamp(base.observedAt)>at)return fail('invalid_base_capture');
+    timestamp(base.observedAt)===null||timestamp(base.observedAt)>at||!sameTime(base.decisionCutoff,asOf))return fail('invalid_base_capture');
   if(context?.state!=='research_candidate'||context.schema!==CONTEXT_SCHEMA||context.version!==CONTEXT_MODEL||!marketVector(context.probabilities)||
     context.fixtureId!==base.fixtureId||!sameTime(context.kickoff,base.kickoff)||timestamp(context.observedAt)===null||timestamp(context.trainedAt)===null||
-    timestamp(context.trainedAt)>timestamp(context.observedAt)||timestamp(context.observedAt)>at)return fail('missing_or_mismatched_context');
+    timestamp(context.trainedAt)>at||timestamp(context.observedAt)>at||!sameTime(context.decisionCutoff,asOf))return fail('missing_or_mismatched_context');
   if(at-timestamp(context.observedAt)>6*60*60000||at-timestamp(base.observedAt)>6*60*60000)return fail('stale_context');
   // Registry approval must come from independent prospective validation and precede the decision.
   if(registryApproval?.approved!==true||registryApproval.modelVersion!==CONTEXT_MODEL||registryApproval.artifactId!==context.artifactId||registryApproval.contextWeightBps!==contextWeightBps||
@@ -281,8 +341,9 @@ export function evaluateContext(records,{artifact,validationCutoff,minFixtures=1
   for(const r of records){
     const f=r?.features,b=r?.base,outcome=r?.result;
     if(!validVectors(f)||seen.has(f.fixtureId)||!checkedResult(f,outcome,cutoff)||
-      timestamp(f.observedAt)<trained||!b||b.fixtureId!==f.fixtureId||!sameTime(b.kickoff,f.kickoff)||
-      !sameTime(b.observedAt,f.observedAt)||!marketVector(b.probabilities)||!strategyKey(b.model,b.window))
+      timestamp(f.decisionCutoff)<trained||!b||b.fixtureId!==f.fixtureId||!sameTime(b.kickoff,f.kickoff)||
+      !sameTime(b.decisionCutoff,f.decisionCutoff)||timestamp(b.observedAt)===null||timestamp(b.observedAt)>timestamp(f.decisionCutoff)||
+      timestamp(f.decisionCutoff)-timestamp(b.observedAt)>6*60*60000||timestamp(f.decisionCutoff)-timestamp(f.observedAt)>6*60*60000||!marketVector(b.probabilities)||!strategyKey(b.model,b.window))
       return fail('invalid_paired_validation_observation');
     seen.add(f.fixtureId);
     const c=predictContext(f,artifact);

@@ -23,6 +23,34 @@ ten or fifteen completed matches per venue in the same league, and builds predic
 - reported missing/questionable players, with their historical starting-XI share;
 - confirmed lineup continuity, formation and coach change where known.
 
+### Evidence for an exact window and a common decision cutoff
+
+The v2 research contract deliberately invalidates earlier research artifacts. Before feature
+construction, `assemblePrematchContext` freezes normalized, same-fixture observations available
+at an explicit `decisionCutoff`. A later confirmed lineup may be combined with an earlier
+successful injury report (unless stale); both original receipt times are retained. An early
+decision never sees a later lineup. Equally timed conflicting observations block. Rescheduled
+fixture identities must not be mixed.
+
+Supply a trusted calendar independent of the statistics archive, scoped to the target identity
+(fixture, kickoff, home, away and league), with `venueComplete: true` and `completeThrough` equal
+to the decision cutoff. Its completed-fixture entries carry fixture identity, confirmed FT and
+actual `knownAt`. The future server must establish completeness of the relevant venue history
+through that cutoff, not simply assert it from the count of available statistics. The pure
+module verifies identities, times and the expected last N fixture keys against observed stats.
+If a newer or intermediate fixture lacks statistics, block rather than silently replacing it
+with an older game. No full-window assertion from the archive alone; this also applies when
+the archive contains at least N records. If the same calendar is explicitly proven complete
+across competitions, rest and previous-XI comparison can use the latest match in that calendar;
+otherwise these inputs remain unknown. The caller's completeness attestation cannot be proven
+by a pure function; database acquisition and verification remain separate implementation work.
+
+`observedAt` is the actual receipt timestamp, not the cutoff. The base forecast and contextual
+features must carry the same independently declared decision cutoff, with their respective
+receipt times at or before it; evaluation and blending do not require equal receipt times.
+Frozen feature and base pairs for different decision windows cannot be interchanged. These
+are synthetic contract tests, not a real-data validation or a production integration.
+
 Unknown is not zero. Missing conditions are explicit indicators; no team or player
 importance is assigned invented adjustment points. Both teams require contextual
 information beyond the xG and shots. Regularized log-link Poisson regression estimates
@@ -30,7 +58,7 @@ the contextual goal rates independently of the base forecast; score distribution
 them to all seven markets. The initial model is deliberately simple and auditable.
 A fitted artifact is always a research candidate, never automatically approved.
 A paired evaluation helper computes out-of-sample Brier score, binary log loss and
-mean calibration per market, at the same decision timestamp. It is not an automatic
+mean calibration per market, at the same independently frozen decision cutoff. It is not an automatic
 approval gate or a guarantee of performance. Tests are synthetic; there is no
 claim of real-data accuracy.
 
