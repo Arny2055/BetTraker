@@ -1,0 +1,66 @@
+\set ON_ERROR_STOP on
+-- Run exclusively in a fresh disposable database, no production fixtures or credentials.
+create schema scanner;
+create schema vault;
+do $$begin
+ if not exists(select 1 from pg_roles where rolname='anon') then create role anon;end if;
+ if not exists(select 1 from pg_roles where rolname='authenticated') then create role authenticated;end if;
+ if not exists(select 1 from pg_roles where rolname='service_role') then create role service_role;end if;
+end$$;
+create table vault.decrypted_secrets(name text,decrypted_secret text);
+insert into vault.decrypted_secrets values('scanner_token','synthetic-context-ci');
+create table public.sc_games(id integer primary key,lid integer,season integer,h integer,a integer,kick timestamptz,status text,hg integer,ag integer);
+create table scanner.match_stat_jobs(fid integer,kind text,final boolean,provider_status text,fetched_at timestamptz,payload jsonb);
+create table scanner.api_football_usage(singleton boolean,used integer,daily_limit integer,checked_at timestamptz);
+create function scanner.match_stat_budget() returns boolean language sql as $$select true$$;
+\ir ../docs/proposals/match-context-ingest.sql
+insert into public.sc_games values
+ (1,10,2026,1,2,clock_timestamp()+interval '3h 25m','NS',null,null),
+ (2,10,2026,3,4,clock_timestamp()+interval '3h 40m','NS',null,null),
+ (3,10,2026,5,6,clock_timestamp()-interval '4h','FT',2,1),
+ (4,20,2026,7,8,clock_timestamp()+interval '3h 10m','NS',null,null);
+insert into scanner.match_stat_jobs values(3,'full',true,'FT',clock_timestamp()-interval '1h','{"teams":[{"team":{"id":5}},{"team":{"id":6}}]}'::jsonb);
+insert into scanner.api_football_usage values(true,0,10000,clock_timestamp());
+insert into scanner.context_ingest_scope values(10,2026,true,true,true);
+do $$
+declare reply jsonb; v uuid; cfg scanner.context_ingest_config%rowtype;
+begin
+ select * into cfg from scanner.context_ingest_config;
+ if cfg.enabled or cfg.cache_enabled or cfg.daily_cap<>0 then raise exception 'unsafe defaults'; end if;
+ if has_function_privilege('authenticated','public.sc_context_ingest_claim(text)','EXECUTE') or
+    has_function_privilege('anon','public.sc_context_ingest_finish(text,uuid,text,integer,jsonb)','EXECUTE') or
+    has_table_privilege('service_role','scanner.context_ingest_calls','SELECT') then raise exception 'unexpected ACL'; end if;
+ begin perform public.sc_context_ingest_claim('wrong');raise exception 'wrong token accepted';
+ exception when insufficient_privilege then null; end;
+ reply:=public.sc_context_ingest_claim('synthetic-context-ci');
+ if reply?'claim' then raise exception 'disabled claim';end if;
+ update scanner.context_ingest_config set cache_enabled=true;
+ reply:=public.sc_context_ingest_claim('synthetic-context-ci');
+ if (reply->>'cached')::integer<>1 or reply?'claim' then raise exception 'cache-only failed';end if;
+ reply:=public.sc_context_ingest_claim('synthetic-context-ci');
+ if (reply->>'cached')::integer<>0 then raise exception 'cache dedup failed';end if;
+ update scanner.context_ingest_config set enabled=true,daily_cap=2;
+ update scanner.api_football_usage set checked_at=now()-interval '20min';
+ if public.sc_context_ingest_claim('synthetic-context-ci')?'claim' then raise exception 'stale telemetry allowed';end if;
+ update scanner.api_football_usage set checked_at=clock_timestamp();
+ reply:=public.sc_context_ingest_claim('synthetic-context-ci');
+ if (reply->'item'->>'fid')::int<>1 then raise exception 'scope/priority failed: %',reply;end if;
+ v:=(reply->>'claim')::uuid;
+ if public.sc_context_ingest_claim('synthetic-context-ci')?'claim' then raise exception 'parallel reservation allowed';end if;
+ if not public.sc_context_ingest_finish('synthetic-context-ci',v,'ok',9000,
+    '{"fixtureId":1,"stage":"early","kind":"injuries","response":[],"coverage":true}'::jsonb)
+ then raise exception 'finish failed';end if;
+ if public.sc_context_ingest_finish('synthetic-context-ci',v,'ok',9000,'{}') then raise exception 'overwrite allowed';end if;
+ reply:=public.sc_context_ingest_claim('synthetic-context-ci');
+ if (reply->'item'->>'fid')::int<>2 then raise exception 'dedup failed';end if;
+ v:=(reply->>'claim')::uuid;
+ update public.sc_games set kick=kick+interval '1h' where id=2;
+ if public.sc_context_ingest_finish('synthetic-context-ci',v,'ok',9000,
+    '{"fixtureId":2,"stage":"early","kind":"injuries","response":[],"coverage":true}'::jsonb)
+ then raise exception 'changed kickoff accepted';end if;
+ if not exists(select 1 from scanner.context_ingest_calls where id=v and outcome='expired' and payload is null) then raise exception 'expiry not audited';end if;
+ if public.sc_context_ingest_claim('synthetic-context-ci')?'claim' then raise exception 'daily cap breached';end if;
+ update scanner.context_ingest_config set daily_cap=3;
+ update scanner.api_football_usage set used=9999;
+ if public.sc_context_ingest_claim('synthetic-context-ci')?'claim' then raise exception 'reserve breached';end if;
+end $$;
