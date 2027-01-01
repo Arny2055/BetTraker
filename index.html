@@ -351,8 +351,23 @@ body:has(#scores) header{margin:8px 0 14px}
 #scores .qtKick{font-size:11px;color:#8eb0c0;font-variant-numeric:tabular-nums}
 #scores .qtQuoteStrip{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;padding:6px 0 0;border-top:1px solid #153541;font-size:12px;font-variant-numeric:tabular-nums;color:#9eb9c7}
 #scores .qtQuoteValues{display:flex;flex-wrap:wrap;align-items:center;gap:12px;font-weight:700;color:#eaf4f8}
-#scores .qtTabs{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.08fr) minmax(0,1.32fr) minmax(0,.82fr);background:#051620;border-bottom:1px solid #153541}
+#scores .qtTabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));background:#051620;border-bottom:1px solid #153541}
 #scores .qtTabs button{min-width:0;min-height:42px;padding:6px 2px;border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;color:#8eb0c0;font-size:11.5px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#scores .qtTabs button{white-space:normal;overflow-wrap:anywhere}
+#scores [data-match-rules]{min-width:0;overflow-wrap:anywhere}
+#scores .matchRuleNav,#scores .matchRuleHeader{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:9px;flex-wrap:wrap}
+#scores .matchRuleNav button{flex:1}
+#scores .matchRuleHeader button,#scores .matchRuleNav button{min-height:40px;padding:6px 12px;border:1px solid #265162;background:#0b2230;color:#b6d3de;border-radius:7px}
+#scores .matchRuleNav button[aria-pressed=true]{border-color:#59f3c2;color:#75ffda}
+#scores [data-match-rule-bot]{width:100%;min-width:0;max-width:100%;margin:5px 0 10px;font-size:16px}
+#scores .matchRuleGroup{border:1px solid #153541;border-radius:9px;padding:8px 10px;margin:8px 0;min-width:0;background:#061722}
+#scores .matchRuleGroup h4{margin:0 0 6px;color:#b2e2ee;font-size:14px}
+#scores .matchRuleLine{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:center;padding:7px 0;border-top:1px solid #153541;font-size:12px}
+#scores .matchRuleLine small{display:block;font-size:11px;color:#9eb9c7;margin-top:3px;line-height:1.3}
+#scores .matchRuleValue{text-align:right;color:#b2e2ee}
+#scores .matchRuleValue[data-rule-state=within]{color:#75ffda}
+#scores .matchRuleValue[data-rule-state=outside]{color:#f3a29e}
+#scores .matchRuleNotice{padding:9px;border-left:2px solid #6c9fb5;color:#b2e2ee;font-size:12px}
 #scores .qtTabs button[aria-selected=true]{color:#75ffda;background:#091c27;border-bottom-color:#59f3c2}
 #scores .qtPane{min-width:0;padding:11px 12px 12px;display:grid;grid-template-columns:minmax(0,1fr);gap:9px;margin:0;border:0;border-radius:0;background:transparent}
 #scores .qtPane>*{min-width:0;max-width:100%}
@@ -1375,7 +1390,7 @@ function qtHeaderHtml(g,l,liveQuote,followed){
  const side=(id,name)=>'<div class=qtTeam>'+crest(id,name)+'<span>'+esc(name)+'</span></div>'
  return '<div class=qtHeader><div class=qtMeta><span class=qtLeague>'+esc(n.flag+' '+n.name+' · '+l.name)+'</span><button type=button class=qtFollowBtn data-follow="'+g.id+'" aria-pressed="'+!!followed+'">'+(followed?'★ Siguiendo':'☆ Seguir')+'</button></div><div class=qtScoreboard>'+side(g.h,g.home)+'<div class=qtCenter><span class="qtBadge matchClock'+(playing?' live':'')+'">'+esc(phaseLabel(g))+'</span><div class="qtScore'+(planned?' pre':'')+'">'+(planned?'vs':esc(g.hg??'—')+' : '+esc(g.ag??'—'))+'</div><span class=qtKick>'+esc(planned?'Prepartido':time(g.kick))+'</span></div>'+side(g.a,g.away)+'</div><div class=qtQuoteStrip data-qt-quote>'+qtQuoteHtml(g,liveQuote)+'</div></div>'
 }
-const qtTabs=[['summary','Resumen'],['models','Modelos'],['freq','Frecuencias'],['stats','Stats']]
+const qtTabs=[['summary','Resumen'],['models','Modelos'],['freq','Frecuencias'],['stats','Stats'],['bots','Bots']]
 function qtTabMarkup(g,selected,contents){
  const id=Number(g.id)
  return '<div class=qtTabs role=tablist aria-label="Datos del partido">'+qtTabs.map(([k,t])=>'<button type=button role=tab id="qt-tab-'+id+'-'+k+'" aria-controls="qt-pane-'+id+'-'+k+'" aria-selected="'+(selected===k)+'" tabindex="'+(selected===k?0:-1)+'" data-qt-tab="'+k+'" data-id="'+id+'">'+(k==='stats'&&isPlaying(g)?'En vivo':t)+'</button>').join('')+'</div>'+qtTabs.map(([k])=>'<section class=qtPane role=tabpanel id="qt-pane-'+id+'-'+k+'" aria-labelledby="qt-tab-'+id+'-'+k+'" data-qt-pane="'+k+'"'+(selected===k?'':' hidden')+'>'+contents[k]+'</section>').join('')
@@ -1699,6 +1714,185 @@ function refreshOpenLeagueTables(root){
  }
  if(leagueTableDue(entry))void loadLeagueTables(root,id)
 }
+
+// Read-only inspector: distinguish configured rules, reference values and the canonical
+// Posibles result. Never use a different model/window or infer a rejection from an absent row.
+function matchRuleNumber(v){
+ return (typeof v!=='number'&&typeof v!=='string')||String(v).trim()===''||!Number.isFinite(Number(v))?null:Number(v)
+}
+function matchRuleRange(min,max,suffix=''){
+ const a=matchRuleNumber(min),b=matchRuleNumber(max)
+ return a===null||b===null?'—':fmt(a)+suffix+' – '+fmt(b)+suffix
+}
+function matchRuleInRange(value,min,max){
+ const v=matchRuleNumber(value),a=matchRuleNumber(min),b=matchRuleNumber(max)
+ return v===null||a===null||b===null||a>b?'unknown':v>=a&&v<=b?'within':'outside'
+}
+function matchRuleLeague(b,g){return Array.isArray(b.leagues)&&b.leagues.some(id=>Number(id)===Number(g.lid))}
+function matchRuleHorizon(g,now=Date.now()){
+ const kick=Date.parse(g.kick)
+ if(g.status!=='NS'||!Number.isFinite(kick)||kick<=now)return false
+ const offset=(Date.parse(date(kick))-Date.parse(date(now)))/86400000
+ return offset>=0&&offset<=2
+}
+function matchRulePossibleRows(data,g,b){
+ const at=Date.parse(data?.as_of)
+ if(data?.state!=='ok'||!b.active||!matchRuleLeague(b,g)||!Array.isArray(data.rows)||!Number.isFinite(at)||Date.parse(g.kick)<=at)return []
+ return data.rows.filter(r=>Number(r?.fid)===Number(g.id)&&Date.parse(r.kick)===Date.parse(g.kick)&&b.markets?.includes(r.market)&&Number.isInteger(r.day)&&r.day>=0&&r.day<=2&&Number.isFinite(Date.parse(r.seen))&&Date.parse(r.seen)<=at&&Date.parse(r.seen)<Date.parse(g.kick))
+}
+function matchRulePossibleMessage(data,g,b,now=Date.now()){
+ if(!matchRuleLeague(b,g))return 'Esta liga no está seleccionada en el bot.'
+ if(!b.active)return 'Bot pausado · no genera nuevas señales.'
+ if(!matchRuleHorizon(g,now))return 'Fuera de la consulta de Posibles (hoy, mañana y pasado mañana, antes del inicio).'
+ if(!data||!['ok','paused'].includes(data.state)||!Array.isArray(data.rows)||!Number.isFinite(Date.parse(data.as_of)))return 'No se pudo verificar Posibles.'
+ if(data.state==='paused')return 'El motor indica pausa o falta de permisos.'
+ const rows=matchRulePossibleRows(data,g,b)
+ return rows.length?'Posible en '+rows.map(r=>labels[r.market]||r.market).join(', ')+' · consulta del '+time(data.as_of)+'. No es una señal emitida.':'No figura en Posibles en la consulta de '+time(data.as_of)+'. No permite saber qué regla lo impidió; puede existir una señal previa o faltar datos.'
+}
+function matchRuleFrequency(data,key,market){
+ if(!['captured','computed_current'].includes(data?.frequency_source))return null
+ const scopes=data?.frequency_snapshot?.scopes||{}
+ const one=k=>{
+  const n=matchRuleNumber(scopes[k]?.n),c=matchRuleNumber(scopes[k]?.counts?.[market])
+  return n!==null&&n>0&&c!==null&&c>=0&&c<=n?{n,p:100*c/n}:null
+ }
+ if(key.startsWith('both_')){
+  const h=one(key.replace(/^both_/,'home_')),a=one(key.replace(/^both_/,'away_'))
+  return h&&a?{n:Math.min(h.n,a.n),p:(h.p+a.p)/2,sample:h.n+' L / '+a.n+' V'}:null
+ }
+ const v=one(key)
+ return v?{...v,sample:String(v.n)}:null
+}
+function matchRuleReference(g,b,market,data,now=Date.now()){
+ const pure=b.model===pureFrequency,season=poissonWindowOf(b.poisson_window)===0
+ let p=null
+ if(!pure&&season){
+  if(b.model===bayesFrequency&&['captured','computed_current'].includes(data?.frequency_source))p=qtProb(data?.frequency_bayes,market)
+  else if(g.status==='NS'&&Date.parse(g.kick)>now&&['geo_poisson_v1','force_poisson_v1','maher_poisson_v1','dixon_coles_poisson_v1','cmp_poisson_v1','consensus_v1','table_poisson_v1'].includes(b.model))p=qtProb(qtModelSnapshot(g,b.model).probs,market)
+  else if(g.status!=='NS')p=qtProb(data?.models?.[b.model]?.probs,market)
+ }
+ const q=(g.status==='NS'?g.prices:data?.prices)?.[market],seen=Date.parse(q?.[2]),price=matchRuleNumber(q?.[0])
+ const ok=price!==null&&price>1&&Number.isFinite(seen)&&seen<=now&&seen<Date.parse(g.kick)&&(!b.bookmaker||q[1]===b.bookmaker)
+ return {prob:p===null?null:100*p,price:ok?price:null,book:ok?q[1]:null,ev:ok&&p!==null?(price*p-1)*100:null,seen:ok?q[2]:null}
+}
+function matchRuleLine(label,configured,value='',state='unknown'){
+ const status={within:'Dentro del rango',outside:'Fuera del rango',unknown:'',verified:'Dato de Posibles'}[state]||''
+ return '<div class=matchRuleLine><span><strong>'+esc(label)+'</strong><small>'+esc(configured)+'</small></span><span class=matchRuleValue data-rule-state="'+state+'">'+esc(value||'—')+(status?'<small>'+esc(status)+'</small>':'')+'</span></div>'
+}
+function matchRuleFiltersHtml(b,filters,permitted){
+ if(!permitted)return '<small>Filtros rentables: consulta no disponible para esta cuenta.</small>'
+ const bandName=(d,k)=>{const cuts=d==='prob'?[40,45,50,55,60,65,70,75,80,90]:[1.5,1.75,2,2.5,3,4],i=matchRuleNumber(k),show=x=>d==='prob'?x+'%':fmt(x);return Number.isInteger(i)&&i>=0&&i<=cuts.length?(i===0?'Menos de '+show(cuts[0]):i===cuts.length?'Desde '+show(cuts[i-1]):show(cuts[i-1])+' a < '+show(cuts[i])):'Rango no identificado'}
+ const row=(name,c,min,profit,ranges)=>matchRuleLine(name,c?.enabled===true?'Activo · ≥ '+(matchRuleNumber(min)??'—')+' señales · Profit ≥ '+(matchRuleNumber(profit)??'—')+' '+(b.stake_unit||'u')+' · Yield > 0%':c?.enabled===false?'Inactivo':'No verificable',c?.enabled===true&&Array.isArray(ranges)?(ranges.length?[...new Set(ranges)].join(' · '):'Sin rangos activos (resumen)'):'')
+ const cfg=filters?.bands?.config
+ const ev=filters?.ev
+ return '<div class=matchRuleGroup><h4>Filtros rentables</h4>'+(b.model===pureFrequency?'':row('EV',ev,ev?.min_sample,ev?.min_profit,Array.isArray(ev?.buckets)?ev.buckets.filter(r=>r.active===true).map(r=>evBucketLabels[r.key]||r.key):null)+row('Probabilidad',cfg?.prob,cfg?.prob?.minimum,cfg?.prob?.profit_min,Array.isArray(cfg?.prob?.ranges)?cfg.prob.ranges.filter(r=>r.ok===true).map(r=>bandName('prob',r.k)):null))+row('Cuota',cfg?.odds,cfg?.odds?.minimum,cfg?.odds?.profit_min,Array.isArray(cfg?.odds?.ranges)?cfg.odds.ranges.filter(r=>r.ok===true).map(r=>bandName('odds',r.k)):null)+'<small>Los filtros activos se combinan. Este resumen no acredita que un rango concreto apruebe el partido; Posibles usa el motor existente.</small></div>'
+}
+function matchRulesPrematchHtml(g,b,info,now=Date.now()){
+ const data=info?.prematch,rows=matchRuleHorizon(g,now)?matchRulePossibleRows(info?.possible,g,b):[],pure=b.model===pureFrequency
+ const modes={all:'Todas las cuotas',both:'Menor y mayor',min:'Solo la menor',max:'Solo la mayor'}
+ let out='<div class=matchRuleGroup><h4>'+esc(methodName(b))+'</h4>'+
+  matchRuleLine('Estado',b.active?(b.telegram_muted?'Activo · Telegram silenciado':'Activo'):'Pausado')+
+  matchRuleLine('Liga','Ligas seleccionadas',matchRuleLeague(b,g)?'Incluida':'No incluida')+
+  matchRuleLine('Ventana',b.model===pureFrequency||b.model===bayesFrequency?'Frecuencias propias':poissonWindowOf(b.poisson_window)?'Últimos '+poissonWindowOf(b.poisson_window)+' · local/casa y visita/fuera':'Temporada · local/casa y visita/fuera')+
+  matchRuleLine('Horario',timing(b))+
+  matchRuleLine('Casa',bookmakerName(b))+
+  matchRuleLine('Stake',matchRuleNumber(b.stake)===null?'—':fmt(b.stake)+' '+(b.stake_unit||'u'))+
+  matchRuleLine('Posición de cuota',modes[b.mode]||'No disponible')+
+  matchRuleLine('Telegram · liga',b.muted_leagues?.some(id=>Number(id)===Number(g.lid))?'Silencio manual':'Sin silencio manual')+
+  matchRuleLine('Silencio por rentabilidad',b.auto_mute?'Activo · '+b.mute_sample+' señales · Yield ≥ '+b.mute_yield+'%'+(b.mute_wait!==false?' · espera muestra':''):'Inactivo')+
+  '</div><p class=matchRuleNotice role=status>'+esc(info?.loading?'Consultando Posibles y filtros…':matchRulePossibleMessage(info?.possible,g,b,now))+'</p>'
+ for(const k of b.markets||[]){
+  const found=rows.find(r=>r.market===k),ref=matchRuleReference(g,b,k,data,now),prob=found?matchRuleNumber(found.prob):null
+  const values=found?{prob:prob===null?null:prob*100,price:matchRuleNumber(found.price),ev:matchRuleNumber(found.ev),book:found.book,seen:found.seen}:ref
+  const describe=(name,a,z,v,suffix)=>matchRuleLine(name,matchRuleRange(a,z,suffix),v===null?'':fmt(v)+suffix,matchRuleInRange(v,a,z))
+  out+='<div class=matchRuleGroup><h4>'+esc(labels[k]||k)+'</h4><small>'+ (found?'Valores de Posibles del bot': 'Valores de referencia · no son una decisión del motor')+'</small>'+
+   (pure?'':describe('Probabilidad',b.pmin,b.pmax,values.prob,'%'))+
+   describe('Cuota',b.omin,b.omax,values.price,'')+
+   (pure?'':describe('EV',b.emin,b.emax,values.ev,'%'))+
+   (values.book?'<small>Cuota: '+esc(values.book)+' · '+esc(values.seen?date(values.seen)+' '+time(values.seen):'')+'</small>':'')
+  for(const [key,r] of Object.entries(b.frequency_rules?.[k]||{})){
+   const v=matchRuleFrequency(data,key,k),period=key.match(/_(5|10|15)$/)?.[1],scope=frequencyScopes.find(([id])=>id===key.replace(/_(5|10|15)$/,''))?.[1]||key
+   const sample=matchRuleNumber(r.n)
+   let state=v&&sample!==null?(v.n>=sample?matchRuleInRange(v.p,r.min,r.max):'outside'):'unknown'
+   out+=matchRuleLine('Frecuencia · '+scope+(period?' · últimos '+period:''),matchRuleRange(r.min,r.max,'%')+' · mín. '+r.n+' partidos',v?fmt(v.p)+'% · '+v.sample:'',state)
+  }
+  out+='</div>'
+ }
+ return out+matchRuleFiltersHtml(b,info,info?.permitted===true)+'<small>Reglas guardadas ahora, no necesariamente las vigentes cuando se capturó una señal o terminó el partido. Los datos de referencia no sustituyen validaciones de fuente, horario, modelo, permisos ni filtros del motor.</small>'
+}
+function matchRulesLiveHtml(g,b){
+ const minute=(b.period==='HT'&&g.status==='1H'||b.period==='FT'&&g.status==='2H')?matchRuleNumber(g.elapsed):null
+ const label={dixon_robinson_minute_v1:'Dixon–Robinson',cox_live_pilot_v1:'Poisson Cox dinámico',consensus_live_pilot_v1:'Consensus Live'}[b.model]||b.model
+ return '<div class=matchRuleGroup><h4>'+esc(label)+' · One More Goal '+esc(b.period)+'</h4>'+matchRuleLine('Estado',b.active?'En observación · experimental':'En pausa')+
+ matchRuleLine('Minuto',matchRuleRange(b.minute_min,b.minute_max,'′'),minute===null?'':minute+'′',matchRuleInRange(minute,b.minute_min,b.minute_max))+
+ matchRuleLine('Cuota',matchRuleRange(b.price_min,b.price_max))+
+ matchRuleLine('Probabilidad mínima',matchRuleNumber(b.min_probability)===null?'—':fmt(b.min_probability)+'%')+
+ matchRuleLine('EV mínimo',matchRuleNumber(b.min_ev)===null?'—':fmt(b.min_ev)+'%')+'</div><small>Solo reglas guardadas y minuto informado del partido; no hay en esta ficha una decisión verificable del mercado One More Goal. Las cuotas 1X2 no se sustituyen por cuotas de gol.</small>'
+}
+// Called only for the selected Bots pane, not for every fixture or board refresh.
+function mountMatchRules(root,g,shared,state,alive,lookup){
+ if(!root)return
+ const valid=()=>alive()&&root.isConnected
+ const safe=p=>Promise.resolve().then(()=>valid()?p():null).catch(()=>null)
+ function paint(){
+  if(!valid())return
+  if(!shared.catalog){root.innerHTML='<p role=status>Consultando tus bots…</p>';return}
+  const {bots,capacity}=shared.catalog
+  if(!Array.isArray(bots)){root.innerHTML='<p role=status>No se pudieron consultar tus bots.</p><button type=button data-match-rules-reload>Reintentar</button>';root.querySelector('button').onclick=reload;return}
+  const owner=capacity?.manage_accounts===true,live=state.kind==='live'&&owner
+  const list=live?(shared.live?.bots||[]):[...bots].sort((a,z)=>Number(matchRuleLeague(z,g))-Number(matchRuleLeague(a,g))||Number(!!z.active)-Number(!!a.active))
+  const key=b=>live?b.model+'-'+b.period:String(b.id)
+  const choices=list.map(b=>'<option value="'+esc(key(b))+'">'+esc(live?({dixon_robinson_minute_v1:'Dixon–Robinson',cox_live_pilot_v1:'Poisson Cox dinámico',consensus_live_pilot_v1:'Consensus Live'}[b.model]||b.model)+' · '+b.period:b.name+(matchRuleLeague(b,g)?'':' · otra liga')+(!b.active?' · pausado':''))+'</option>').join('')
+  root.innerHTML=(owner?'<div class=matchRuleNav><button type=button data-match-rules-kind=pre aria-pressed="'+!live+'">Prepartido</button><button type=button data-match-rules-kind=live aria-pressed="'+live+'">En vivo</button></div>':'')+
+   '<div class=matchRuleHeader><strong>Mis bots · '+list.length+'</strong><button type=button data-match-rules-reload>Actualizar</button></div>'+
+   (live&&!shared.live?'<small role=status>Consultando reglas en vivo…</small>':live&&shared.live.failed?'<p role=status>No se pudieron consultar los bots en vivo.</p>':!list.length?'<small>No tienes bots en esta modalidad.</small>':'<label>Selecciona un bot<select data-match-rule-bot><option value="">Elegir bot…</option>'+choices+'</select></label><div data-match-rule-detail></div>')
+  root.querySelector('[data-match-rules-reload]').onclick=reload
+  root.querySelectorAll('[data-match-rules-kind]').forEach(btn=>btn.onclick=()=>{state.kind=btn.dataset.matchRulesKind;state.selected='';paint();if(state.kind==='live')loadLive()})
+  const field=root.querySelector('[data-match-rule-bot]')
+  if(!field)return
+  field.value=list.some(b=>key(b)===state.selected)?state.selected:''
+  const detail=root.querySelector('[data-match-rule-detail]')
+  field.onchange=()=>{state.selected=field.value;paint();loadSelected()}
+  const b=list.find(b=>key(b)===field.value)
+  if(b)detail.innerHTML=live?matchRulesLiveHtml(g,b):matchRulesPrematchHtml(g,b,state.details.get(key(b))||{loading:true})
+ }
+ function loadCatalog(){
+  if(!shared.catalogPending&&!shared.catalog){
+   shared.catalogPending=Promise.all([safe(()=>lookup.bots()),safe(()=>lookup.capacity())]).then(([bots,capacity])=>{shared.catalog={bots,capacity};shared.catalogPending=null})
+  }
+  return shared.catalogPending||Promise.resolve()
+ }
+ function loadLive(){
+  if(!valid()||shared.catalog?.capacity?.manage_accounts!==true)return
+  if(!shared.livePending&&!shared.live)shared.livePending=safe(()=>lookup.live()).then(bots=>{shared.live={bots:Array.isArray(bots)?bots:[],failed:!Array.isArray(bots)};shared.livePending=null})
+  ;(shared.livePending||Promise.resolve()).then(paint)
+ }
+ function loadSelected(){
+  if(!valid()||state.kind==='live')return
+  const b=shared.catalog?.bots?.find(b=>String(b.id)===state.selected)
+  if(!b)return
+  const id=String(b.id),permitted=shared.catalog.capacity?.permissions?.ev_filter===true
+  let info=state.details.get(id)
+  if(!info){
+   info={loading:true,permitted};state.details.set(id,info)
+   info.pending=Promise.all([
+    matchRuleLeague(b,g)&&b.active&&matchRuleHorizon(g)?safe(()=>lookup.possible(b)):null,
+    permitted&&b.model!==pureFrequency?safe(()=>lookup.ev(b)):null,
+    permitted?safe(()=>lookup.bands(b)):null,
+    (g.status==='NS'||statsEligible(g))?safe(()=>lookup.prematch()):null
+   ]).then(([possible,ev,bands,prematch])=>{Object.assign(info,{possible,ev,bands,prematch,loading:false,pending:null})})
+  }
+  ;(info.pending||Promise.resolve()).then(()=>{if(valid()&&state.selected===id&&state.kind!=='live')paint()})
+ }
+ function reload(){
+  if(!valid()||shared.catalogPending||shared.livePending)return
+  shared.catalog=null;shared.live=null;state.details.clear();paint()
+  loadCatalog().then(()=>{if(!valid())return;paint();if(state.kind==='live')loadLive();else loadSelected()})
+ }
+ paint()
+ loadCatalog().then(()=>{if(!valid())return;paint();if(state.kind==='live')loadLive();else loadSelected()})
+}
+
 function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  const following=watch.matches||{}
  const matchMode=scoreMode==='matches'
@@ -1751,6 +1945,24 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  board.innerHTML='<div class=followNav><button id=allMatches aria-pressed="'+!matchMode+'">Ligas y partidos</button><button id=followedMatches aria-pressed="'+matchMode+'"><span class=favIcon>★</span> Favoritos <span class=followBadge id=followCount></span></button></div><div class=week>'+dayStrip()+'</div><div class=scoreTools><select id=boardModel aria-label="Modelo de pronóstico">'+availableBoardModels(allowConsensus)+'</select><button id=today>Hoy</button><label class=calendar>Fecha<input aria-label="Elegir fecha" type=date id=day value="'+day+'"></label></div><div id=scoreView></div>'
  const view=$('scoreView')
  const statsCache=new Map(),statsSelection=new Map(),openWatchSettings=new Set(),matchCardTab=new Map(),statsPendingSince=new Map()
+ const matchRulesShared={},matchRuleStates=new Map()
+ const ruleOwner=session?.email
+ function openMatchRules(root,g){
+  if(!ruleOwner||session?.email!==ruleOwner)return
+  const box=root.querySelector('[data-match-rules]');if(!box)return
+  const key=g.id+':'+g.kick
+  if(!matchRuleStates.has(key))matchRuleStates.set(key,{kind:'pre',selected:'',details:new Map()})
+  const state=matchRuleStates.get(key)
+  const alive=()=>active()&&session?.email===ruleOwner&&root.isConnected&&root.parentElement?.open&&matchCardTab.get(g.id)==='bots'
+  mountMatchRules(box,g,matchRulesShared,state,alive,{
+   bots:()=>api('bots?order=name'),capacity:()=>request('rest/v1/rpc/sc_capacity',{}),
+   live:()=>request('rest/v1/rpc/sc_live_paper_status_v3',{}),
+   possible:b=>request('rest/v1/rpc/sc_bot_possibles',{target:b.id}),
+   ev:b=>request('rest/v1/rpc/sc_bot_ev_filter',{target:b.id,operation:'get'}),
+   bands:b=>request('rest/v1/rpc/sc_bot_bands',{target:b.id,op:'get'}),
+   prematch:async()=>{const mode=g.status==='NS'?'ns':'started';await loadMatchPrematch(root,g,mode);return matchPrematchCache.get(g.id+':'+g.kick+':'+mode)?.data??null}
+  })
+ }
  let statsReading=false,statsFailed=false
  const cacheKey=(fid,kind)=>fid+':'+kind
  const cachedStats=(g,kind)=>statsCache.get(cacheKey(g.id,kind))
@@ -1884,7 +2096,8 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  summary:planned?card(g,leagueMeta(g),allowConsensus):started&&session?'<div data-qt-archived-summary>'+waiting+'</div>':session?missing:login,
  models:planned&&session?qtModelsTableHtml(g,allowConsensus):started&&session?'<div data-qt-archived-models data-allow-consensus="'+!!allowConsensus+'">'+waiting+'</div>':session?missing:login,
  freq:session?(planned?'<div data-match-freq>'+waiting+'</div>':started?'<div data-match-prematch data-qt-freq-only>'+waiting+'</div>':missing):login,
- stats:started?statsCard(g,leagueMeta(g),statsSelection.get(g.id)||'all',latestStats(g,statsSelection.get(g.id)||'all'),!!session,statsFailed):'<small>'+(planned?'Estadísticas en vivo disponibles al iniciar el partido.':'Estadísticas no disponibles para este estado.')+'</small>'
+ stats:started?statsCard(g,leagueMeta(g),statsSelection.get(g.id)||'all',latestStats(g,statsSelection.get(g.id)||'all'),!!session,statsFailed):'<small>'+(planned?'Estadísticas en vivo disponibles al iniciar el partido.':'Estadísticas no disponibles para este estado.')+'</small>',
+  bots:session?'<div data-match-rules></div>':login
  }
  root.innerHTML='<div class=qtCard>'+qtHeaderHtml(g,leagueMeta(g),session?.email===quoteOwner?liveQuotes.get(g.id):null,!!following[g.id])+qtTabMarkup(g,selected,contents)+(settings?'<details class=matchWatchDetails'+(openWatchSettings.has(String(g.id))?' open':'')+'><summary>★ Avisos y favoritos</summary>'+settings+'</details>':'')+'</div>'
  if(planned&&session){if(boardModel!==tablePoissonModel)loadPreQuoteQuality(root,g.id);loadMatchPrematch(root,g,'ns')}
@@ -1897,6 +2110,7 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  if(started&&session&&selected!=='stats')loadMatchPrematch(root,g,'started')
  }
  if(planned)refreshMatchTablePoisson(root,g,selected)
+ if(selected==='bots')openMatchRules(root,g)
  }
  el.ontoggle=fill
  if(opened.has(el.dataset.game)){el.open=true;fill()}
@@ -1970,6 +2184,7 @@ function scoreboard(rows,allowConsensus,ids,v,start,end,watch,extraLeagues=[]){
  item.querySelectorAll('[data-qt-pane]').forEach(pane=>pane.hidden=pane.dataset.qtPane!==d.qtTab)
  if(session&&statsEligible(g)&&d.qtTab!=='stats')loadMatchPrematch(item.lastElementChild,g,'started')
  if(d.qtTab==='models'||d.qtTab==='summary')refreshMatchTablePoisson(item.lastElementChild,g,d.qtTab)
+ if(d.qtTab==='bots')openMatchRules(item.lastElementChild,g)
  return
  }
  if(d.statsPeriod){

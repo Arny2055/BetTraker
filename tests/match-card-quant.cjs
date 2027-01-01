@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('nod
 const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node:url')
 const html=fs.readFileSync(path.join(__dirname,'..','index.html'),'utf8')
 const slice=(a,b)=>{const x=html.indexOf(a),y=html.indexOf(b,x);assert.ok(x>=0&&y>x,a);return html.slice(x,y)}
-const source=slice('const geoModel=','async function render(next=tab)')+slice('function nextOdds(','function validClose(')
+const source=slice('const geoModel=','async function render(next=tab)')+slice('function nextOdds(','function validClose(')+slice('const scanHours=','function timingControls(')+slice('const frequencyScopes=','function frequencyPanel(')+slice('const evBucketLabels=','function filterBacktestRange(')+';\n'
 const setup=`
 const $=id=>document.getElementById(id),app=typeof document==='undefined'?null:$('app')
 const zone='America/Mexico_City',date=d=>new Date(d).toISOString().slice(0,10),time=d=>new Date(d).toISOString().slice(11,16)
@@ -11,7 +11,7 @@ const fmt=x=>Number(x).toFixed(2),signed=x=>fmt(x),esc=x=>String(x??'').replaceA
 const markets=['1','X','2','O','U','Y','N'],labels={'1':'Local',X:'Empate','2':'Visitante',O:'Over 2.5',U:'Under 2.5',Y:'BTTS Sí',N:'BTTS No'}
 const day=date(Date.now()),version=1,tab='games',leagues=[{id:9,name:'Liga de prueba',country:'Mexico'}],pushOptions=[['goal','Goles']],defaultEvents=['goal'],pushControl=()=>'',togglePhone=async()=>{},jumpGame=null
 let session={email:'synthetic@example.invalid'},calls=[]
-const syncAccount=()=>true,render=()=>{},accountPage=()=>{},error=e=>{throw e},api=async()=>[]
+const syncAccount=()=>true,render=()=>{},accountPage=()=>{},error=e=>{throw e},api=async(p)=>{calls.push({p});return p==='bots?order=name'?testBots:[]}
 const now=Date.now(),stamp=new Date(now-60000).toISOString(),future=new Date(now+3600000).toISOString(),past=new Date(now-3600000).toISOString(),archiveStamp=new Date(now-7200000).toISOString()
 const probs={'1':.6,X:.2,'2':.2,O:.55,U:.45,Y:.51,N:.49}
 const g={id:7,lid:9,h:11,a:22,home:'Club Deportivo de Nombre Extenso',away:'Visitante Unido de Nombre Extenso',kick:future,status:'NS',hg:null,ag:null,hn:8,an:9,x:1.5,y:.8,probs,maher_probs:null,consensus_probs:{'1':.99},prices:{'1':[2,'Casa prueba',stamp],X:[5.5,'Casa prueba',stamp]}}
@@ -22,8 +22,15 @@ const venueHome={rows:[{id:11,gp:8,gf:16,ga:8}],summary:{gp:100,gf:160,ga:120}},
 const leagueTables={lid:9,season:2026,as_of:stamp,tables:{season:{home:venueHome,away:venueAway}}}
 archived.models.table_poisson_v1={probs:{...probs,'1':.31,X:.32,'2':.37},home_n:8,away_n:9,observed:archiveStamp}
 const quote={fid:8,kick:past,state:'available',expires_at:future,prices:[1.4,4,9]}
+const baseBot={id:'b1',name:'Prueba <script> privada',active:true,leagues:[9],markets:['1','O'],model:'geo_poisson_v1',poisson_window:5,pmin:55,pmax:85,omin:1.5,omax:3,emin:-5,emax:30,scan_mode:'hours',scan_hours:[3],mode:'all',bookmaker:'Casa prueba',frequency_rules:{'1':{home_venue:{min:40,max:80,n:4}}}}
+const testBots=[baseBot,{...baseBot,id:'b2',name:'Otro bot',leagues:[10],active:false},{...baseBot,id:'b3',name:'Temporada completa',poisson_window:0}]
+const possible={state:'ok',as_of:new Date(now).toISOString(),rows:[{fid:7,lid:9,kick:future,day:0,market:'1',prob:.65,price:2,ev:30,book:'Casa prueba',seen:stamp},{fid:8,kick:future,day:0,market:'O',prob:.99,price:2,ev:99,book:'Otra',seen:stamp}]}
+const filterEv={enabled:true,min_sample:30,min_profit:5,buckets:[{key:'3_5',active:true}]}
+const bands={config:{prob:{enabled:true,minimum:30,profit_min:1,ranges:[{k:5,ok:true}]},odds:{enabled:false}}}
+const liveBots=[{model:'dixon_robinson_minute_v1',period:'FT',active:true,minute_min:65,minute_max:75,price_min:1.5,price_max:3,min_probability:55,min_ev:-3}]
+
 let quality={status:'fresh',captured_at:stamp,provider_at:stamp,bookmakers:1,markets_found:2,markets:{'1':{quote_seen:stamp,quote_price:2,quote_book:'Casa prueba',quote_status:'fresh',quote_source:stamp},X:{quote_seen:stamp,quote_price:5.5,quote_book:'Casa prueba',quote_status:'unverified',quote_source:stamp}}}
-const request=async(p,b)=>{calls.push({p,b});if(p.endsWith('sc_pre_quote_quality'))return quality;if(p.endsWith('sc_match_prematch'))return archived;if(p.endsWith('sc_league_tables'))return leagueTables;if(p.endsWith('sc_match_stats'))return b.p_requests.map(x=>({fid:x.fid,kind:x.kind,state:'ready',final:x.fid===9,fetched_at:stamp,elapsed:70,payload:{teams:[{team:{id:11},statistics:[{type:'Total Shots',value:6}]}]}}));if(p.endsWith('sc_live_board_quotes'))return [quote];if(p.endsWith('sc_watch_game'))return [];throw Error('Unexpected RPC '+p)}
+const request=async(p,b)=>{calls.push({p,b});if(p.endsWith('sc_pre_quote_quality'))return quality;if(p.endsWith('sc_match_prematch'))return archived;if(p.endsWith('sc_league_tables'))return leagueTables;if(p.endsWith('sc_match_stats'))return b.p_requests.map(x=>({fid:x.fid,kind:x.kind,state:'ready',final:x.fid===9,fetched_at:stamp,elapsed:70,payload:{teams:[{team:{id:11},statistics:[{type:'Total Shots',value:6}]}]}}));if(p.endsWith('sc_live_board_quotes'))return [quote];if(p.endsWith('sc_watch_game'))return [];if(p.endsWith('sc_capacity'))return {manage_accounts:true,permissions:{ev_filter:true}};if(p.endsWith('sc_bot_possibles'))return possible;if(p.endsWith('sc_bot_ev_filter'))return filterEv;if(p.endsWith('sc_bot_bands'))return bands;if(p.endsWith('sc_live_paper_status_v3'))return liveBots;throw Error('Unexpected RPC '+p)}
 `
 const unit=vm.runInNewContext(setup+source+`
 (()=>{
@@ -36,8 +43,16 @@ const unit=vm.runInNewContext(setup+source+`
  const bad=qtSummaryTiles(null,{'1':[3,'X',future]},future)
  const expired=qtQuoteHtml(live,{...quote,expires_at:archiveStamp})
  const restricted=qtQuoteHtml(live,{...quote,state:'suspended'})
+ const inspect=matchRulesPrematchHtml(g,baseBot,{possible,prematch:archived,ev:filterEv,bands,permitted:true})
+ const missing=matchRulesPrematchHtml(g,baseBot,{possible:{...possible,rows:[]},prematch:archived,permitted:false})
+ const pure=matchRulesPrematchHtml(g,{...baseBot,model:pureFrequency},{possible})
+ const windowRef=matchRuleReference(g,baseBot,'1',archived)
+ const seasonRef=matchRuleReference(g,{...baseBot,poisson_window:0},'1',archived)
+ const otherHouse=matchRuleReference(g,{...baseBot,poisson_window:0,bookmaker:'Otra casa'},'1',archived)
+ const archivedRef=matchRuleReference(live,{...baseBot,poisson_window:0},'1',archived)
+ const resultRules={inspect,missing,pure,windowRef,seasonRef,otherHouse,archivedRef,mismatch:matchRulePossibleRows({...possible,rows:[{...possible.rows[0],kick:past}]},g,baseBot).length,missingVal:matchRuleInRange(null,0,100),negEv:matchRuleInRange(-3,-5,-1),invalid:matchRuleHorizon({...g,kick:'invalid'}),freq:matchRuleFrequency(archived,'both_venue_5','O'),live:matchRulesLiveHtml(live,liveBots[0]),outside:matchRulePossibleMessage(possible,g,testBots[1]),finished:matchRulePossibleMessage(possible,end,baseBot)}
  session=null;const guest=card(g,league)
- return {pre,playing,finished,table,privateTable,archiveTable,tp,tpTable,selector,botSelector,endedPrediction,latePrediction,full,archivedSummary,archivedNoEv,bad,expired,restricted,guest}
+ return {pre,playing,finished,table,privateTable,archiveTable,tp,tpTable,selector,botSelector,endedPrediction,latePrediction,full,archivedSummary,archivedNoEv,bad,expired,restricted,guest,resultRules}
 })()`,{document:{getElementById:()=>null}})
 assert.match(unit.pre,/football\/teams\/11.png/);assert.match(unit.pre,/football\/teams\/22.png/);assert.match(unit.pre,/Prepartido/);assert.match(unit.pre,/vs/)
 assert.match(unit.playing,/70′/);assert.match(unit.playing,/2 : 1/);assert.match(unit.playing,/LIVE · 1 X 2/);assert.match(unit.playing,/1\.40/);assert.match(unit.playing,/Siguiendo/)
@@ -52,6 +67,14 @@ assert.match(unit.archivedSummary,/-20\.00%/);assert.doesNotMatch(unit.archivedN
 assert.match(unit.bad,/Sin probabilidades/);assert.doesNotMatch(unit.bad,/PRE 3\.00/)
 assert.match(unit.expired,/PRE · 1 X 2/);assert.match(unit.restricted,/LIVE suspendidas/);assert.doesNotMatch(unit.guest,/60\.00%|20\.00%|data-qt-best|data-pre-quality/)
 console.log('PASS: Quant card headers, verified-live fallback, honest EV states, no duplicate tiles, permission/missing/guest guards.')
+const rr=unit.resultRules
+assert.match(rr.inspect,/Posible en Local/);assert.match(rr.inspect,/65\.00%/);assert.match(rr.inspect,/Últimos 5/);assert.match(rr.inspect,/3 h/);assert.match(rr.inspect,/Menos de|3% a &lt; 5%/);assert.match(rr.inspect,/Filtro[s]? rentables/);assert.doesNotMatch(rr.inspect,/99\.00%|<script>/)
+assert.match(rr.missing,/No figura en Posibles/);assert.match(rr.missing,/No permite saber qué regla/);assert.doesNotMatch(rr.missing,/60\.00%/)
+assert.doesNotMatch(rr.pure,/>Probabilidad<|>EV</)
+assert.equal(rr.windowRef.prob,null);assert.equal(rr.windowRef.ev,null);assert.equal(rr.seasonRef.prob,60);assert.equal(rr.otherHouse.price,null);assert.equal(rr.archivedRef.prob,40)
+assert.equal(rr.mismatch,0);assert.equal(rr.missingVal,'unknown');assert.equal(rr.negEv,'within');assert.equal(rr.invalid,false);assert.equal(rr.freq.p,50)
+assert.match(rr.live,/70′/);assert.match(rr.live,/Dentro del rango/);assert.match(rr.outside,/liga no está seleccionada/);assert.match(rr.finished,/Fuera de la consulta/)
+console.log('PASS: bot rule inspector, strict fixture/kick and window, negative EV, actual vs reference, pure frequency, selected house and live minute.')
 // Real Chromium verification uses a same-origin iframe with exact CSS viewport (Chrome's
 // outer desktop window may clamp at 500px). No outside requests; all RPC responses synthetic.
 const probe=`
@@ -93,6 +116,12 @@ async function run(){
  pane(pre,'freq').querySelector('[data-freq-period="5"]').click();await wait();check(pane(pre,'freq').querySelector('[data-freq-period="5"]').getAttribute('aria-pressed')==='true','frequency window');verifyLayout()
  click(pre,'stats');check(selected(pre,'stats'),'NS stats tab');check(pane(pre,'stats').textContent.includes('al iniciar'),'NS no statistics');
  check(!calls.some(c=>c.p.endsWith('sc_match_stats')),'NS stats tab requested live stats')
+ check(!calls.some(c=>c.p==='bots?order=name'),'bot catalog eagerly read')
+ click(pre,'bots');await wait();check(selected(pre,'bots'),'bots tab select');check(calls.filter(c=>c.p==='bots?order=name').length===1,'lazy bot catalog');check(!calls.some(c=>c.p.endsWith('sc_bot_possibles')),'no bot selected but Posibles called')
+ const choose=(el,id)=>{const field=pane(el,'bots').querySelector('[data-match-rule-bot]');field.value=id;field.dispatchEvent(new Event('change',{bubbles:true}))}
+ choose(pre,'b1');await wait();check(pane(pre,'bots').textContent.includes('Posible en Local')&&pane(pre,'bots').textContent.includes('65.00%'),'selected bot data');check(!pane(pre,'bots').querySelector('script'),'bot name escapes HTML');verifyLayout()
+ choose(pre,'b2');await wait();check(pane(pre,'bots').textContent.includes('Esta liga no está seleccionada'),'out of league');check(calls.filter(c=>c.p.endsWith('sc_bot_possibles')).length===1,'paused/other league no lookup');verifyLayout()
+ click(pre,'stats');check(selected(pre,'stats'),'restore stats');
  // A started game uses archived data, not current board probabilities, and restores archived EV.
  let game=find(8);game.open=true;await wait();check(selected(game,'stats'),'started stats default')
  check(game.querySelector('.matchStatsBody').textContent.includes('Remates totales'),'live stats');verifyLayout()
@@ -100,6 +129,7 @@ async function run(){
  check(pane(game,'summary').textContent.includes('40.00%')&&!pane(game,'summary').textContent.includes('60.00%'),'archived summary')
  check(pane(game,'summary').textContent.includes('-20.00%'),'archived EV restored');verifyLayout()
  click(game,'models');check(pane(game,'models').textContent.includes('40.00%'),'archived models');verifyLayout()
+ click(game,'bots');await wait();check(selected(game,'bots'),'live game bots');pane(game,'bots').querySelector('[data-match-rules-kind=live]').click();await wait();choose(game,'dixon_robinson_minute_v1-FT');await wait();check(pane(game,'bots').textContent.includes('70′')&&pane(game,'bots').textContent.includes('Dentro del rango'),'live minute and rule');verifyLayout()
  click(game,'freq');verifyLayout();check(calls.filter(c=>c.p.endsWith('sc_match_prematch')&&c.b.target===8).length===1,'duplicate archive call')
  // Arrow navigation and model redraw preserve the selected pane.
  const active=game.querySelector('[data-qt-tab="freq"]');active.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));check(selected(game,'models'),'keyboard')
@@ -109,7 +139,7 @@ async function run(){
  click(game,'summary');await wait();check(pane(game,'summary').textContent.includes('31.00%')&&!pane(game,'summary').textContent.includes('60.00%'),'historical table prediction')
  check(calls.filter(c=>c.p.endsWith('sc_league_tables')).length===1,'reuse league table cache across cards and renders');verifyLayout()
  const final=find(9);final.open=true;await wait();check(selected(final,'stats'),'FT stats default');check(final.querySelector('.qtScore').textContent==='3 : 2','final score');verifyLayout()
- check(calls.every(c=>c.p.startsWith('rest/v1/rpc/')),'unexpected network path')
+ check(calls.every(c=>c.p.startsWith('rest/v1/rpc/')||c.p==='bots?order=name'),'unexpected network path')
  stopScores();return {width:window.innerWidth,ok:true}
 }
 run().then(result=>parent.document.body.dataset.probe=JSON.stringify(result)).catch(e=>{parent.document.body.dataset.probe=JSON.stringify({ok:false,error:e.stack})})
