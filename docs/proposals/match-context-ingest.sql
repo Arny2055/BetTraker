@@ -15,7 +15,11 @@ insert into scanner.context_ingest_config(singleton) values(true);
 create table scanner.context_ingest_scope(
  lid integer not null check(lid>0), season integer not null check(season>2000),
  injuries boolean not null default false, lineups boolean not null default false,
- statistics boolean not null default false, primary key(lid,season)
+ statistics boolean not null default false,
+ coverage_claim uuid unique, coverage_requested_at timestamptz,
+ coverage_observed_at timestamptz, coverage_outcome text check(coverage_outcome in('ok','unavailable','provider_error','rate_limited','invalid','expired')),
+ coverage_remaining integer check(coverage_remaining>=0),
+ primary key(lid,season)
 );
 create table scanner.context_ingest_calls(
  id uuid primary key default gen_random_uuid(), fid integer not null,
@@ -78,17 +82,29 @@ begin
  end if;
  if not cfg.enabled or not scanner.match_stat_budget() then return jsonb_build_object('cached',cached); end if;
  -- Count reservations (not only completed requests), rolling 24h. Fail closed on stale quota telemetry.
- if (select count(*) from scanner.context_ingest_calls where requested_at>at_time-interval '24h')>=cfg.daily_cap or
+ if (select count(*) from scanner.context_ingest_calls where requested_at>at_time-interval '24h')+
+   (select count(*) from scanner.context_ingest_scope where coverage_requested_at>at_time-interval '24h')>=cfg.daily_cap or
    not exists(select 1 from scanner.api_football_usage u where u.singleton and u.checked_at between at_time-interval '10 minutes' and at_time
     and u.daily_limit-u.used > cfg.reserve+cfg.daily_cap) or
    exists(select 1 from scanner.context_ingest_calls where
      (requested_at>at_time-interval '2 minutes' and outcome is null) or
      (observed_at>at_time-interval '60 minutes' and (outcome='rate_limited' or remaining is null or remaining<cfg.reserve)))
+ or exists(select 1 from scanner.context_ingest_scope where
+     (coverage_requested_at>at_time-interval '2 minutes' and coverage_observed_at is null) or
+     (coverage_observed_at>at_time-interval '60 minutes' and (coverage_outcome='rate_limited' or coverage_remaining is null or coverage_remaining<cfg.reserve)))
  then return jsonb_build_object('cached',cached); end if;
+ -- Probe each privately approved candidate season once using the same shared reservation budget.
+ select lid,season into chosen from scanner.context_ingest_scope where coverage_requested_at is null order by lid,season limit 1;
+ if found then
+  claim_id:=gen_random_uuid();
+  update scanner.context_ingest_scope set coverage_requested_at=at_time,coverage_claim=claim_id
+   where lid=chosen.lid and season=chosen.season;
+  return jsonb_build_object('cached',cached,'claim',claim_id,'item',jsonb_build_object('lid',chosen.lid,'season',chosen.season,'kind','coverage','stage','coverage'),'reserve',cfg.reserve);
+ end if;
  select q.* into chosen
  from (
   select g.id fid,g.lid,g.season,g.h,g.a,g.kick,s.stage,s.kind
-  from public.sc_games g join scanner.context_ingest_scope l on (l.lid,l.season)=(g.lid,g.season)
+  from public.sc_games g join scanner.context_ingest_scope l on (l.lid,l.season)=(g.lid,g.season) and l.coverage_outcome='ok'
   cross join lateral (
    select 'early'::text stage,'injuries'::text kind where l.injuries and g.status='NS'
       and g.kick between at_time+interval '2h 45min' and at_time+interval '4h'
@@ -112,11 +128,30 @@ grant execute on function public.sc_context_ingest_claim(text) to service_role;
 
 create function public.sc_context_ingest_finish(p_token text,p_claim uuid,p_outcome text,p_remaining integer,p_payload jsonb)
 returns boolean language plpgsql security definer set search_path='' as $$
-declare c scanner.context_ingest_calls%rowtype; at_time timestamptz; state text; status_now text; kick_now timestamptz;
+declare c scanner.context_ingest_calls%rowtype; sc scanner.context_ingest_scope%rowtype; at_time timestamptz; state text; status_now text; kick_now timestamptz;
 begin
  perform scanner.context_ingest_auth(p_token);
  select * into c from scanner.context_ingest_calls where id=p_claim for update;
- if not found or c.observed_at is not null then return false; end if;
+ if not found then
+  select * into sc from scanner.context_ingest_scope where coverage_claim=p_claim for update;
+  if not found or sc.coverage_observed_at is not null then return false;end if;
+  at_time:=clock_timestamp();
+  state:=case when p_outcome in('ok','unavailable','provider_error','rate_limited','invalid') then p_outcome else 'invalid' end;
+  if at_time>sc.coverage_requested_at+interval '2 min' then state:='expired';end if;
+  if state='ok' and (p_payload is null or p_payload->>'kind' is distinct from 'coverage' or
+   p_payload->>'lid' is distinct from sc.lid::text or p_payload->>'season' is distinct from sc.season::text or
+   jsonb_typeof(p_payload->'injuries') is distinct from 'boolean' or
+   jsonb_typeof(p_payload->'lineups') is distinct from 'boolean' or
+   jsonb_typeof(p_payload->'statistics') is distinct from 'boolean') then state:='invalid';end if;
+  update scanner.context_ingest_scope set coverage_observed_at=at_time,coverage_outcome=state,
+    coverage_remaining=case when p_remaining>=0 then p_remaining else null end,
+    injuries=case when state='ok' then (p_payload->>'injuries')::boolean else false end,
+    lineups=case when state='ok' then (p_payload->>'lineups')::boolean else false end,
+    statistics=case when state='ok' then (p_payload->>'statistics')::boolean else false end
+    where lid=sc.lid and season=sc.season;
+  return state='ok';
+ end if;
+ if c.observed_at is not null then return false;end if;
  at_time:=clock_timestamp();
  select g.status,g.kick into status_now,kick_now from public.sc_games g
  where g.id=c.fid and g.h=c.h and g.a=c.a and g.lid=c.lid and g.season=c.season;
