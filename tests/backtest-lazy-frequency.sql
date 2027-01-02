@@ -175,21 +175,21 @@ end $$;
 -- Only scanner/access dependencies unrelated to this RPC are placeholder
 -- functions; their patch markers are comments, and they are never invoked.
 drop function scanner.bt_scope_status(public.sc_bots);
-create function scanner.scan() returns void language plpgsql as $
+create function scanner.scan() returns void language plpgsql as $scope_fixture$
 begin
  /* and market=any(b.markets)
 where (b.scan_mode='continuous48' */
  return;
-end $;
-create function scanner.bot_access_ok(b public.sc_bots) returns boolean language plpgsql as $
+end $scope_fixture$;
+create function scanner.bot_access_ok(b public.sc_bots) returns boolean language plpgsql as $scope_fixture$
 begin
  /* and (cardinality(b.muted_leagues)=0 or scanner.has_access(b.owner,'league_mutes')) */
  return true;
-end $;
+end $scope_fixture$;
 create table scanner.alerts(bot uuid,fid integer,market text,state text);
 -- The fixture has a mirrored scope-output stanza; remove it before replaying
 -- the original migration, which installs the actual stanza and scope RPC.
-do $ declare ddl text:=pg_get_functiondef('public.sc_backtest_prices(uuid,date,date,text,integer)'::regprocedure);
+do $scope_fixture$ declare ddl text:=pg_get_functiondef('public.sc_backtest_prices(uuid,date,date,text,integer)'::regprocedure);
  marker text:=$old$if can_leagues and scanner.has_access(b.owner,'league_mutes') then
  output:=output||jsonb_build_object('league_scope',scanner.bt_scope_status(b),'league_snapshot',md5((output->'series')::text));
 end if;
@@ -197,7 +197,7 @@ $old$;
 begin
  assert (length(ddl)-length(replace(ddl,marker,'')))/length(marker)=1, 'fixture marker must match once';
  execute replace(ddl,marker,'');
-end $;
+end $scope_fixture$;
 \ir ../supabase/migrations/20261222181803_backtest_league_market_scope.sql
 -- Reproduce the deployed predecessor limits (not a production benchmark).
 \ir ../docs/proposals/backtest-timeout-one-minute.sql
@@ -220,7 +220,7 @@ from scope_check c cross join lateral (
  from jsonb_array_elements(c.report->'series') v group by 1,2
  having sum((v->>3)::numeric)>0 order by 1,2 limit 1
 ) s;
-do $ declare c record; saved jsonb; reset jsonb;
+do $scope_fixture$ declare c record; saved jsonb; reset jsonb;
 begin
  select * into strict c from scope_pick;
  assert c.report->'league_scope'->>'revision'='0','expected empty scope';
@@ -229,10 +229,10 @@ begin
  perform set_config('test.scope_saved',(saved-'revision'-'updated_at')::text,true);
  reset:=public.sc_bt_league_scope(c.id,'reset',expected_revision=>1);
  assert reset->>'revision'='2' and reset->'selection'='null'::jsonb;
-end $;
+end $scope_fixture$;
 \ir ../docs/proposals/league-scope-timeout-one-minute.sql
 \ir ../docs/proposals/league-scope-timeout-one-minute.sql
-do $ declare c record; saved jsonb; current_status jsonb;
+do $scope_fixture$ declare c record; saved jsonb; current_status jsonb;
 begin
  assert exists(select from before_scope_timeout b,pg_proc p where p.oid='public.sc_bt_league_scope(uuid,text,date,date,text,text,text,bigint,jsonb,integer,numeric)'::regprocedure
    and b.invariant=to_jsonb(p)-'proconfig' and 'statement_timeout=30s'=any(b.proconfig)
@@ -260,12 +260,12 @@ begin
  saved:=public.sc_bt_league_scope(c.id,'apply','2026-01-12','2026-01-12','A',c.report->>'league_snapshot',c.report->'league_scope'->>'signature',2,c.selected,1,0);
  assert saved->>'revision'='3' and saved-'revision'-'updated_at'=current_setting('test.scope_saved')::jsonb,'saved selection and evidence must match baseline';
  assert (select to_jsonb(b)=c.base from public.sc_bots b where b.id=c.id),'base bot must not change';
-end $;
+end $scope_fixture$;
 \ir ../docs/proposals/league-scope-timeout-one-minute-rollback.sql
-do $ begin
+do $scope_fixture$ begin
  assert exists(select from before_scope_timeout b,pg_proc p where p.oid='public.sc_bt_league_scope(uuid,text,date,date,text,text,text,bigint,jsonb,integer,numeric)'::regprocedure
    and b.invariant=to_jsonb(p)-'proconfig' and p.proconfig=b.proconfig),'rollback must exactly restore catalog';
-end $;
+end $scope_fixture$;
 
 rollback;
 \echo PASS #151: scope timeout, exact catalog/ACL/save parity, stale snapshot, owner isolation, rollback
