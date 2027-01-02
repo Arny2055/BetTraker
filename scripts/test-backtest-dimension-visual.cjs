@@ -11,7 +11,7 @@ const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
 const css=html.match(/<style>([\s\S]*?)<\/style>/)?.[1];
 const start=html.indexOf('function btMetrics('),end=html.indexOf('function sixReport(',start);
 assert.ok(css&&start>=0&&end>start,'Expected application styles and analytics block');
-const functions=html.slice(start,end)+html.slice(html.indexOf('function filterBacktestRange('),html.indexOf('function backtestPanel('));
+const functions=html.slice(start,end)+html.slice(html.indexOf('function btScopePairs('),html.indexOf('function copilotSeedBacktestStatus('))+html.slice(html.indexOf('function filterBacktestRange('),html.indexOf('function backtestPanel('));
 const todayFunctions=html.slice(html.indexOf('let possibleBotFilterPreference='),html.indexOf('async function botList(v)'));
 const todayStart=html.indexOf("app.querySelector('section').insertAdjacentHTML('afterend','<details class=\"league dayGroup\" id=evTodayPanel");
 const combinationBind=html.indexOf('bindEvModelProfit(combinationProfit,',todayStart);
@@ -25,7 +25,7 @@ const series=Array.from({length:28},(_,i)=>{
 });
 const globals=`
 const $=s=>document.getElementById(s);
-const labels={'1':'Local','X':'Empate','2':'Visitante',O:'Over 2.5',U:'Under 2.5',Y:'BTTS Sí',N:'BTTS No'};
+const labels={'1':'Local','X':'Empate','2':'Visitante',O:'Over 2.5',U:'Under 2.5',Y:'BTTS Sí',N:'BTTS No'},markets=Object.keys(labels);
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 const time=d=>new Date(d).toLocaleTimeString('es-MX',{timeZone:'America/Mexico_City',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}),date=d=>new Date(d).toLocaleDateString('sv-SE',{timeZone:'America/Mexico_City'}),fmt=x=>Number(x).toFixed(2),signed=x=>'<span class="'+(x<0?'neg':'pos')+'">'+(x>0?'+':'')+fmt(x)+'</span>';
 const evBucketLabels={'0_3':'0–3%'};
@@ -153,6 +153,24 @@ async function browserCheck(width){
  require(evRight.right>=evRR.right-10,'EV Profit/Yield column must align flush-right');
  ev.querySelector('[data-ev-use-backtest]').click();await Promise.resolve();
  require(calls[7].operation==='seed_and_enable'&&calls[7].expected_revision===1,'EV reseed uses latest revision');
+ // Direct profitable-league scope: same real renderer and one existing save RPC.
+ const scopePanel=document.createElement('section');bands.before(scopePanel);
+ const scopeSeries=[[1,1,'O',1],[2,1,'O',1],[1,1,'Y',-1],[2,1,'Y',-1]];
+ let scope={permitted:true,revision:2,signature:'synthetic',selection:{}};
+ const scopeReport={series:scopeSeries,total:scopeSeries.length,stake:1,unit:'u',house:'',league_snapshot:'sample',league_scope:scope};
+ const scopeCalls=[],oldConfirm=window.confirm;
+ window.confirm=()=>true;
+ window.request=(url,args)=>{scopeCalls.push({url,args});return Promise.resolve({...scope,revision:3,selection:{O:[1]}})};
+ btScopeSelector(scopePanel,scopeReport,{id:'demo',name:'Sintético'},period,{min:2,y:0,profit:0,keys:new Set()},scope,()=>scope,s=>{scope=s});
+ const use=scopePanel.querySelector('[data-scope-use]'),useRect=use.getBoundingClientRect();
+ require(use.textContent==='Usar ligas rentables'&&!use.disabled,'Missing direct profitable-leagues action');
+ require(useRect.left>=0&&useRect.right<=width+1&&useRect.height>0,'Profitable-leagues button outside viewport');
+ require(document.documentElement.scrollWidth<=width+1,'Profitable-leagues page overflow');
+ use.click();await Promise.resolve();
+ require(scopeCalls.length===1&&scopeCalls[0].url==='rest/v1/rpc/sc_bt_league_scope','Must use the existing league-scope save');
+ require(JSON.stringify(scopeCalls[0].args.selected)===JSON.stringify([{lid:1,market:'O'}]),'Must not save the losing market of a profitable league');
+ require(scopePanel.textContent.includes('Selección aplicada')&&scopePanel.querySelector('[data-scope-key="1|O"]').checked,'Saved selection visible');
+ window.confirm=oldConfirm;
  // Real restricted renderer must not reveal controls.
  const restricted=document.createElement('div');
  btDimensionAuditPanel(restricted,{...report,premium_report:false});
