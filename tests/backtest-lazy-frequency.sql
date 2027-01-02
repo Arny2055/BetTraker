@@ -171,5 +171,102 @@ begin
   assert v is not distinct from c.value,'rollback changed complete result';
  end loop;
 end $$;
+-- #151: exercise the *actual* scope migration on the disposable fixture.
+-- Only scanner/access dependencies unrelated to this RPC are placeholder
+-- functions; their patch markers are comments, and they are never invoked.
+drop function scanner.bt_scope_status(public.sc_bots);
+create function scanner.scan() returns void language plpgsql as $scope_fixture$
+begin
+ /* and market=any(b.markets)
+where (b.scan_mode='continuous48' */
+ return;
+end $scope_fixture$;
+create function scanner.bot_access_ok(b public.sc_bots) returns boolean language plpgsql as $scope_fixture$
+begin
+ /* and (cardinality(b.muted_leagues)=0 or scanner.has_access(b.owner,'league_mutes')) */
+ return true;
+end $scope_fixture$;
+create table scanner.alerts(bot uuid,fid integer,market text,state text);
+-- The fixture has a mirrored scope-output stanza; remove it before replaying
+-- the original migration, which installs the actual stanza and scope RPC.
+do $scope_fixture$ declare ddl text:=pg_get_functiondef('public.sc_backtest_prices(uuid,date,date,text,integer)'::regprocedure);
+ marker text:=$old$if can_leagues and scanner.has_access(b.owner,'league_mutes') then
+ output:=output||jsonb_build_object('league_scope',scanner.bt_scope_status(b),'league_snapshot',md5((output->'series')::text));
+end if;
+$old$;
+begin
+ assert (length(ddl)-length(replace(ddl,marker,'')))/length(marker)=1, 'fixture marker must match once';
+ execute replace(ddl,marker,'');
+end $scope_fixture$;
+\ir ../supabase/migrations/20261222181803_backtest_league_market_scope.sql
+-- Reproduce the deployed predecessor limits (not a production benchmark).
+\ir ../docs/proposals/backtest-timeout-one-minute.sql
+alter function public.sc_bt_league_scope(uuid,text,date,date,text,text,text,bigint,jsonb,integer,numeric)
+ set statement_timeout to '30s';
+create temp table before_scope_timeout as
+select to_jsonb(p)-'proconfig' invariant,p.proconfig
+from pg_proc p where p.oid='public.sc_bt_league_scope(uuid,text,date,date,text,text,text,bigint,jsonb,integer,numeric)'::regprocedure;
+create temp table before_scope_backtest as
+select to_jsonb(p) invariant from pg_proc p where p.oid='public.sc_backtest_prices(uuid,date,date,text,integer)'::regprocedure;
+select set_config('test.uid','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',true);
+select set_config('test.access','on',true);
+create temp table scope_check as
+select id,to_jsonb(b) base,public.sc_backtest_prices(id,'2026-01-12','2026-01-12','A',0) report
+from public.sc_bots b where model='cmp_poisson_v1' and poisson_window=0 and frequency_rules='{}'::jsonb;
+create temp table scope_pick as
+select c.id,c.base,c.report,jsonb_build_array(jsonb_build_object('lid',s.lid,'market',s.market)) selected
+from scope_check c cross join lateral (
+ select (v->>1)::int lid,v->>2 market
+ from jsonb_array_elements(c.report->'series') v group by 1,2
+ having sum((v->>3)::numeric)>0 order by 1,2 limit 1
+) s;
+do $scope_fixture$ declare c record; saved jsonb; reset jsonb;
+begin
+ select * into strict c from scope_pick;
+ assert c.report->'league_scope'->>'revision'='0','expected empty scope';
+ saved:=public.sc_bt_league_scope(c.id,'apply','2026-01-12','2026-01-12','A',c.report->>'league_snapshot',c.report->'league_scope'->>'signature',0,c.selected,1,0);
+ assert saved->>'revision'='1' and saved->'selection' is not null,'baseline must save';
+ perform set_config('test.scope_saved',(saved-'revision'-'updated_at')::text,true);
+ reset:=public.sc_bt_league_scope(c.id,'reset',expected_revision=>1);
+ assert reset->>'revision'='2' and reset->'selection'='null'::jsonb;
+end $scope_fixture$;
+\ir ../docs/proposals/league-scope-timeout-one-minute.sql
+\ir ../docs/proposals/league-scope-timeout-one-minute.sql
+do $scope_fixture$ declare c record; saved jsonb; current_status jsonb;
+begin
+ assert exists(select from before_scope_timeout b,pg_proc p where p.oid='public.sc_bt_league_scope(uuid,text,date,date,text,text,text,bigint,jsonb,integer,numeric)'::regprocedure
+   and b.invariant=to_jsonb(p)-'proconfig' and 'statement_timeout=30s'=any(b.proconfig)
+   and p.proconfig=array_replace(b.proconfig,'statement_timeout=30s','statement_timeout=60s')),
+   'only scope RPC timeout may change';
+ assert exists(select from before_scope_backtest b,pg_proc p where p.oid='public.sc_backtest_prices(uuid,date,date,text,integer)'::regprocedure and b.invariant=to_jsonb(p));
+ assert not has_function_privilege('anon','public.sc_bt_league_scope(uuid,text,date,date,text,text,text,bigint,jsonb,integer,numeric)','execute');
+ assert has_function_privilege('authenticated','public.sc_bt_league_scope(uuid,text,date,date,text,text,text,bigint,jsonb,integer,numeric)','execute');
+ select * into strict c from scope_pick;
+ -- Neither another account nor a stale report may save anything.
+ perform set_config('test.uid','cccccccc-cccc-4ccc-8ccc-cccccccccccc',true);
+ begin
+  perform public.sc_bt_league_scope(c.id,'get');
+  raise exception 'cross-account access allowed';
+ exception when insufficient_privilege then null; end;
+ perform set_config('test.uid','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',true);
+ begin
+  perform public.sc_bt_league_scope(c.id,'apply','2026-01-12','2026-01-12','A','stale',c.report->'league_scope'->>'signature',2,c.selected,1,0);
+  raise exception 'stale snapshot allowed';
+ exception when raise_exception then
+  if sqlerrm<>'Los datos del backtesting cambiaron. Ejecuta de nuevo la simulación.' then raise; end if;
+ end;
+ current_status:=public.sc_bt_league_scope(c.id,'get');
+ assert current_status->>'revision'='2' and current_status->'selection'='null'::jsonb;
+ saved:=public.sc_bt_league_scope(c.id,'apply','2026-01-12','2026-01-12','A',c.report->>'league_snapshot',c.report->'league_scope'->>'signature',2,c.selected,1,0);
+ assert saved->>'revision'='3' and saved-'revision'-'updated_at'=current_setting('test.scope_saved')::jsonb,'saved selection and evidence must match baseline';
+ assert (select to_jsonb(b)=c.base from public.sc_bots b where b.id=c.id),'base bot must not change';
+end $scope_fixture$;
+\ir ../docs/proposals/league-scope-timeout-one-minute-rollback.sql
+do $scope_fixture$ begin
+ assert exists(select from before_scope_timeout b,pg_proc p where p.oid='public.sc_bt_league_scope(uuid,text,date,date,text,text,text,bigint,jsonb,integer,numeric)'::regprocedure
+   and b.invariant=to_jsonb(p)-'proconfig' and p.proconfig=b.proconfig),'rollback must exactly restore catalog';
+end $scope_fixture$;
+
 rollback;
+\echo PASS #151: scope timeout, exact catalog/ACL/save parity, stale snapshot, owner isolation, rollback
 \echo PASS #148: exact full JSONB parity, archive/local overlap, four windows, frequency rules, pagination, CLV, ACL, isolation, scoped timeout, rollback
