@@ -603,9 +603,22 @@ body:has(#tabs #bots.on):not(:has(#scores)) header{margin:8px 0 14px}
 :where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btLeagueScope .btScopeMarket{padding:6px 8px;margin:8px 0}
 :where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btLeagueScope [data-scope-count]{font-size:13px}
 :where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btLeagueScope [data-scope-preview]{margin:10px 0 4px}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btTeamScope .btTeamPanel{margin:0}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btTeamScope .btTeamBody{padding:4px 12px 14px}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btTeamScope .btTeamModes{display:grid;gap:8px;margin:10px 0}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btTeamScope .btTeamMode{display:flex;align-items:flex-start;gap:9px;padding:10px;border:1px solid #294550;border-radius:10px;background:#0a222d;margin:0;cursor:pointer}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btTeamScope .btTeamMode input{flex:0 0 18px;margin:2px 0 0}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btTeamScope .btTeamMode span{flex:1;min-width:0}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btTeamScope .btTeamMode strong,:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btTeamScope .btTeamMode small{display:block;overflow-wrap:anywhere}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btTeamScope .btTeamFilterBar{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px;margin:10px 0}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btTeamScope .btTeamFilterBar label{margin:0}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btTeamScope .btScopeMarket{padding:6px 8px;margin:8px 0}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btTeamScope [data-tscope-count]{font-size:13px}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btTeamScope [data-tscope-preview]{margin:10px 0 4px}
+:where(body:has(#tabs #bots.on):not(:has(#scores))) #app .btTeamTemporal{border-top:1px solid #294550;margin-top:8px;padding-top:8px}
 :where(body:has(#tabs #bots.on):not(:has(#scores))) #app .btScopeState{border-top:1px solid #294550;margin-top:12px;padding-top:12px}
 :where(body:has(#tabs #bots.on):not(:has(#scores))) #app .btScopeState summary{cursor:pointer}
-@media(max-width:360px){:where(body:has(#tabs #bots.on):not(:has(#scores))) #app .btScopeFilters label{min-width:100px}:where(body:has(#tabs #bots.on):not(:has(#scores))) #app .btScopeRow{gap:6px}:where(body:has(#tabs #bots.on):not(:has(#scores))) #app .btScopeRow strong{font-size:12px}}
+@media(max-width:360px){:where(body:has(#tabs #bots.on):not(:has(#scores))) #app .btScopeFilters label{min-width:100px}:where(body:has(#tabs #bots.on):not(:has(#scores))) #app .btScopeRow{gap:6px}:where(body:has(#tabs #bots.on):not(:has(#scores))) #app .btScopeRow strong{font-size:12px}:where(body:has(#tabs #bots.on):not(:has(#scores))) #app #btTeamScope .btTeamBody{padding:4px 8px 12px}}
 
 
 /* Trainer controls are independent of the operational Backtesting filters. */
@@ -959,7 +972,8 @@ const vipFeatures=[
  ['comparisons','Comparadores y análisis avanzado','Comparación de modelos, intervalos, calibración y Monte Carlo.'],
  ['ev_filter','Filtro automático de rangos de EV','Permite configurar el filtro y cargar su historial de Backtesting. No modifica el EV básico.'],
  ['yield_filter','Filtro rentable Premium','Silencio automático por yield, simulación y búsqueda del filtro.'],
- ['league_mutes','Silenciar ligas','Control manual de ligas en Telegram.']
+ ['league_mutes','Silenciar ligas','Control manual de ligas en Telegram.'],
+ ['team_scope','Filtro de equipos rentables','Restringe nuevas señales a equipos rentables dentro de las ligas confirmadas en Backtesting.']
 ]
 function vipPermissionForm(user){
  if(user.is_owner)return '<div class="vipPermissionBox"><h3>Administrador</h3><small>50 bots · Acceso completo · Selecciones múltiples. No se puede modificar esta cuenta.</small></div>'
@@ -3691,6 +3705,312 @@ function copilotSeedBacktestAction(root,b,result,range,update){
  }
 }
 
+// BEGIN BETAGS TEAM SCOPE
+function btTeamKey(lid,market,teamId,side){return Number(lid)+'|'+String(market)+'|'+Number(teamId)+'|'+String(side)}
+function btTeamSideLabel(side){return side==='home'?'Local en casa':'Visitante fuera'}
+function btTeamModeLabel(mode){return mode==='any'?'Al menos uno de los equipos cumple (OR)':mode==='both'?'Ambos equipos cumplen (AND)':'Sin modo elegido'}
+function btTeamSelectionKeys(selection){
+ const out=new Set()
+ if(!selection||typeof selection!=='object')return out
+ for(const [market,lids] of Object.entries(selection)){
+  if(!lids||typeof lids!=='object')continue
+  for(const [lid,sides] of Object.entries(lids)){
+   if(!sides||typeof sides!=='object')continue
+   for(const side of ['home','away']){
+    const ids=sides[side]
+    if(!Array.isArray(ids))continue
+    for(const tid of ids){
+     const nLid=Number(lid),nTid=Number(tid)
+     if(Number.isInteger(nLid)&&nLid>0&&Number.isInteger(nTid)&&nTid>0)out.add(btTeamKey(nLid,market,nTid,side))
+    }
+   }
+  }
+ }
+ return out
+}
+function btTeamStateInfo(status){
+ const st=status?.effective_state||'off'
+ if(st==='active')return {cls:'pos',label:'Filtro de equipos activo ('+btTeamModeLabel(status.match_mode)+')',detail:'Restringe nuevas señales junto con las ligas confirmadas y reglas base del bot. No modifica el historial ni liquida picks anteriores.'}
+ if(st==='invalidated_league_reset')return {cls:'neg',label:'Filtro de equipos detenido: se restauraron las ligas originales',detail:'No se amplía silenciosamente a todos los equipos. Pulsa «Quitar filtro de equipos» para volver a operar sin este filtro o guarda de nuevo ligas y equipos rentables.'}
+ if(st==='invalidated_league_scope')return {cls:'neg',label:'Filtro de equipos detenido: cambió la selección de ligas',detail:'No se amplía silenciosamente. Ejecuta Backtesting para confirmar los equipos con las nuevas ligas o quita el filtro de equipos.'}
+ if(st==='invalidated_rules')return {cls:'neg',label:'Filtro de equipos detenido: cambiaron las reglas del bot',detail:'Las reglas base ya no coinciden con la evidencia guardada. No se amplía silenciosamente; actualiza desde Backtesting o quita el filtro de equipos.'}
+ if(st==='revoked_permission')return {cls:'neg',label:'Filtro de equipos guardado · permiso no disponible',detail:'Tu cuenta no tiene permiso activo para este filtro. Quítalo o solicita acceso al administrador.'}
+ if(st==='invalidated_empty')return {cls:'neg',label:'Filtro de equipos detenido: alcance vacío o incompleto',detail:'Un alcance vacío nunca se interpreta como todos los equipos. Quita el filtro o aplica una selección válida.'}
+ return {cls:'',label:'Sin filtro de equipos activo',detail:''}
+}
+function btTeamEligibilityReason(g,minSample,minProfit,minYield,unit){
+ const reasons=[]
+ if(!(Number(g.net)>0))reasons.push('Profit ≤ 0')
+ if(Number(g.matches)<minSample)reasons.push('Muestra '+g.matches+' < '+minSample+' partidos únicos')
+ if(Number(g.profit)<minProfit-1e-9)reasons.push('Profit < '+Number(minProfit).toFixed(2)+' '+unit)
+ if(Number(g.yield)<minYield-1e-9)reasons.push('Yield < '+Number(minYield).toFixed(1)+'%')
+ return reasons.join(' · ')
+}
+function btTeamDeduplicatedPreview(signals,selectedKeys,mode,stake){
+ const s=Number(stake)||1
+ if(mode!=='any'&&mode!=='both')return {modeMissing:true,matches:0,signals:0,bothMatched:0,wins:0,losses:0,voids:0,net:0,profit:0,yield:0,hitRate:0}
+ const seen=new Set(),fids=new Set()
+ let count=0,bothMatched=0,wins=0,losses=0,voids=0,net=0
+ for(const row of (Array.isArray(signals)?signals:[])){
+  if(!Array.isArray(row)||row.length<6)continue
+  const fid=Number(row[0]),lid=Number(row[1]),market=String(row[2]),h=Number(row[3]),a=Number(row[4]),raw=Number(row[5])
+  if(!Number.isInteger(fid)||!Number.isInteger(lid)||!Number.isInteger(h)||!Number.isInteger(a)||!Number.isFinite(raw))continue
+  const sigKey=fid+'|'+market
+  if(seen.has(sigKey))continue
+  const homeOk=selectedKeys.has(btTeamKey(lid,market,h,'home'))
+  const awayOk=selectedKeys.has(btTeamKey(lid,market,a,'away'))
+  const pass=mode==='any'?(homeOk||awayOk):(homeOk&&awayOk)
+  if(!pass)continue
+  seen.add(sigKey)
+  fids.add(fid)
+  count++
+  if(homeOk&&awayOk)bothMatched++
+  net+=raw
+  if(raw>0)wins++
+  else if(raw<0)losses++
+  else voids++
+ }
+ return {modeMissing:false,matches:fids.size,signals:count,bothMatched,wins,losses,voids,net,profit:net*s,yield:count?100*net/count:0,hitRate:count?100*wins/count:0}
+}
+function btTeamTemporalSplit(signals,minSample,minProfit,minYield,mode,stake){
+ if(mode!=='any'&&mode!=='both')return {sufficient:false,reason:'Elige un modo (Al menos uno o Ambos) para calcular la evaluación temporal.'}
+ const uniq=[],seen=new Set()
+ for(const row of (Array.isArray(signals)?signals:[])){
+  if(!Array.isArray(row)||row.length<7)continue
+  const fid=Number(row[0]),lid=Number(row[1]),market=String(row[2]),h=Number(row[3]),a=Number(row[4]),raw=Number(row[5]),kick=Number(row[6])
+  if(!Number.isInteger(fid)||!Number.isInteger(lid)||!Number.isInteger(h)||!Number.isInteger(a)||!Number.isFinite(raw)||!Number.isFinite(kick))continue
+  const sk=fid+'|'+market
+  if(seen.has(sk))continue
+  seen.add(sk)
+  uniq.push([fid,lid,market,h,a,raw,kick])
+ }
+ uniq.sort((x,y)=>x[6]-y[6]||x[0]-y[0]||x[2].localeCompare(y[2]))
+ const kicks=[...new Set(uniq.map(x=>x[6]))]
+ if(kicks.length<2)return {sufficient:false,trainCount:uniq.length,evalCount:0,reason:'Sin evidencia suficiente: se requieren al menos dos fechas distintas para separar selección y evaluación posterior.'}
+ const cutoff=kicks[Math.floor((kicks.length-1)/2)]
+ const train=uniq.filter(x=>x[6]<=cutoff),evalSet=uniq.filter(x=>x[6]>cutoff)
+ if(!train.length||!evalSet.length)return {sufficient:false,trainCount:train.length,evalCount:evalSet.length,reason:'Sin evidencia suficiente para separar periodo de selección y evaluación posterior.'}
+ const groups=new Map(),s=Number(stake)||1
+ for(const [fid,lid,market,h,a,raw] of train){
+  for(const [side,tid] of [['home',h],['away',a]]){
+   const k=btTeamKey(lid,market,tid,side)
+   if(!groups.has(k))groups.set(k,{key:k,fids:new Set(),signals:0,net:0})
+   const g=groups.get(k);g.fids.add(fid);g.signals++;g.net+=raw
+  }
+ }
+ const trainKeys=new Set()
+ for(const g of groups.values()){
+  const matches=g.fids.size,profit=g.net*s,y=g.signals?100*g.net/g.signals:0
+  if(g.net>0&&matches>=minSample&&profit>=minProfit-1e-9&&y>=minYield-1e-9)trainKeys.add(g.key)
+ }
+ if(!trainKeys.size)return {sufficient:false,trainCount:train.length,evalCount:evalSet.length,trainEligible:0,reason:'Sin evidencia suficiente: ningún equipo cumplió los umbrales en la primera mitad temporal.'}
+ const stats=btTeamDeduplicatedPreview(evalSet,trainKeys,mode,s)
+ const minEvalMatches=Math.max(10,Number(minSample)||1)
+ if(stats.matches<minEvalMatches)return {sufficient:false,trainCount:train.length,evalCount:evalSet.length,trainEligible:trainKeys.size,stats,reason:'Sin evidencia suficiente en la evaluación temporal posterior ('+stats.matches+' partidos únicos; referencia mínima '+minEvalMatches+').'}
+ return {sufficient:true,trainCount:train.length,evalCount:evalSet.length,trainEligible:trainKeys.size,stats}
+}
+function btTeamRecoveryDraft(r,key,recovery){
+ const groups=Array.isArray(r?.team_report?.groups)?r.team_report.groups:[]
+ const eligible=new Set(groups.filter(g=>!btTeamEligibilityReason(g,recovery.min,recovery.profit,recovery.y,'')).map(g=>btTeamKey(g.lid,g.market,g.team_id,g.side)))
+ return {key,min:recovery.min,profit:recovery.profit,y:recovery.y,mode:recovery.mode||'',keys:new Set((recovery.keys||[]).filter(k=>eligible.has(k))),open:true,fLeague:'',fMarket:'',fSide:'',fSearch:''}
+}
+function btTeamScopeSummaryHtml(status){
+ if(!status||!status.enabled)return ''
+ const info=btTeamStateInfo(status),keys=btTeamSelectionKeys(status.selection)
+ const groups=Array.isArray(status.source?.groups)?status.source.groups:[]
+ const nameMap=new Map(groups.map(g=>[btTeamKey(g.lid,g.market,g.team_id,g.side),g.team_name||'Equipo '+g.team_id]))
+ const lines=[]
+ for(const [market,lids] of Object.entries(status.selection||{})){
+  for(const [lid,sides] of Object.entries(lids||{})){
+   const h=(sides?.home||[]).map(id=>esc(nameMap.get(btTeamKey(lid,market,id,'home'))||'Equipo '+id))
+   const a=(sides?.away||[]).map(id=>esc(nameMap.get(btTeamKey(lid,market,id,'away'))||'Equipo '+id))
+   if(h.length||a.length)lines.push('<p><b>'+esc(labels[market]||market)+' · '+esc(btScopeName(lid))+'</b>'+(h.length?'<br>Local en casa: '+h.join(', '):'')+(a.length?'<br>Visitante fuera: '+a.join(', '):'')+'</p>')
+  }
+ }
+ return '<div data-team-scope-summary style="margin-top:6px"><small><b class="'+info.cls+'">'+esc(info.label)+'</b> · '+keys.size+' condiciones equipo/lado</small>'+(lines.length?'<details><summary>Ver equipos guardados</summary>'+lines.join('')+'<small>'+esc(info.detail)+'</small></details>':'<small>'+esc(info.detail)+'</small>')+'</div>'
+}
+function btTeamScopeBotSummary(root,status){
+ if(!root?.isConnected)return
+ let box=root.querySelector('[data-team-scope-summary]')
+ const html=btTeamScopeSummaryHtml(status)
+ if(!html){if(box)box.remove();return}
+ if(box)box.outerHTML=html
+ else root.insertAdjacentHTML('beforeend',html)
+}
+function btTeamScopeSelector(root,r,b,range,draft,getLeagueScope,getTeamScope,onSaved,onStale,onRefreshForLeagues){
+ if(!root?.isConnected)return
+ const teamStatus=getTeamScope(),leagueScope=getLeagueScope(),tr=r?.team_report,unit=esc(r?.unit||'u'),stake=Number(r?.stake)||1
+ if(!teamStatus?.permitted){root.innerHTML='';return}
+ const savedKeys=btTeamSelectionKeys(teamStatus.selection)
+ const confirmedLeagueCount=btScopeKeys(leagueScope?.selection).size
+ const reportHasLeagues=Boolean(tr?.has_league_scope)
+ const leagueSynced=reportHasLeagues&&Number(tr.league_revision)===Number(leagueScope?.revision??0)
+ const summaryBadge=teamStatus.enabled?' · '+btTeamStateInfo(teamStatus).label:confirmedLeagueCount?' · '+confirmedLeagueCount+' ligas/mercados confirmados':' · Requiere selección de ligas'
+ const openAttr=draft.open?' open':''
+ if(!confirmedLeagueCount){
+  root.innerHTML='<details class="league btTeamPanel"'+openAttr+'><summary><strong>Equipos rentables<small>Filtro opcional dentro de ligas confirmadas'+esc(summaryBadge)+'</small></strong></summary><div class="btTeamBody"><p>Aún no hay una selección confirmada de ligas y mercados en este bot.</p><small>Primero confirma al menos una combinación liga/mercado en el panel «Ligas y mercados rentables». El filtro de equipos nunca utiliza todas las ligas por defecto.</small></div></details>'
+  root.querySelector('details').ontoggle=e=>{draft.open=e.target.open}
+  return
+ }
+ if(!leagueSynced){
+  root.innerHTML='<details class="league btTeamPanel"'+openAttr+'><summary><strong>Equipos rentables<small>Actualización requerida para la selección de ligas vigente</small></strong></summary><div class="btTeamBody"><p>La selección de ligas confirmada cambió respecto a este informe.</p><small>Actualiza el informe para calcular los equipos sobre las combinaciones liga/mercado confirmadas actualmente. No se guarda ningún cambio automáticamente.</small><button type=button class=on data-tscope-refresh style="width:100%;margin-top:8px">Actualizar equipos con las ligas confirmadas</button></div></details>'
+  root.querySelector('details').ontoggle=e=>{draft.open=e.target.open}
+  const refBtn=root.querySelector('[data-tscope-refresh]')
+  if(refBtn)refBtn.onclick=()=>{if(typeof onRefreshForLeagues==='function')onRefreshForLeagues()}
+  return
+ }
+ const groups=Array.isArray(tr.groups)?tr.groups:[],signals=Array.isArray(tr.signals)?tr.signals:[],cov=tr.coverage||{}
+ const incompleteReport=!Array.isArray(r.series)||r.series.length!==Number(r.total)||!tr.team_snapshot
+ if(incompleteReport){
+  root.innerHTML='<details class="league btTeamPanel"'+openAttr+'><summary><strong>Equipos rentables<small>Informe incompleto</small></strong></summary><div class="btTeamBody"><p class=neg>El informe de Backtesting está incompleto. Ejecuta de nuevo la simulación antes de seleccionar equipos.</p></div></details>'
+  root.querySelector('details').ontoggle=e=>{draft.open=e.target.open}
+  return
+ }
+ if(!groups.length){
+  root.innerHTML='<details class="league btTeamPanel"'+openAttr+'><summary><strong>Equipos rentables<small>Sin señales resueltas en las ligas confirmadas</small></strong></summary><div class="btTeamBody"><p>No hay señales simuladas con identidad histórica verificable dentro de las ligas y mercados confirmados en este periodo.</p>'+(cov.excluded_missing_id?'<small>'+Number(cov.excluded_missing_id)+' señales excluidas por falta de ID histórico verificable.</small>':'')+'</div></details>'
+  root.querySelector('details').ontoggle=e=>{draft.open=e.target.open}
+  return
+ }
+ const leagueOpts=[...new Set(groups.map(g=>Number(g.lid)))].sort((a,c)=>a-c)
+ const marketOpts=[...new Set(groups.map(g=>String(g.market)))].sort((a,c)=>markets.indexOf(a)-markets.indexOf(c))
+ const seasonsTxt=Array.isArray(cov.seasons)&&cov.seasons.length?'Temporadas cubiertas: '+cov.seasons.join(', '):'Temporada no informada'
+ const covTxt=Number(cov.resolved_signals||0)+' de '+Number(cov.total_in_league_scope||0)+' señales simuladas con ID histórico verificable'+(cov.excluded_missing_id?' · '+Number(cov.excluded_missing_id)+' excluidas por falta de identidad':'')+' · '+seasonsTxt
+ root.innerHTML='<details class="league btTeamPanel"'+openAttr+'><summary><strong>Equipos rentables<small>Segundo filtro opcional · Solo ligas/mercados confirmados'+esc(summaryBadge)+'</small></strong></summary><div class="btTeamBody">'+
+ '<small>Agrupado por ID estable de liga, equipo, condición (local en casa / visitante fuera) y mercado. «Local en casa» indica que el equipo jugó como local en el partido, no equivale a apostar al local.</small>'+
+ '<p><small data-tscope-coverage>'+esc(covTxt)+'</small></p>'+
+ '<div class="row btScopeFilters"><label>Muestra mínima (partidos)<input type=number data-tscope-min min=1 max=5000 step=1 value="'+draft.min+'"></label><label>Profit mínimo ('+unit+')<input type=number data-tscope-profit min=0 max=1000000 step=0.1 value="'+draft.profit+'"></label><label>Yield mínimo (%)<input type=number data-tscope-yield min=0 max=1000 step=0.5 value="'+draft.y+'"></label></div>'+
+ '<div class="btTeamModes" role="radiogroup" aria-label="Modo de coincidencia de equipos"><small><strong>Modo de coincidencia (obligatorio antes de aplicar):</strong></small>'+
+ '<label class="btTeamMode"><input type=radio name="btTeamMode" data-tscope-mode value="any" '+(draft.mode==='any'?'checked':'')+'><span><strong>Al menos uno de los equipos cumple (OR)</strong><small>Pasa si el local está en Local en casa O el visitante está en Visitante fuera para la misma liga y mercado. Una sola señal por partido aunque coincidan ambos.</small></span></label>'+
+ '<label class="btTeamMode"><input type=radio name="btTeamMode" data-tscope-mode value="both" '+(draft.mode==='both'?'checked':'')+'><span><strong>Ambos equipos cumplen (AND · más restrictivo)</strong><small>Pasa únicamente si el local está en Local en casa Y el visitante está en Visitante fuera para la misma liga y mercado.</small></span></label></div>'+
+ '<div class="btTeamFilterBar"><label>Liga<select data-tscope-filter-league><option value="">Todas las confirmadas</option>'+leagueOpts.map(id=>'<option value="'+id+'" '+(String(draft.fLeague)===String(id)?'selected':'')+'>'+esc(btScopeName(id))+'</option>').join('')+'</select></label>'+
+ '<label>Mercado<select data-tscope-filter-market><option value="">Todos los confirmados</option>'+marketOpts.map(m=>'<option value="'+esc(m)+'" '+(draft.fMarket===m?'selected':'')+'>'+esc(labels[m]||m)+'</option>').join('')+'</select></label>'+
+ '<label>Condición<select data-tscope-filter-side><option value="">Local y visitante</option><option value="home" '+(draft.fSide==='home'?'selected':'')+'>Local en casa</option><option value="away" '+(draft.fSide==='away'?'selected':'')+'>Visitante fuera</option></select></label>'+
+ '<label>Equipo<input type=search data-tscope-filter-team placeholder="Buscar equipo" value="'+esc(draft.fSearch||'')+'"></label></div>'+
+ '<div class=row><button type=button data-tscope-all>Seleccionar equipos rentables</button><button type=button data-tscope-none>Limpiar</button></div>'+
+ '<p data-tscope-count role=status></p><div data-tscope-list></div><div data-tscope-preview></div>'+
+ '<button type=button class=on data-tscope-apply style="width:100%">Aplicar equipos seleccionados al bot</button><p data-tscope-msg role=status></p>'+
+ '<small>Lógica operativa: reglas base del bot AND alcance liga/mercado confirmado AND filtro de equipos. Requiere Profit &gt; 0 y umbrales válidos. Ningún mínimo fijo demuestra estabilidad futura; la rentabilidad histórica no garantiza resultados futuros.</small>'+
+ '</div></details>'
+ const panel=root.querySelector('details')
+ panel.ontoggle=()=>{draft.open=panel.open}
+ const minIn=root.querySelector('[data-tscope-min]'),profIn=root.querySelector('[data-tscope-profit]'),yIn=root.querySelector('[data-tscope-yield]')
+ const fLeague=root.querySelector('[data-tscope-filter-league]'),fMarket=root.querySelector('[data-tscope-filter-market]'),fSide=root.querySelector('[data-tscope-filter-side]'),fTeam=root.querySelector('[data-tscope-filter-team]')
+ const list=root.querySelector('[data-tscope-list]'),count=root.querySelector('[data-tscope-count]'),preview=root.querySelector('[data-tscope-preview]'),apply=root.querySelector('[data-tscope-apply]'),msg=root.querySelector('[data-tscope-msg]')
+ const modeInputs=[...root.querySelectorAll('[data-tscope-mode]')]
+ let busy=false
+ const validFilters=()=>minIn.checkValidity()&&profIn.checkValidity()&&yIn.checkValidity()&&minIn.value!==''&&profIn.value!==''&&yIn.value!==''
+ const reasonOf=g=>btTeamEligibilityReason(g,draft.min,draft.profit,draft.y,r.unit||'u')
+ const isEligible=g=>!reasonOf(g)
+ function readFilters(){
+  if(!validFilters()){apply.disabled=true;msg.textContent='Revisa los umbrales de muestra, profit y yield.';return false}
+  draft.min=+minIn.value;draft.profit=+profIn.value;draft.y=+yIn.value;msg.textContent='';return true
+ }
+ function refresh(){
+  const avail=groups.filter(isEligible),allowed=new Set(avail.map(g=>btTeamKey(g.lid,g.market,g.team_id,g.side)))
+  for(const k of [...draft.keys])if(!allowed.has(k))draft.keys.delete(k)
+  const q=(draft.fSearch||'').trim().toLocaleLowerCase()
+  const visible=groups.filter(g=>{
+   if(draft.fLeague&&String(g.lid)!==String(draft.fLeague))return false
+   if(draft.fMarket&&g.market!==draft.fMarket)return false
+   if(draft.fSide&&g.side!==draft.fSide)return false
+   if(q&&!String(g.team_name||'').toLocaleLowerCase().includes(q))return false
+   return true
+  }).sort((a,c)=>markets.indexOf(a.market)-markets.indexOf(c.market)||a.lid-c.lid||(a.side===c.side?0:a.side==='home'?-1:1)||Number(c.yield)-Number(a.yield)||Number(c.matches)-Number(a.matches)||a.team_id-c.team_id)
+  if(!visible.length){
+   list.innerHTML='<p><small>Ningún equipo coincide con los filtros de visualización.</small></p>'
+  }else{
+   const bySection=btGroups(visible,g=>g.market+'|'+g.lid)
+   list.innerHTML=bySection.map(([secKey,rows],i)=>{
+    const [m,lid]=secKey.split('|'),okCount=rows.filter(isEligible).length
+    return '<details class="league btScopeMarket"'+(i===0?' open':'')+'><summary><strong>'+esc(labels[m]||m)+' · '+esc(btScopeName(lid))+'<small>'+okCount+' de '+rows.length+' grupos equipo/lado cumplen el filtro</small></strong></summary><div class="btScopeRows">'+rows.map(g=>{
+     const k=btTeamKey(g.lid,g.market,g.team_id,g.side),reason=reasonOf(g),ok=!reason,picked=draft.keys.has(k)
+     const hit=Number(g.signals)?(100*Number(g.wins)/Number(g.signals)).toFixed(1):'0.0'
+     const seasonStr=Array.isArray(g.seasons)&&g.seasons.length?' · Temp. '+g.seasons.join('/'):''
+     const voidStr=Number(g.voids)?' · '+g.voids+' nulos':''
+     return '<label class="btScopeRow'+(ok?'':' btScopeIneligible')+'"><input type=checkbox data-tscope-key="'+esc(k)+'" '+(picked?'checked ':'')+(ok?'':'disabled')+'><span><strong>'+esc(g.team_name||'Equipo '+g.team_id)+' · '+btTeamSideLabel(g.side)+'</strong><small>'+g.matches+' partidos únicos · '+g.signals+' picks · Acierto '+g.wins+'/'+g.signals+' ('+hit+'%)'+voidStr+seasonStr+(savedKeys.has(k)?' · Guardado actualmente':'')+(reason?' · No elegible: '+esc(reason):'')+'</small></span><span class="'+(Number(g.net)>0?'pos':'neg')+'"><strong>'+signed(Number(g.profit))+' '+unit+'</strong><small>'+signed(Number(g.yield))+'%</small></span></label>'
+    }).join('')+'</div></details>'
+   }).join('')
+   for(const cb of list.querySelectorAll('[data-tscope-key]'))cb.onchange=()=>{
+    if(cb.checked)draft.keys.add(cb.dataset.tscopeKey);else draft.keys.delete(cb.dataset.tscopeKey)
+    updatePreview()
+   }
+  }
+  updatePreview()
+ }
+ function updatePreview(){
+  const avail=groups.filter(isEligible)
+  const chosen=groups.filter(g=>draft.keys.has(btTeamKey(g.lid,g.market,g.team_id,g.side))&&isEligible(g))
+  const chosenKeys=new Set(chosen.map(g=>btTeamKey(g.lid,g.market,g.team_id,g.side)))
+  count.textContent=chosen.length+' equipos/lado seleccionados · '+avail.length+' elegibles de '+groups.length+(avail.length>2000?' · Máximo 2000 por aplicación; reduce la selección.':'')
+  if(!chosen.length){
+   preview.innerHTML=''
+  }else if(draft.mode!=='any'&&draft.mode!=='both'){
+   preview.innerHTML='<div class="selectionStats"><h4>Vista previa de la selección</h4><p class=neg>Elige un modo de coincidencia (Al menos uno [OR] o Ambos [AND]) para calcular la vista previa deduplicada y habilitar el guardado.</p></div>'
+  }else{
+   const p=btTeamDeduplicatedPreview(signals,chosenKeys,draft.mode,stake)
+   const temp=btTeamTemporalSplit(signals,draft.min,draft.profit,draft.y,draft.mode,stake)
+   const tempHtml=temp.sufficient
+    ?'<div class="btTeamTemporal"><small><strong>Evaluación temporal sin fuga (2ª mitad del periodo):</strong> '+temp.stats.matches+' partidos únicos · '+temp.stats.signals+' picks · Acierto '+temp.stats.wins+'/'+temp.stats.signals+' ('+temp.stats.hitRate.toFixed(1)+'%) · Profit '+signed(temp.stats.profit)+' '+unit+' · Yield '+signed(temp.stats.yield)+'%</small><small>Los equipos evaluados se eligieron exclusivamente con la 1ª mitad temporal ('+temp.trainEligible+' grupos elegibles). No garantiza ventaja futura.</small></div>'
+    :'<div class="btTeamTemporal"><small><strong>Evaluación temporal sin fuga:</strong> '+esc(temp.reason)+'</small></div>'
+   preview.innerHTML='<div class="selectionStats"><h4>Vista previa deduplicada · '+esc(btTeamModeLabel(draft.mode))+'</h4>'+
+    (p.signals?'<p class=selectionNumbers><span>Profit '+signed(p.profit)+' '+unit+'</span><span>Yield '+signed(p.yield)+'%</span></p><p>'+p.matches+' partidos únicos · '+p.signals+' picks conservados de '+signals.length+' · Acierto '+p.wins+'/'+p.signals+' ('+p.hitRate.toFixed(1)+'%)'+(p.voids?' · '+p.voids+' nulos':'')+'.</p>'+(p.bothMatched?'<small>'+p.bothMatched+' picks coincidieron en ambos equipos y se contaron una sola vez (sin sumar profits duplicados).</small>':''):'<p>Ninguna señal del periodo cumple la selección bajo el modo '+esc(btTeamModeLabel(draft.mode))+'.</p>')+
+    '<small>Simulación sobre la misma muestra usada para elegir; no demuestra rentabilidad futura ni reemplaza el historial real.</small>'+tempHtml+'</div>'
+  }
+  apply.disabled=busy||!validFilters()||(draft.mode!=='any'&&draft.mode!=='both')||!chosen.length||chosen.length>2000
+ }
+ for(const e of [minIn,profIn,yIn])e.oninput=()=>{if(readFilters())refresh()}
+ for(const rad of modeInputs)rad.onchange=()=>{if(rad.checked){draft.mode=rad.value;updatePreview()}}
+ fLeague.onchange=()=>{draft.fLeague=fLeague.value;refresh()}
+ fMarket.onchange=()=>{draft.fMarket=fMarket.value;refresh()}
+ fSide.onchange=()=>{draft.fSide=fSide.value;refresh()}
+ fTeam.oninput=()=>{draft.fSearch=fTeam.value;refresh()}
+ root.querySelector('[data-tscope-all]').onclick=()=>{if(readFilters()){draft.keys=new Set(groups.filter(isEligible).map(g=>btTeamKey(g.lid,g.market,g.team_id,g.side)));refresh()}}
+ root.querySelector('[data-tscope-none]').onclick=()=>{draft.keys.clear();if(readFilters())refresh()}
+ apply.onclick=async()=>{
+  if(busy||!root.isConnected||!readFilters())return
+  if(draft.mode!=='any'&&draft.mode!=='both'){msg.textContent='Elige explícitamente el modo (Al menos uno o Ambos).';return}
+  const chosen=groups.filter(g=>draft.keys.has(btTeamKey(g.lid,g.market,g.team_id,g.side))&&isEligible(g))
+  if(!chosen.length||chosen.length>2000)return
+  const curTeam=getTeamScope(),curLeague=getLeagueScope()
+  if(!curTeam?.permitted||!r.league_snapshot||!tr.team_snapshot||curTeam.signature!==r.league_scope?.signature){msg.textContent='Las reglas cambiaron. Ejecuta de nuevo la prueba.';return}
+  if(!curLeague?.selection||Number(curLeague.revision)!==Number(tr.league_revision)){msg.textContent='La selección de ligas cambió. Actualiza la simulación antes de guardar equipos.';return}
+  const leagueCount=new Set(chosen.map(g=>g.lid)).size,marketCount=new Set(chosen.map(g=>g.market)).size
+  const houseChanged=(r.house||null)!==(b.bookmaker||null)
+  if(!confirm('¿Aplicar el filtro de equipos seleccionados en «'+b.name+'»?\n\nModo: '+btTeamModeLabel(draft.mode)+'\n'+chosen.length+' combinaciones equipo/condición · '+leagueCount+' ligas · '+marketCount+' mercados.\nRegla efectiva: reglas base del bot AND ligas confirmadas AND equipos seleccionados.\nSolo afecta nuevas señales; las alertas pendientes fuera del nuevo alcance quedarán excluidas del envío. Se conservan las ligas originales, la selección de ligas y el historial real. '+(houseChanged?'La casa de la simulación difiere de la del bot; no se cambiará su casa de apuestas. ':'')+'La rentabilidad histórica no garantiza resultados futuros.'))return
+  const confirmed={min:draft.min,profit:draft.profit,y:draft.y,mode:draft.mode,keys:chosen.map(g=>btTeamKey(g.lid,g.market,g.team_id,g.side))}
+  busy=true;apply.disabled=true;msg.textContent='Verificando el backtesting y guardando equipos…'
+  try{
+   const saved=await request('rest/v1/rpc/sc_bt_team_scope',{
+    target:b.id,operation:'apply',first_day:range.first_day,last_day:range.last_day,house:range.house??'',
+    snapshot:r.league_snapshot,team_snapshot:tr.team_snapshot,signature:r.league_scope.signature,
+    expected_revision:curTeam.revision,expected_league_revision:curLeague.revision,match_mode:confirmed.mode,
+    selected:chosen.map(g=>({lid:Number(g.lid),market:String(g.market),team_id:Number(g.team_id),side:String(g.side)})),
+    min_sample:confirmed.min,min_profit:confirmed.profit,min_yield:confirmed.y
+   })
+   if(!root.isConnected)return
+   const nowActive=btTeamSelectionKeys(saved?.selection)
+   if(!saved?.permitted||!saved?.enabled||saved.effective_state!=='active'||saved.match_mode!==confirmed.mode||!Number.isFinite(Number(saved.revision))||Number(saved.revision)<=Number(curTeam.revision)||nowActive.size!==chosen.length||chosen.some(g=>!nowActive.has(btTeamKey(g.lid,g.market,g.team_id,g.side)))){
+    throw Error('No se pudo confirmar la selección de equipos guardada. Actualiza el bot antes de volver a aplicar.')
+   }
+   onSaved(saved)
+   msg.textContent='Filtro de equipos aplicado ('+btTeamModeLabel(saved.match_mode)+'). '+(saved.expired_unsent?saved.expired_unsent+' alertas pendientes excluidas. ':'')+'Solo se registrarán nuevas señales que cumplan ligas y equipos confirmados.'
+   savedKeys.clear();for(const k of nowActive)savedKeys.add(k)
+   draft.keys=new Set(nowActive)
+   refresh()
+  }catch(e){
+   if(root.isConnected){
+    const text=String(e?.message||'')
+    if(typeof onStale==='function'&&(text.includes('Los datos del backtesting cambiaron')||text.includes('La selección de ligas cambió'))){
+     msg.textContent='El informe o la selección de ligas cambió; no se guardó el filtro de equipos. Actualizando vista previa para que revises y confirmes de nuevo…'
+     await onStale(confirmed)
+    }else msg.textContent=text||'No se pudo confirmar el cambio. Se mantiene la selección anterior.'
+   }
+  }finally{busy=false;if(root.isConnected)updatePreview()}
+ }
+ refresh()
+}
+// END BETAGS TEAM SCOPE
+
 const evBucketLabels={
  'lt_-30':'Menos de -30%','-30_-20':'-30% a < -20%','-20_-15':'-20% a < -15%','-15_-10':'-15% a < -10%',
  '-10_-5':'-10% a < -5%','-5_-3':'-5% a < -3%','-3_0':'-3% a < 0%','0_3':'0% a < 3%','3_5':'3% a < 5%',
@@ -4923,10 +5243,10 @@ function mountWindowPrecision(root,b,lookup=payload=>request('rest/v1/rpc/sc_pre
 
 
 function backtestPanel(b){
-const [,onScope=()=>{},loadScope=()=>request('rest/v1/rpc/sc_bt_league_scope',{target:b.id,operation:'get'})]=arguments
+const [,onScope=()=>{},loadScope=()=>request('rest/v1/rpc/sc_bt_league_scope',{target:b.id,operation:'get'}),onTeamScope=()=>{},loadTeamScope=()=>request('rest/v1/rpc/sc_bt_team_scope',{target:b.id,operation:'get'})]=arguments
 // Table Poisson uses the same captured-history RPC; model keys are assigned server-side.
 const today=date(Date.now()),initial=date(Date.now()-29*86400000)
-$('detail').innerHTML='<section><em>BACKTESTING</em><p>Prueba las reglas actuales del bot con los partidos finalizados de las ligas elegidas, incluso si se jugaron antes de crearlo.</p>'+(b.model===tablePoissonModel?'<p><small>Poisson de tablas: sólo se evalúan capturas propias de esta ventana registradas antes del inicio del partido. El historial empieza al habilitar el modelo; no se reconstruyen señales antiguas con resultados actuales.</small></p>':'')+'<small>'+methodName(b)+' · '+timing(b)+' · Stake '+fmt(b.stake)+' '+esc(b.stake_unit)+'</small><form id=btForm><label>Casa de apuestas<select name=house id=btHouse><option value="">Mejor cuota disponible</option></select></label><small id=houseNote>Se usará la casa configurada en tu bot. Puedes seleccionar otra para comparar.</small><div class=btDates><label>Desde<input type=date name=first_day required max="'+today+'" value="'+initial+'"></label><label>Hasta<input type=date name=last_day required max="'+today+'" value="'+today+'"></label></div><label style="margin:16px 0 4px;color:#efc671"><input type=checkbox id=btSearch '+(b.canYield?'':'disabled')+'> '+(b.canYield?'':'🔒 ')+'Filtro rentable premium</label><small>Prueba hasta 4,100 combinaciones de muestra y yield por liga. Solo simulación, sin cambios en el bot.</small><button class=on>Ejecutar backtesting</button></form><p><small>Fechas de inicio del partido en Aguascalientes. Se cuenta la primera señal válida por partido y selección. No envía alertas ni modifica el historial.</small></p><div id=btScopeState></div><div id=btEvFilterState></div><div id=btBandsControl></div></section><div id=btReport aria-live=polite></div>'
+$('detail').innerHTML='<section><em>BACKTESTING</em><p>Prueba las reglas actuales del bot con los partidos finalizados de las ligas elegidas, incluso si se jugaron antes de crearlo.</p>'+(b.model===tablePoissonModel?'<p><small>Poisson de tablas: sólo se evalúan capturas propias de esta ventana registradas antes del inicio del partido. El historial empieza al habilitar el modelo; no se reconstruyen señales antiguas con resultados actuales.</small></p>':'')+'<small>'+methodName(b)+' · '+timing(b)+' · Stake '+fmt(b.stake)+' '+esc(b.stake_unit)+'</small><form id=btForm><label>Casa de apuestas<select name=house id=btHouse><option value="">Mejor cuota disponible</option></select></label><small id=houseNote>Se usará la casa configurada en tu bot. Puedes seleccionar otra para comparar.</small><div class=btDates><label>Desde<input type=date name=first_day required max="'+today+'" value="'+initial+'"></label><label>Hasta<input type=date name=last_day required max="'+today+'" value="'+today+'"></label></div><label style="margin:16px 0 4px;color:#efc671"><input type=checkbox id=btSearch '+(b.canYield?'':'disabled')+'> '+(b.canYield?'':'🔒 ')+'Filtro rentable premium</label><small>Prueba hasta 4,100 combinaciones de muestra y yield por liga. Solo simulación, sin cambios en el bot.</small><button class=on>Ejecutar backtesting</button></form><p><small>Fechas de inicio del partido en Aguascalientes. Se cuenta la primera señal válida por partido y selección. No envía alertas ni modifica el historial.</small></p><div id=btScopeState></div><div id=btTeamScopeState></div><div id=btEvFilterState></div><div id=btBandsControl></div></section><div id=btReport aria-live=polite></div>'
 const form=$('btForm'),out=$('btReport'),houses=$('btHouse'),hint=$('houseNote')
 mountPrecisionLab(out,b)
 mountRecordedPrecision(out,b)
@@ -4936,8 +5256,8 @@ loadBookmakers(houses,b.bookmaker,items=>{
  hint.textContent='La selección inicial es '+bookmakerName(b)+'. Cambiar de casa aquí solo afecta esta simulación. El EV y el CLV se calculan con las cuotas de la casa elegida.'+(items===null?' No se pudo cargar la lista de otras casas.':'')
 })
 const setBandSeed=bindBotBands($('btBandsControl'),b)
-let seq=0,scopeStatus=null,draft=null,evFilterStatus=null,evBacktest=null
-const scopeState=$('btScopeState'),evFilterState=$('btEvFilterState')
+let seq=0,scopeStatus=null,draft=null,teamScopeStatus=null,teamDraft=null,evFilterStatus=null,evBacktest=null,lastReport=null,lastRange=null
+const scopeState=$('btScopeState'),teamScopeState=$('btTeamScopeState'),evFilterState=$('btEvFilterState')
 function drawEvFilter(){if(!b.canEvFilter||b.model===pureFrequency)return;renderEvFilterPanel(evFilterState,b,evFilterStatus,s=>{evFilterStatus=s;drawEvFilter()},evBacktest)}
 if(b.canEvFilter&&b.model!==pureFrequency){
  request('rest/v1/rpc/sc_bot_ev_filter',{target:b.id,operation:'get'}).then(s=>{if(evFilterState.isConnected&&(!evFilterStatus||Number(s.revision)>=Number(evFilterStatus.revision))){evFilterStatus=s;drawEvFilter()}}).catch(()=>{if(evFilterState.isConnected)evFilterState.textContent='No se pudo consultar el filtro automático de EV.'})
@@ -4951,6 +5271,44 @@ if(b.canCopilot){
  request('rest/v1/rpc/sc_copilot_seed',{target:b.id,operation:'get'}).then(s=>{if(copilotSeedRevision===revision)copilotSeedBacktestStatus(copilotSeedState,b,s)}).catch(()=>{if(copilotSeedState.isConnected&&copilotSeedRevision===revision)copilotSeedState.textContent='No se pudo consultar el historial de Copilot.'})
 }
 function updateCopilotSeed(s){copilotSeedRevision++;copilotSeedBacktestStatus(copilotSeedState,b,s)}
+function refreshTeamSelector(){
+ const el=$('btTeamScope')
+ if(!el||!lastReport||!lastRange)return
+ btTeamScopeSelector(el,lastReport,b,lastRange,teamDraft,()=>scopeStatus,()=>teamScopeStatus,s=>{teamScopeStatus=s;drawTeamScope()},again=>run(0,lastRange,null,again),()=>run(0,lastRange))
+}
+function drawTeamScope(){
+ if(!teamScopeState.isConnected||!teamScopeStatus)return
+ onTeamScope(teamScopeStatus)
+ const active=Boolean(teamScopeStatus.enabled),keys=btTeamSelectionKeys(teamScopeStatus.selection)
+ if(!active&&!teamScopeStatus.permitted){teamScopeState.innerHTML='';return}
+ if(!active){teamScopeState.innerHTML='';return}
+ const info=btTeamStateInfo(teamScopeStatus),src=teamScopeStatus.source
+ const groups=Array.isArray(src?.groups)?src.groups:[]
+ const nameMap=new Map(groups.map(g=>[btTeamKey(g.lid,g.market,g.team_id,g.side),g.team_name||'Equipo '+g.team_id]))
+ const detailRows=[]
+ for(const [m,lids] of Object.entries(teamScopeStatus.selection||{})){
+  for(const [lid,sides] of Object.entries(lids||{})){
+   const h=(sides?.home||[]).map(id=>esc(nameMap.get(btTeamKey(lid,m,id,'home'))||'Equipo '+id))
+   const a=(sides?.away||[]).map(id=>esc(nameMap.get(btTeamKey(lid,m,id,'away'))||'Equipo '+id))
+   if(h.length||a.length)detailRows.push('<p><b>'+esc(labels[m]||m)+' · '+esc(btScopeName(lid))+'</b>'+(h.length?'<br>Local en casa: '+h.join(', '):'')+(a.length?'<br>Visitante fuera: '+a.join(', '):'')+'</p>')
+  }
+ }
+ teamScopeState.innerHTML='<div class="btScopeState"><strong class="'+info.cls+'">'+esc(info.label)+'</strong><p>'+keys.size+' condiciones equipo/lado guardadas</p><small>'+esc(info.detail)+'</small>'+(detailRows.length?'<details><summary>Ver equipos guardados</summary>'+detailRows.join('')+'</details>':'')+(src?'<small>Periodo de origen: '+esc(src.first_day)+' — '+esc(src.last_day)+' · Muestra mínima '+src.min_sample+' partidos · Profit mínimo '+fmt(src.min_profit??0)+' '+esc(b.stake_unit||'u')+' · Yield mínimo '+fmt(src.min_yield??0)+'%</small>':'')+'<button type=button data-tscope-reset style="width:100%;margin:8px 0">Quitar filtro de equipos</button><small data-tscope-status role=status></small></div>'
+ const reset=teamScopeState.querySelector('[data-tscope-reset]')
+ if(reset)reset.onclick=async()=>{
+  if(reset.disabled||!confirm('¿Quitar únicamente el filtro de equipos rentables de este bot?\n\nLa selección de ligas rentables, las ligas originales, las reglas base y el historial real se conservarán intactos.'))return
+  reset.disabled=true;const note=teamScopeState.querySelector('[data-tscope-status]')
+  try{
+   const saved=await request('rest/v1/rpc/sc_bt_team_scope',{target:b.id,operation:'reset',expected_revision:teamScopeStatus.revision})
+   if(!teamScopeState.isConnected)return
+   teamScopeStatus=saved;teamDraft=null;drawTeamScope()
+   if(lastReport&&lastRange&&$('btTeamScope')){
+    teamDraft={key:'',min:5,profit:0,y:0,mode:'',keys:new Set(),open:false,fLeague:'',fMarket:'',fSide:'',fSearch:''}
+    refreshTeamSelector()
+   }
+  }catch(e){note.textContent=e.message;reset.disabled=false}
+ }
+}
 function drawScope(){
  if(!scopeState.isConnected||!scopeStatus)return
  onScope(scopeStatus)
@@ -4959,18 +5317,25 @@ function drawScope(){
  scopeState.innerHTML=keys.size?'<div class="btScopeState"><strong class=pos>Selección de ligas activa</strong><p>'+keys.size+' combinaciones · '+btScopeFormat(scopeStatus.selection)+'</p><small>La prueba base incluye todas las ligas originales, para que puedas volver a evaluarlas. La selección limita las nuevas señales y excluye del envío las alertas pendientes fuera del alcance. Conserva el historial.</small><details><summary>Ver ligas activas</summary>'+Object.entries(scopeStatus.selection).map(([m,ids])=>'<p><b>'+esc(labels[m]||m)+'</b><br>'+ids.map(id=>esc(btScopeName(id))).join(' · ')+'</p>').join('')+'</details>'+(scopeStatus.source?'<small>Periodo de origen: '+esc(scopeStatus.source.first_day)+' — '+esc(scopeStatus.source.last_day)+' · Muestra mínima '+scopeStatus.source.min_sample+' · Yield mínimo '+fmt(scopeStatus.source.min_yield)+'%</small>':'')+'<button type=button data-scope-reset style="width:100%;margin:8px 0">Restaurar todas las ligas originales</button><small data-scope-status role=status></small></div>':'<small>Tras ejecutar la prueba podrás seleccionar las ligas y mercados rentables. No se cambia el bot automáticamente.</small>'
  const reset=scopeState.querySelector('[data-scope-reset]')
  if(reset)reset.onclick=async()=>{
-  if(reset.disabled||!confirm('¿Restaurar todas las ligas y mercados originales de este bot? El historial se conservará.'))return
+  const hasTeams=Boolean(teamScopeStatus?.enabled)
+  if(reset.disabled||!confirm('¿Restaurar todas las ligas y mercados originales de este bot? El historial se conservará.'+(hasTeams?'\n\nAviso: tienes un filtro de equipos guardado. Al restaurar las ligas, el filtro de equipos quedará detenido (sin ampliar silenciosamente) hasta que lo quites explícitamente o vuelvas a confirmar ligas y equipos.':'')))return
   reset.disabled=true;const note=scopeState.querySelector('[data-scope-status]')
   try{const saved=await request('rest/v1/rpc/sc_bt_league_scope',{target:b.id,operation:'reset',expected_revision:scopeStatus.revision})
    if(!scopeState.isConnected)return
-   scopeStatus=saved;draft=null;seq++;out.textContent='Ligas originales restauradas. Ejecuta de nuevo el backtesting para seleccionar otras combinaciones.';drawScope()
+   scopeStatus=saved;draft=null;teamDraft=null;lastReport=null;seq++;out.textContent='Ligas originales restauradas. Ejecuta de nuevo el backtesting para seleccionar otras combinaciones.';drawScope()
+   if(teamScopeStatus?.enabled||b.access?.team_scope){
+    request('rest/v1/rpc/sc_bt_team_scope',{target:b.id,operation:'get'}).then(ts=>{if(teamScopeState.isConnected){teamScopeStatus=ts;drawTeamScope()}}).catch(()=>{})
+   }
   }catch(e){note.textContent=e.message;reset.disabled=false}
  }
 }
 loadScope().then(s=>{if(scopeState.isConnected&&(!scopeStatus||Number(s.revision)>Number(scopeStatus.revision))){scopeStatus=s;drawScope()}}).catch(()=>{if(scopeState.isConnected&&b.access?.league_profit&&b.access?.league_mutes)scopeState.textContent='No se pudo consultar la selección de ligas.'})
+if(b.access?.league_profit&&b.access?.league_mutes){
+ loadTeamScope().then(s=>{if(teamScopeState.isConnected&&(!teamScopeStatus||Number(s.revision)>=Number(teamScopeStatus.revision))){teamScopeStatus=s;drawTeamScope()}}).catch(()=>{})
+}
 const settings={period:'day',n:b.mute_sample??50,y:b.mute_yield??3,wait:b.mute_wait??true}
 const trainerRegistry=new Map(),predictiveRegistry=new Map()
-async function run(page,range,recovery=null){
+async function run(page,range,recovery=null,teamRecovery=null){
 setBandSeed(null,null)
 evBacktest=null
 drawEvFilter()
@@ -4982,12 +5347,14 @@ if(!await prepareHistoricalRange(b.id,range,msg=>{if(n===seq&&out.isConnected)ou
 out.textContent='Evaluando partidos…'
 const result=await request('rest/v1/rpc/sc_backtest_prices',{target:b.id,...range,page_no:page})
 if(n!==seq||!out.isConnected)return
+lastReport=result;lastRange=range
 setBandSeed(result,range)
 evBacktest=filterBacktestRange(b,result,range,'ev')
 drawEvFilter()
 const search=$('btSearch').checked&&result.allow_yield&&result.total>0
 if(result.league_scope){scopeStatus=result.league_scope;drawScope()}
-out.innerHTML=(b.canCopilot?'<section id=btCopilotSeed></section>':'')+(b.canEvFilter&&b.model!==pureFrequency?'<section id=btEvSeed></section><section id=btProbSeed></section>':'')+(b.canEvFilter?'<section id=btOddsSeed></section>':'')+(result.league_scope?.permitted?'<section id=btLeagueScope></section>':'')+(search?'<section id="btSearchReport" role="status">Iniciando búsqueda…</section>':'')+(trainerAvailable(result,b)?'<section id=btTrainer></section>':'')+(trainerAvailable(result,b)?'<section id=btPredictive></section>':'')+backtestResults(result,page)
+if(result.team_scope){teamScopeStatus=result.team_scope;drawTeamScope()}
+out.innerHTML=(b.canCopilot?'<section id=btCopilotSeed></section>':'')+(b.canEvFilter&&b.model!==pureFrequency?'<section id=btEvSeed></section><section id=btProbSeed></section>':'')+(b.canEvFilter?'<section id=btOddsSeed></section>':'')+(result.league_scope?.permitted?'<section id=btLeagueScope></section>':'')+(result.team_scope?.permitted?'<section id=btTeamScope></section>':'')+(search?'<section id="btSearchReport" role="status">Iniciando búsqueda…</section>':'')+(trainerAvailable(result,b)?'<section id=btTrainer></section>':'')+(trainerAvailable(result,b)?'<section id=btPredictive></section>':'')+backtestResults(result,page)
 if($('btTrainer')){try{bindTrainer($('btTrainer'),result,b,range,trainerRegistry)}catch{ $('btTrainer').textContent='El entrenador no está disponible para este informe.' }}
 if($('btPredictive')){try{bindPredictive($('btPredictive'),result,b,range,predictiveRegistry)}catch{ $('btPredictive').textContent='El laboratorio predictivo no está disponible para este informe.' }}
 if(b.canCopilot)copilotSeedBacktestAction($('btCopilotSeed'),b,result,range,updateCopilotSeed)
@@ -5000,12 +5367,30 @@ if(result.league_scope?.permitted){
  if(recovery)draft=btScopeRecoveryDraft(result,key,recovery)
  else if(!draft||draft.key!==key)draft={key,min:Number(scopeStatus.source?.min_sample??10),y:Number(scopeStatus.source?.min_yield??0),profit:0,keys:btScopeKeys(scopeStatus.selection)}
  const selector=$('btLeagueScope')
- btScopeSelector(selector,result,b,range,draft,scopeStatus,()=>scopeStatus,s=>{scopeStatus=s;drawScope()},again=>run(0,range,again))
+ btScopeSelector(selector,result,b,range,draft,scopeStatus,()=>scopeStatus,s=>{
+  scopeStatus=s;drawScope()
+  if(teamScopeStatus?.enabled||result.team_scope?.permitted){
+   request('rest/v1/rpc/sc_bt_team_scope',{target:b.id,operation:'get'}).then(ts=>{if(teamScopeState.isConnected){teamScopeStatus=ts;drawTeamScope();refreshTeamSelector()}}).catch(()=>{refreshTeamSelector()})
+  }
+ },again=>run(0,range,again))
  if(recovery){
   const kept=draft.keys.size,dropped=recovery.keys.length-kept
   const note=document.createElement('p');note.setAttribute('role','status');note.className='neg'
   note.textContent='El informe anterior cambió y NO se guardó. Informe actualizado: '+kept+' combinaciones de tu selección anterior conservadas'+(dropped>0?' · '+dropped+' ya no cumplen o no aparecen':'')+'. Revisa los resultados y pulsa Aplicar ligas seleccionadas al bot para confirmar de nuevo.'
   selector.prepend(note)
+ }
+}
+if(result.team_scope?.permitted){
+ const tKey=[range.first_day,range.last_day,range.house,result.league_snapshot,result.team_report?.team_snapshot||'',result.team_report?.league_revision??0].join('|')
+ if(teamRecovery)teamDraft=btTeamRecoveryDraft(result,tKey,teamRecovery)
+ else if(!teamDraft||teamDraft.key!==tKey)teamDraft={key:tKey,min:Number(teamScopeStatus?.source?.min_sample??5),profit:Number(teamScopeStatus?.source?.min_profit??0),y:Number(teamScopeStatus?.source?.min_yield??0),mode:teamScopeStatus?.match_mode||'',keys:btTeamSelectionKeys(teamScopeStatus?.selection),open:Boolean(teamRecovery),fLeague:'',fMarket:'',fSide:'',fSearch:''}
+ const tSelector=$('btTeamScope')
+ refreshTeamSelector()
+ if(teamRecovery){
+  const kept=teamDraft.keys.size,dropped=teamRecovery.keys.length-kept
+  const note=document.createElement('p');note.setAttribute('role','status');note.className='neg'
+  note.textContent='El informe o la selección de ligas cambió y NO se guardó el filtro de equipos. Vista previa actualizada: '+kept+' combinaciones conservadas'+(dropped>0?' · '+dropped+' ya no cumplen o quedaron fuera':'')+'. Revisa el modo y pulsa Aplicar equipos seleccionados al bot para confirmar de nuevo.'
+  tSelector.prepend(note)
  }
 }
 if(search)launchPremiumSearch($('btSearchReport'),result,()=>seq===n)
@@ -5016,7 +5401,7 @@ if($('btNext'))$('btNext').onclick=()=>run(page+1,range)
 out.scrollIntoView({block:'start'})
 }catch(e){if(n===seq)out.textContent=e.message}
 }
-form.oninput=()=>{seq++;draft=null;out.textContent='';setBandSeed(null,null);evBacktest=null;drawEvFilter()}
+form.oninput=()=>{seq++;draft=null;teamDraft=null;lastReport=null;out.textContent='';setBandSeed(null,null);evBacktest=null;drawEvFilter()}
 form.onsubmit=e=>{e.preventDefault();run(0,Object.fromEntries(new FormData(form)))}
 }
 function upcomingDays(rows,b,now=Date.now()){
@@ -5119,9 +5504,11 @@ let viewRevision=0
 const owner=session?.email, reviewState=reviewing, reviewVersion=version
 const activeScopeRoot=$('botActiveScope')
 const scopeAlive=()=>reviewing===reviewState&&version===reviewVersion&&session?.email===owner&&activeScopeRoot.isConnected
-let currentScope=null
-const acceptScope=s=>{if(scopeAlive()&&s&&typeof s.permitted==='boolean'&&(!currentScope||Number(s.revision)>=Number(currentScope.revision))){currentScope=s;btScopeBotSummary(activeScopeRoot,b,s)}}
-let scopeRequest=null
+let currentScope=null,currentTeamScope=null
+const drawActiveScope=()=>{if(!scopeAlive())return;btScopeBotSummary(activeScopeRoot,b,currentScope);btTeamScopeBotSummary(activeScopeRoot,currentTeamScope)}
+const acceptScope=s=>{if(scopeAlive()&&s&&typeof s.permitted==='boolean'&&(!currentScope||Number(s.revision)>=Number(currentScope.revision))){currentScope=s;drawActiveScope()}}
+const acceptTeamScope=s=>{if(scopeAlive()&&s&&typeof s.permitted==='boolean'&&(!currentTeamScope||Number(s.revision)>=Number(currentTeamScope.revision))){currentTeamScope=s;drawActiveScope()}}
+let scopeRequest=null,teamScopeRequest=null
 const readScope=()=>{
  if(scopeRequest)return scopeRequest
  scopeRequest=request('rest/v1/rpc/sc_bt_league_scope',{target:b.id,operation:'get'})
@@ -5129,7 +5516,15 @@ const readScope=()=>{
  pending.then(acceptScope).catch(()=>{if(scopeAlive()&&!currentScope)activeScopeRoot.innerHTML='<small>'+b.leagues.length+' ligas base · No se pudo consultar la selección activa</small>'}).finally(()=>{if(scopeRequest===pending)scopeRequest=null})
  return pending
 }
+const readTeamScope=()=>{
+ if(teamScopeRequest)return teamScopeRequest
+ teamScopeRequest=request('rest/v1/rpc/sc_bt_team_scope',{target:b.id,operation:'get'})
+ const pending=teamScopeRequest
+ pending.then(acceptTeamScope).catch(()=>{}).finally(()=>{if(teamScopeRequest===pending)teamScopeRequest=null})
+ return pending
+}
 readScope()
+if(b.access?.league_profit&&b.access?.league_mutes)readTeamScope()
 function show(which){
 const revision=++viewRevision
 if(which==='leagueProfit'&&!b.access?.league_profit)which='profit'
@@ -5137,7 +5532,7 @@ reviewing.view=which
 for(const btn of $('reviewNav').children)btn.className=btn.dataset.view===which?'on':''
 if(which==='profit')return profitPanel(b,ps)
 if(which==='leagueProfit')return leagueProfitPanel(b,ps)
-if(which==='backtest')return backtestPanel(b,acceptScope,readScope)
+if(which==='backtest')return backtestPanel(b,acceptScope,readScope,acceptTeamScope,readTeamScope)
 if(which==='possible'){
  const root=$('detail')
  return possiblePanel(root,b,()=>revision===viewRevision&&reviewing===reviewState&&version===reviewVersion&&session?.email===owner&&root.isConnected,()=>render('bots'))
@@ -6039,9 +6434,10 @@ app.innerHTML='<form id=editor><section><h2>'+(b.id?'Editar':'Crear')+' bot</h2>
 let f=$('editor');bindTiming(f,b);
 if(b.id&&access.league_profit===true&&allowLeagueMute){
  const scopeRoot=$('editorActiveScope')
- request('rest/v1/rpc/sc_bt_league_scope',{target:b.id,operation:'get'}).then(s=>{
-  if(tab==='edit'&&version===editVersion&&scopeRoot?.isConnected)btScopeBotSummary(scopeRoot,b,s)
- }).catch(()=>{if(tab==='edit'&&version===editVersion&&scopeRoot?.isConnected)scopeRoot.innerHTML='<small>No se pudo consultar la selección activa. Las casillas inferiores son las ligas base.</small>'})
+ let leagueSt=null,teamSt=null
+ const paint=()=>{if(tab==='edit'&&version===editVersion&&scopeRoot?.isConnected){btScopeBotSummary(scopeRoot,b,leagueSt);btTeamScopeBotSummary(scopeRoot,teamSt)}}
+ request('rest/v1/rpc/sc_bt_league_scope',{target:b.id,operation:'get'}).then(s=>{leagueSt=s;paint()}).catch(()=>{if(tab==='edit'&&version===editVersion&&scopeRoot?.isConnected&&!leagueSt){scopeRoot.innerHTML='<small>No se pudo consultar la selección activa. Las casillas inferiores son las ligas base.</small>';btTeamScopeBotSummary(scopeRoot,teamSt)}})
+ request('rest/v1/rpc/sc_bt_team_scope',{target:b.id,operation:'get'}).then(s=>{teamSt=s;paint()}).catch(()=>{})
 }
 f.querySelectorAll('[data-ev-sign]').forEach(btn=>btn.onclick=()=>negateEvInput(f.elements[btn.dataset.evSign]))
 const houseField=f.elements.bookmaker,houseHint=$('botHouseHelp')

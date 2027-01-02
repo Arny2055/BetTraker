@@ -210,6 +210,16 @@ jobs:
           psql -X -h 127.0.0.1 -p 5432 -U postgres -d backtest_lazy_test -v ON_ERROR_STOP=1 -f tests/backtest-lazy-frequency.sql
           dropdb -h 127.0.0.1 -p 5432 -U postgres backtest_lazy_test
 
+      - name: Verify Backtesting profitable teams filter, real PostgREST HTTP RPC, and double rollback on PG17 (#154)
+        env:
+          PGPASSWORD: test
+          TEST_DATABASE_URL: postgresql://postgres:test@127.0.0.1:5432/backtest_team_scope_test
+          PGRST_JWT_SECRET: synthetic-ci-jwt-secret-32-chars-ok
+        run: |
+          createdb -h 127.0.0.1 -p 5432 -U postgres backtest_team_scope_test
+          python3 scripts/test-backtest-team-scope-pg17.py --with-postgrest --jwt-secret "$PGRST_JWT_SECRET"
+          dropdb -h 127.0.0.1 -p 5432 -U postgres backtest_team_scope_test
+
   match-stats-stage2-pg17:
     runs-on: ubuntu-latest
     services:

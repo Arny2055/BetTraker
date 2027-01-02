@@ -11,7 +11,9 @@ const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
 const css=html.match(/<style>([\s\S]*?)<\/style>/)?.[1];
 const start=html.indexOf('function btMetrics('),end=html.indexOf('function sixReport(',start);
 assert.ok(css&&start>=0&&end>start,'Expected application styles and analytics block');
-const functions=html.slice(start,end)+html.slice(html.indexOf('function btScopePairs('),html.indexOf('function copilotSeedBacktestStatus('))+html.slice(html.indexOf('function filterBacktestRange('),html.indexOf('function backtestPanel('));
+const teamSlice=html.slice(html.indexOf('// BEGIN BETAGS TEAM SCOPE'),html.indexOf('// END BETAGS TEAM SCOPE'));
+assert.ok(teamSlice.includes('function btTeamScopeSelector('),'Expected team scope block');
+const functions=html.slice(start,end)+html.slice(html.indexOf('function btScopePairs('),html.indexOf('function copilotSeedBacktestStatus('))+'\n'+teamSlice+'\n'+html.slice(html.indexOf('function filterBacktestRange('),html.indexOf('function backtestPanel('));
 const todayFunctions=html.slice(html.indexOf('let possibleBotFilterPreference='),html.indexOf('async function botList(v)'));
 const todayStart=html.indexOf("app.querySelector('section').insertAdjacentHTML('afterend','<details class=\"league dayGroup\" id=evTodayPanel");
 const combinationBind=html.indexOf('bindEvModelProfit(combinationProfit,',todayStart);
@@ -181,6 +183,42 @@ async function browserCheck(width){
  btScopeSelector(recoveryPanel,scopeReport,{id:'demo',name:'Sintético'},period,{min:2,y:0,profit:0,keys:new Set(['1|O'])},scope,()=>scope,()=>{throw Error('Unexpected save')},args=>{recovered=args});
  recoveryPanel.querySelector('[data-scope-apply]').click();await Promise.resolve();await Promise.resolve();
  require(recoveryCalls.length===1&&recovered?.keys[0]==='1|O'&&recoveryPanel.textContent.includes('no se guardó'),'Snapshot conflict should preserve explicit selection and never retry a write');
+ // Profitable teams filter (#154): collapsible panel, empty/missing-leagues, manual selection, explicit OR/AND, preview, save, summary, 320/390/1280px overflow.
+ const teamEmpty=document.createElement('section');teamEmpty.id='btTeamScope';recoveryPanel.after(teamEmpty);
+ let tScope={permitted:true,enabled:false,effective_state:'off',match_mode:null,revision:0,league_revision:null,current_league_revision:3,has_league_scope:true,signature:'synthetic',selection:null};
+ btTeamScopeSelector(teamEmpty,{...scopeReport,team_report:{has_league_scope:false,league_revision:0,groups:[],signals:[],coverage:{},team_snapshot:'empty'}},{id:'demo',name:'Sintético',stake_unit:'u'},period,{key:'e',min:2,profit:0,y:0,mode:'',keys:new Set(),open:false,fLeague:'',fMarket:'',fSide:'',fSearch:''},()=>({...scope,selection:null}),()=>tScope,()=>{});
+ require(teamEmpty.querySelector('details')&&!teamEmpty.querySelector('details').open&&teamEmpty.textContent.includes('Aún no hay una selección confirmada de ligas'),'Team scope must start collapsed and explain missing league scope');
+ teamEmpty.remove();
+ const teamPanel=document.createElement('section');teamPanel.id='btTeamScope';recoveryPanel.after(teamPanel);
+ const tSignals=[[1,1,'O',501,502,1.2,1767312000],[2,1,'O',501,503,0.8,1767398400],[3,1,'O',504,502,1.0,1767484800]];
+ const tGroups=[
+  {lid:1,market:'O',team_id:501,side:'home',team_name:'Equipo Alfa Largo FC',seasons:[2026],matches:2,signals:2,wins:2,losses:0,voids:0,net:2.0,profit:2.0,yield:100},
+  {lid:1,market:'O',team_id:502,side:'away',team_name:'Equipo Beta SC',seasons:[2026],matches:2,signals:2,wins:2,losses:0,voids:0,net:2.2,profit:2.2,yield:110},
+  {lid:1,market:'O',team_id:503,side:'away',team_name:'Equipo Perdedor CF',seasons:[2026],matches:1,signals:1,wins:0,losses:1,voids:0,net:-1.0,profit:-1.0,yield:-100}
+ ];
+ const tReport={...scopeReport,series:[[1,1,'O',1.2],[2,1,'O',0.8],[3,1,'O',1.0]],total:3,team_scope:tScope,team_report:{has_league_scope:true,league_revision:3,coverage:{total_in_league_scope:4,resolved_signals:3,excluded_missing_id:1,seasons:[2026]},groups:tGroups,signals:tSignals,team_snapshot:'snap-t1'}};
+ const tCalls=[];let releaseTeam;
+ window.request=(url,args)=>{tCalls.push({url,args});return new Promise(res=>{releaseTeam=()=>res({...tScope,enabled:true,effective_state:'active',match_mode:args.match_mode,revision:1,league_revision:3,selection:{O:{'1':{home:[501],away:[502]}}},source:{first_day:period.first_day,last_day:period.last_day,min_sample:2,min_profit:0,min_yield:0,groups:tGroups.slice(0,2)},expired_unsent:1})})};
+ const tDraft={key:'t1',min:2,profit:0,y:0,mode:'',keys:new Set(),open:false,fLeague:'',fMarket:'',fSide:'',fSearch:''};
+ btTeamScopeSelector(teamPanel,tReport,{id:'demo',name:'Sintético',stake_unit:'u'},period,tDraft,()=>scope,()=>tScope,s=>{tScope=s;btTeamScopeBotSummary(activeHost,s)});
+ const tDetails=teamPanel.querySelector('details');
+ require(tDetails&&!tDetails.open,'Team scope panel must start collapsed');
+ tDetails.querySelector('summary').click();
+ require(tDetails.open,'Team scope panel expands on click');
+ require(teamPanel.textContent.includes('3 de 4 señales simuladas')&&teamPanel.textContent.includes('No elegible: Profit ≤ 0'),'Team coverage and ineligible reason visible');
+ teamPanel.querySelector('[data-tscope-all]').click();
+ const tApply=teamPanel.querySelector('[data-tscope-apply]');
+ require(tApply.disabled&&teamPanel.textContent.includes('Elige un modo de coincidencia'),'Apply must stay disabled until explicit OR/AND mode is chosen');
+ teamPanel.querySelector('input[data-tscope-mode][value="any"]').click();
+ require(!tApply.disabled&&teamPanel.textContent.includes('contaron una sola vez')&&teamPanel.textContent.includes('Evaluación temporal sin fuga'),'Deduplicated preview and temporal split rendered');
+ require(teamPanel.scrollWidth<=teamPanel.clientWidth+1&&document.documentElement.scrollWidth<=width+1,'Team scope panel overflow at '+width+'px');
+ for(const btn of teamPanel.querySelectorAll('button')){const r=btn.getBoundingClientRect();require(r.left>=0&&r.right<=width+1&&r.height>0,'Team scope button outside viewport');}
+ tApply.click();
+ require(tApply.disabled&&teamPanel.textContent.includes('Verificando el backtesting y guardando equipos'),'Waiting state locks apply button');
+ releaseTeam();await Promise.resolve();await Promise.resolve();
+ require(tCalls.length===1&&tCalls[0].url==='rest/v1/rpc/sc_bt_team_scope'&&tCalls[0].args.match_mode==='any','Saved via sc_bt_team_scope');
+ require(teamPanel.textContent.includes('Filtro de equipos aplicado')&&activeHost.textContent.includes('Filtro de equipos activo'),'Confirmed saved team scope shown in panel and bot header');
+ require(activeHost.scrollWidth<=activeHost.clientWidth+1&&document.documentElement.scrollWidth<=width+1,'Active bot header with team scope overflow at '+width+'px');
  window.confirm=oldConfirm;
  // Real restricted renderer must not reveal controls.
  const restricted=document.createElement('div');
