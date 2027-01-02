@@ -3571,7 +3571,22 @@ function btScopeFormat(selection){
  const entries=Object.entries(selection||{}).filter(([,ids])=>Array.isArray(ids)&&ids.length)
  return entries.map(([market,ids])=>esc(labels[market]||market)+' · '+ids.length+' '+(ids.length===1?'liga':'ligas')).join(' · ')
 }
-function btScopeSelector(root,r,b,range,draft,scope,getCurrent,onSaved){
+// Present the server-confirmed scope separately from the original league universe.
+function btScopeBotSummary(root,b,status){
+ if(!root?.isConnected)return
+ const base=new Set((b.leagues||[]).map(Number)),allowedMarkets=new Set(b.markets||[])
+ const count=base.size
+ if(!status){root.innerHTML='<small>'+count+' ligas base · Selección activa pendiente de consultar</small>';return}
+ const pairs=Object.entries(status.selection||{}).filter(([m,ids])=>allowedMarkets.has(m)&&Array.isArray(ids)).map(([m,ids])=>[m,[...new Set(ids.map(Number).filter(id=>base.has(id)))]]).filter(([,ids])=>ids.length)
+ if(!status.selection){root.innerHTML='<small>'+count+' ligas configuradas (sin selección de Backtesting)</small>';return}
+ const effective=new Set(pairs.flatMap(([,ids])=>ids))
+ root.innerHTML='<small><b class="'+(status.permitted&&effective.size?'pos':'neg')+'">'+effective.size+(effective.size===1?' liga ':' ligas ')+(status.permitted?(effective.size===1?'activa por Backtesting':'activas por Backtesting'):(effective.size===1?'guardada · permiso no disponible':'guardadas · permiso no disponible'))+'</b> · '+count+' ligas base</small><details><summary>Ver selección vigente por mercado</summary>'+(pairs.map(([m,ids])=>'<p><b>'+esc(labels[m]||m)+'</b> · '+ids.length+' ligas<br>'+ids.map(id=>esc(btScopeName(id))).join(' · ')+'</p>').join('')||'<small>Ninguna combinación coincide con las reglas actuales.</small>')+'<small>Las ligas base se conservan para volver a evaluar o restaurar en Backtesting. La selección limita nuevas señales; los demás filtros del bot siguen aplicándose.</small></details>'
+}
+function btScopeRecoveryDraft(r,key,recovery){
+ const eligible=new Set(btScopePairs(r).filter(g=>g.n>=recovery.min&&g.net>0&&g.yield>=recovery.y-1e-9&&g.profit>=recovery.profit-1e-9).map(g=>g.key))
+ return {key,min:recovery.min,y:recovery.y,profit:recovery.profit,keys:new Set(recovery.keys.filter(k=>eligible.has(k)))}
+}
+function btScopeSelector(root,r,b,range,draft,scope,getCurrent,onSaved,onStale){
  const groups=btScopePairs(r),unit=esc(r.unit),existing=btScopeKeys(scope?.selection)
  if(!groups.length){root.innerHTML='<h3>Ligas y mercados rentables</h3><p>No hay señales simuladas en este periodo para seleccionar.</p>';return}
  const active=groups.filter(g=>existing.has(g.key))
@@ -3623,12 +3638,20 @@ function btScopeSelector(root,r,b,range,draft,scope,getCurrent,onSaved){
   try{
    const saved=await request('rest/v1/rpc/sc_bt_league_scope',{target:b.id,operation:'apply',first_day:range.first_day,last_day:range.last_day,house:range.house??'',snapshot:r.league_snapshot,signature:r.league_scope.signature,expected_revision:status.revision,selected:chosen.map(g=>({lid:g.lid,market:g.market})),min_sample:draft.min,min_yield:draft.y})
    if(!root.isConnected)return
+   const nowActive=btScopeKeys(saved?.selection)
+   if(!saved?.permitted||Number(saved.revision)<=Number(status.revision)||nowActive.size!==chosen.length||chosen.some(g=>!nowActive.has(g.key)))throw Error('No se pudo confirmar la selección guardada. Actualiza el bot antes de volver a aplicar.')
    onSaved(saved);msg.textContent='Selección aplicada. '+(saved.expired_unsent? saved.expired_unsent+' alertas no enviadas excluidas. ':'')+'Solo se registrarán nuevas señales de las combinaciones guardadas.'
-   const nowActive=btScopeKeys(saved.selection)
    existing.clear();for(const k of nowActive)existing.add(k)
    draft.keys=new Set(nowActive)
    refresh()
-  }catch(e){if(root.isConnected)msg.textContent=e.message||'No se pudo confirmar el cambio. Actualiza y vuelve a ejecutar la prueba.'}
+  }catch(e){
+   if(root.isConnected){
+    if(typeof onStale==='function'&&String(e?.message||'').includes('Los datos del backtesting cambiaron')){
+     msg.textContent='El informe cambió; no se guardó. Actualizando para que revises y confirmes otra vez…'
+     await onStale({min:draft.min,y:draft.y,profit:draft.profit,keys:chosen.map(g=>g.key)})
+    }else msg.textContent=e.message||'No se pudo confirmar el cambio. Actualiza y vuelve a ejecutar la prueba.'
+   }
+  }
   finally{busy=false;if(root.isConnected)updatePreview()}
  }
  apply.onclick=()=>{if(!busy&&readFilters())return saveSelection(groups.filter(g=>draft.keys.has(g.key)&&eligible(g)))}
@@ -4898,7 +4921,7 @@ function mountWindowPrecision(root,b,lookup=payload=>request('rest/v1/rpc/sc_pre
 
 
 
-function backtestPanel(b){
+function backtestPanel(b,onScope=()=>{},loadScope=()=>request('rest/v1/rpc/sc_bt_league_scope',{target:b.id,operation:'get'})){
 // Table Poisson uses the same captured-history RPC; model keys are assigned server-side.
 const today=date(Date.now()),initial=date(Date.now()-29*86400000)
 $('detail').innerHTML='<section><em>BACKTESTING</em><p>Prueba las reglas actuales del bot con los partidos finalizados de las ligas elegidas, incluso si se jugaron antes de crearlo.</p>'+(b.model===tablePoissonModel?'<p><small>Poisson de tablas: sólo se evalúan capturas propias de esta ventana registradas antes del inicio del partido. El historial empieza al habilitar el modelo; no se reconstruyen señales antiguas con resultados actuales.</small></p>':'')+'<small>'+methodName(b)+' · '+timing(b)+' · Stake '+fmt(b.stake)+' '+esc(b.stake_unit)+'</small><form id=btForm><label>Casa de apuestas<select name=house id=btHouse><option value="">Mejor cuota disponible</option></select></label><small id=houseNote>Se usará la casa configurada en tu bot. Puedes seleccionar otra para comparar.</small><div class=btDates><label>Desde<input type=date name=first_day required max="'+today+'" value="'+initial+'"></label><label>Hasta<input type=date name=last_day required max="'+today+'" value="'+today+'"></label></div><label style="margin:16px 0 4px;color:#efc671"><input type=checkbox id=btSearch '+(b.canYield?'':'disabled')+'> '+(b.canYield?'':'🔒 ')+'Filtro rentable premium</label><small>Prueba hasta 4,100 combinaciones de muestra y yield por liga. Solo simulación, sin cambios en el bot.</small><button class=on>Ejecutar backtesting</button></form><p><small>Fechas de inicio del partido en Aguascalientes. Se cuenta la primera señal válida por partido y selección. No envía alertas ni modifica el historial.</small></p><div id=btScopeState></div><div id=btEvFilterState></div><div id=btBandsControl></div></section><div id=btReport aria-live=polite></div>'
@@ -4928,6 +4951,7 @@ if(b.canCopilot){
 function updateCopilotSeed(s){copilotSeedRevision++;copilotSeedBacktestStatus(copilotSeedState,b,s)}
 function drawScope(){
  if(!scopeState.isConnected||!scopeStatus)return
+ onScope(scopeStatus)
  const keys=btScopeKeys(scopeStatus.selection)
  if(!scopeStatus.permitted&&!keys.size){scopeState.innerHTML='';return}
  scopeState.innerHTML=keys.size?'<div class="btScopeState"><strong class=pos>Selección de ligas activa</strong><p>'+keys.size+' combinaciones · '+btScopeFormat(scopeStatus.selection)+'</p><small>La prueba base incluye todas las ligas originales, para que puedas volver a evaluarlas. La selección limita las nuevas señales y excluye del envío las alertas pendientes fuera del alcance. Conserva el historial.</small><details><summary>Ver ligas activas</summary>'+Object.entries(scopeStatus.selection).map(([m,ids])=>'<p><b>'+esc(labels[m]||m)+'</b><br>'+ids.map(id=>esc(btScopeName(id))).join(' · ')+'</p>').join('')+'</details>'+(scopeStatus.source?'<small>Periodo de origen: '+esc(scopeStatus.source.first_day)+' — '+esc(scopeStatus.source.last_day)+' · Muestra mínima '+scopeStatus.source.min_sample+' · Yield mínimo '+fmt(scopeStatus.source.min_yield)+'%</small>':'')+'<button type=button data-scope-reset style="width:100%;margin:8px 0">Restaurar todas las ligas originales</button><small data-scope-status role=status></small></div>':'<small>Tras ejecutar la prueba podrás seleccionar las ligas y mercados rentables. No se cambia el bot automáticamente.</small>'
@@ -4941,10 +4965,10 @@ function drawScope(){
   }catch(e){note.textContent=e.message;reset.disabled=false}
  }
 }
-request('rest/v1/rpc/sc_bt_league_scope',{target:b.id,operation:'get'}).then(s=>{if(scopeState.isConnected&&(!scopeStatus||Number(s.revision)>Number(scopeStatus.revision))){scopeStatus=s;drawScope()}}).catch(()=>{if(scopeState.isConnected&&b.access?.league_profit&&b.access?.league_mutes)scopeState.textContent='No se pudo consultar la selección de ligas.'})
+loadScope().then(s=>{if(scopeState.isConnected&&(!scopeStatus||Number(s.revision)>Number(scopeStatus.revision))){scopeStatus=s;drawScope()}}).catch(()=>{if(scopeState.isConnected&&b.access?.league_profit&&b.access?.league_mutes)scopeState.textContent='No se pudo consultar la selección de ligas.'})
 const settings={period:'day',n:b.mute_sample??50,y:b.mute_yield??3,wait:b.mute_wait??true}
 const trainerRegistry=new Map(),predictiveRegistry=new Map()
-async function run(page,range){
+async function run(page,range,recovery=null){
 setBandSeed(null,null)
 evBacktest=null
 drawEvFilter()
@@ -4968,10 +4992,19 @@ if(b.canCopilot)copilotSeedBacktestAction($('btCopilotSeed'),b,result,range,upda
 if(b.canEvFilter&&b.model!==pureFrequency)renderEvFilterBacktestAction($('btEvSeed'),b,result,range,()=>evFilterStatus,s=>{evFilterStatus=s;drawEvFilter()})
 if(b.canEvFilter&&b.model!==pureFrequency)setBandSeed.renderAction($('btProbSeed'),'prob',result,range)
 if(b.canEvFilter)setBandSeed.renderAction($('btOddsSeed'),'odds',result,range)
+if(recovery&&!result.league_scope?.permitted){const note=document.createElement('p');note.setAttribute('role','status');note.textContent='No se guardó la selección. La selección de ligas no está disponible para este informe.';out.prepend(note)}
 if(result.league_scope?.permitted){
  const key=[range.first_day,range.last_day,range.house,result.league_snapshot].join('|')
- if(!draft||draft.key!==key)draft={key,min:Number(scopeStatus.source?.min_sample??10),y:Number(scopeStatus.source?.min_yield??0),profit:0,keys:btScopeKeys(scopeStatus.selection)}
- btScopeSelector($('btLeagueScope'),result,b,range,draft,scopeStatus,()=>scopeStatus,s=>{scopeStatus=s;drawScope()})
+ if(recovery)draft=btScopeRecoveryDraft(result,key,recovery)
+ else if(!draft||draft.key!==key)draft={key,min:Number(scopeStatus.source?.min_sample??10),y:Number(scopeStatus.source?.min_yield??0),profit:0,keys:btScopeKeys(scopeStatus.selection)}
+ const selector=$('btLeagueScope')
+ btScopeSelector(selector,result,b,range,draft,scopeStatus,()=>scopeStatus,s=>{scopeStatus=s;drawScope()},again=>run(0,range,again))
+ if(recovery){
+  const kept=draft.keys.size,dropped=recovery.keys.length-kept
+  const note=document.createElement('p');note.setAttribute('role','status');note.className='neg'
+  note.textContent='El informe anterior cambió y NO se guardó. Informe actualizado: '+kept+' combinaciones de tu selección anterior conservadas'+(dropped>0?' · '+dropped+' ya no cumplen o no aparecen':'')+'. Revisa los resultados y pulsa Aplicar ligas seleccionadas al bot para confirmar de nuevo.'
+  selector.prepend(note)
+ }
 }
 if(search)launchPremiumSearch($('btSearchReport'),result,()=>seq===n)
 try{btAnalytics(result,b,settings)}catch(err){if($('btAnalytics'))$('btAnalytics').textContent='No se pudo calcular el análisis ampliado.';console.error(err)}
@@ -5077,11 +5110,18 @@ update()
 function botStatusBadge(active){return '<span class="botStatus '+(active?'isActive':'isPaused')+'">'+(active?'ACTIVO':'PAUSADO')+'</span>'}
 function review(b,ps,view='next'){
 reviewing={id:b.id,view}
-app.innerHTML='<button id=returnBots>← Mis bots</button><section>'+botStatusBadge(b.active)+'<h2>'+esc(b.name)+'</h2><small>'+b.leagues.length+' ligas · '+b.markets.map(m=>labels[m]).join(' · ')+'</small><p>'+methodName(b)+' · '+timing(b)+'</p><small>Cuotas · '+esc(bookmakerName(b))+'</small>'+muteControl()+'</section><nav id=reviewNav><button data-view=past>Historial</button><button data-view=next>Próximos</button><button data-view=possible>Posibles</button><button data-view=profit>Profit</button>'+(b.access?.league_profit?'<button data-view=leagueProfit>Por liga</button>':'')+'<button data-view=backtest>Backtesting</button></nav><div id=detail></div>'
+app.innerHTML='<button id=returnBots>← Mis bots</button><section>'+botStatusBadge(b.active)+'<h2>'+esc(b.name)+'</h2><div id=botActiveScope><small>'+b.leagues.length+' ligas base · Consultando selección…</small></div><small>'+b.markets.map(m=>esc(labels[m]||m)).join(' · ')+'</small><p>'+methodName(b)+' · '+timing(b)+'</p><small>Cuotas · '+esc(bookmakerName(b))+'</small>'+muteControl()+'</section><nav id=reviewNav><button data-view=past>Historial</button><button data-view=next>Próximos</button><button data-view=possible>Posibles</button><button data-view=profit>Profit</button>'+(b.access?.league_profit?'<button data-view=leagueProfit>Por liga</button>':'')+'<button data-view=backtest>Backtesting</button></nav><div id=detail></div>'
 bindMute(app,b)
 $('returnBots').onclick=()=>{reviewing=null;render('bots')}
 let viewRevision=0
 const owner=session?.email, reviewState=reviewing, reviewVersion=version
+const activeScopeRoot=$('botActiveScope')
+const scopeAlive=()=>reviewing===reviewState&&version===reviewVersion&&session?.email===owner&&activeScopeRoot.isConnected
+let currentScope=null
+const acceptScope=s=>{if(scopeAlive()&&s&&typeof s.permitted==='boolean'&&(!currentScope||Number(s.revision)>=Number(currentScope.revision))){currentScope=s;btScopeBotSummary(activeScopeRoot,b,s)}}
+const scopeRequest=request('rest/v1/rpc/sc_bt_league_scope',{target:b.id,operation:'get'})
+scopeRequest.then(acceptScope).catch(()=>{if(scopeAlive()&&!currentScope)activeScopeRoot.innerHTML='<small>'+b.leagues.length+' ligas base · No se pudo consultar la selección activa</small>'})
+const readScope=()=>currentScope?Promise.resolve(currentScope):scopeRequest
 function show(which){
 const revision=++viewRevision
 if(which==='leagueProfit'&&!b.access?.league_profit)which='profit'
@@ -5089,7 +5129,7 @@ reviewing.view=which
 for(const btn of $('reviewNav').children)btn.className=btn.dataset.view===which?'on':''
 if(which==='profit')return profitPanel(b,ps)
 if(which==='leagueProfit')return leagueProfitPanel(b,ps)
-if(which==='backtest')return backtestPanel(b)
+if(which==='backtest')return backtestPanel(b,acceptScope,readScope)
 if(which==='possible'){
  const root=$('detail')
  return possiblePanel(root,b,()=>revision===viewRevision&&reviewing===reviewState&&version===reviewVersion&&session?.email===owner&&root.isConnected,()=>render('bots'))
@@ -5734,7 +5774,7 @@ async function botList(v){
  }
 for(let b of bs){
 let ps=all.filter(x=>x.bot===b.id),el=document.createElement('article'),needsSelection=!allowMultiple&&b.markets.length!==1,needsPermission=botNeedsPermission(b,access),activeLimit=!b.active&&activeCount>=capacity.bot_limit
-el.innerHTML='<div class=botStateLine>'+botStatusBadge(b.active)+'<em>'+b.leagues.length+' LIGAS</em></div><h2>'+esc(b.name)+'</h2><p>'+methodName(b)+' · '+timing(b)+'</p><small>Cuotas · '+esc(bookmakerName(b))+' · Stake '+fmt(b.stake)+' '+esc(b.stake_unit)+'</small>'+marketBreakdown(b,ps,b.stake,b.stake_unit,false)+(b.auto_mute?'<p>Filtro Premium · '+b.mute_sample+' picks · Yield mínimo '+b.mute_yield+'%</p>':'')+(b.muted_leagues?.length?'<p>🔕 Telegram · '+b.muted_leagues.length+' ligas silenciadas</p>':'')+(needsSelection?'<p class=neg>Elige una sola selección en Editar para poder activar este bot. Tu historial se conserva.</p>':'')+(needsPermission?'<p class=neg>Permiso retirado · Edita la estrategia antes de activar. Tu historial se conserva.</p>':'')+(activeLimit?'<small>Límite de bots activos alcanzado. Pausa otro bot para activarlo.</small>':'')+'<button class="reviewButton on">Revisar bot</button><div class=row><button>Editar</button><button>'+(b.active?'Pausar':'Activar')+'</button></div>'+muteControl()+'<button type=button class=removeBot>Eliminar bot</button>'
+el.innerHTML='<div class=botStateLine>'+botStatusBadge(b.active)+'<em>'+b.leagues.length+' LIGAS BASE</em></div><h2>'+esc(b.name)+'</h2><p>'+methodName(b)+' · '+timing(b)+'</p><small>Cuotas · '+esc(bookmakerName(b))+' · Stake '+fmt(b.stake)+' '+esc(b.stake_unit)+'</small>'+marketBreakdown(b,ps,b.stake,b.stake_unit,false)+(b.auto_mute?'<p>Filtro Premium · '+b.mute_sample+' picks · Yield mínimo '+b.mute_yield+'%</p>':'')+(b.muted_leagues?.length?'<p>🔕 Telegram · '+b.muted_leagues.length+' ligas silenciadas</p>':'')+(needsSelection?'<p class=neg>Elige una sola selección en Editar para poder activar este bot. Tu historial se conserva.</p>':'')+(needsPermission?'<p class=neg>Permiso retirado · Edita la estrategia antes de activar. Tu historial se conserva.</p>':'')+(activeLimit?'<small>Límite de bots activos alcanzado. Pausa otro bot para activarlo.</small>':'')+'<button class="reviewButton on">Revisar bot</button><div class=row><button>Editar</button><button>'+(b.active?'Pausar':'Activar')+'</button></div>'+muteControl()+'<button type=button class=removeBot>Eliminar bot</button>'
 const [openBot,editBot,toggleBot]=el.querySelectorAll('button'),remove=el.querySelector('.removeBot')
 const card={bot:b,node:el}
 cards.push(card)
@@ -5987,8 +6027,15 @@ const leagueGroupButtons=leagueGroups.map(([key,label])=>{const n=leagueGroupRow
 let checks=(k,arr)=>'<div class=grid>'+arr.map(([id,n])=>'<label><input type=checkbox name='+k+' value="'+id+'" '+(b[k]?.includes(id)?'checked':'')+'>'+esc(n)+'</label>').join('')+'</div>'
 app.innerHTML='<form id=editor><section><h2>'+(b.id?'Editar':'Crear')+' bot</h2>'+(!b.id?'<div class=botPauseNotice>'+botStatusBadge(false)+'<small>Se guardará pausado. Actívalo manualmente cuando esté listo.</small></div>':'')+'<label>Nombre<input required name=name maxlength=70 value="'+esc(b.name)+'"></label><label>Método de análisis<select name=model><optgroup label="Modelos Poisson">'+availableBotModels(allowConsensus,access.table_poisson_ready,b.model)+'</optgroup><optgroup label="Frecuencias"><option value="frequency_pure_v1" '+(allowFrequency?'':'disabled')+'>'+(!allowFrequency?'🔒 ':'')+'Frecuencia pura · sin Poisson</option><option value="frequency_bayes_v1" '+(allowFrequency?'':'disabled')+'>'+(!allowFrequency?'🔒 ':'')+'Frecuencia bayesiana</option></optgroup></select></label><small id=modelHelp></small><div id=poissonWindowBox style="margin-top:14px"><label>Ventana histórica Poisson<select name=poisson_window><option value="0">Temporada actual (predeterminado)</option><option value="5">Últimos 5 partidos · local en casa / visitante fuera</option><option value="10">Últimos 10 partidos · local en casa / visitante fuera</option><option value="15">Últimos 15 partidos · local en casa / visitante fuera</option></select></label><small id=windowHelp></small></div><label style="margin-top:18px"><input type=checkbox name=telegram_muted '+(b.telegram_muted?'checked':'')+'> Silenciar Telegram</label><small>El bot activo guarda señales, Profit y CLV sin enviar avisos. Al quitar el silencio solo recibirás señales nuevas.</small><label style="margin-top:18px">Casa de apuestas<select name=bookmaker id=botHouse><option value="">Mejor cuota de todas las casas</option></select></label><small id=botHouseHelp>Consultando casas disponibles…</small>'+selectionControls(b,allowMultiple)+
 [['p','Probabilidad (%)',55,100],['o','Cuota decimal',1.01,100],['e','EV (%)',0,1000]].map(([k,n,l,h])=>'<div '+(k==='o'?'':'data-predictive')+'><p>'+n+'</p><div class=row>'+['min','max'].map((x,i)=>'<label>'+(i?'Máximo':'Mínimo')+'<input required type=number step=any name='+k+x+' value="'+(b[k+x]??(i?h:l))+'"></label>').join('')+'</div>'+(k==='e'?'<div class=row><button type=button data-ev-sign=emin>Cambiar signo mínimo</button><button type=button data-ev-sign=emax>Cambiar signo máximo</button></div><small>EV negativo: pérdida esperada según el modelo.</small>':'')+'</div>').join('')+
-'<label>Posición de cuota en cada mercado<select name=mode><option value=all>Todas, incluido el empate intermedio</option><option value=both>Ambas (menor y mayor)</option><option value=min>Solo la menor</option><option value=max>Solo la mayor</option></select></label><small>Se compara la cuota de cada resultado dentro del mismo mercado, según la casa elegida.</small></section>'+(allowFrequency?frequencyPanel():'<section><h3>🔒 Frecuencias históricas</h3><small>Solicita este permiso al administrador para usar las frecuencias.</small></section>')+timingControls(b,checks)+'<section id=leagueSelector><div class=row><h2>Ligas</h2><button type=button id=toggle>'+(currentLeagues.length<=leagueLimit?'Todas / ninguna':'Primeras '+leagueLimit+' / ninguna')+'</button></div><div class=leagueGroups>'+leagueGroupButtons+'</div><small>Europeas: países y federaciones UEFA. Elegir un grupo reemplaza la selección; el historial no cambia. Máximo '+leagueLimit+' ligas por bot.</small>'+(missingLeaguesErr?'<p id=leagueLoadWarn role=status aria-live="polite">No se pudieron cargar nombres de algunas ligas históricas; se muestran por identificador.</p>':'')+'<p id=leagueSelectionCount role=status></p><input type=search id=leagueFilter placeholder="Buscar liga o país" aria-label="Buscar liga o país"><details open><summary>Selección individual</summary><div id=leagueChoices>'+checks('leagues',editorLeagues.map(l=>[Number(l.id),l.country+' · '+l.name+(l.active===false?' (histórica/inactiva)':l.loaded?'':' (pendiente)')]))+'</div></details></section>'+yieldPanel(b,allowYield)+leagueMutePanel(allowLeagueMute)+'<div class=row><button type=button id=cancel>Cancelar</button><button class=on>Guardar bot</button></div><p id=err></p></form>'
-let f=$('editor');bindTiming(f,b);f.querySelectorAll('[data-ev-sign]').forEach(btn=>btn.onclick=()=>negateEvInput(f.elements[btn.dataset.evSign]))
+'<label>Posición de cuota en cada mercado<select name=mode><option value=all>Todas, incluido el empate intermedio</option><option value=both>Ambas (menor y mayor)</option><option value=min>Solo la menor</option><option value=max>Solo la mayor</option></select></label><small>Se compara la cuota de cada resultado dentro del mismo mercado, según la casa elegida.</small></section>'+(allowFrequency?frequencyPanel():'<section><h3>🔒 Frecuencias históricas</h3><small>Solicita este permiso al administrador para usar las frecuencias.</small></section>')+timingControls(b,checks)+'<section id=leagueSelector><div class=row><h2>Ligas base</h2><button type=button id=toggle>'+(currentLeagues.length<=leagueLimit?'Todas / ninguna':'Primeras '+leagueLimit+' / ninguna')+'</button></div><div class=leagueGroups>'+leagueGroupButtons+'</div>'+(b.id?'<div id=editorActiveScope><small>Estas son las ligas originales para reevaluar; la selección activa de Backtesting es independiente.</small></div>':'')+'<small>Europeas: países y federaciones UEFA. Elegir un grupo reemplaza la selección; el historial no cambia. Máximo '+leagueLimit+' ligas por bot.</small>'+(missingLeaguesErr?'<p id=leagueLoadWarn role=status aria-live="polite">No se pudieron cargar nombres de algunas ligas históricas; se muestran por identificador.</p>':'')+'<p id=leagueSelectionCount role=status></p><input type=search id=leagueFilter placeholder="Buscar liga o país" aria-label="Buscar liga o país"><details open><summary>Selección individual</summary><div id=leagueChoices>'+checks('leagues',editorLeagues.map(l=>[Number(l.id),l.country+' · '+l.name+(l.active===false?' (histórica/inactiva)':l.loaded?'':' (pendiente)')]))+'</div></details></section>'+yieldPanel(b,allowYield)+leagueMutePanel(allowLeagueMute)+'<div class=row><button type=button id=cancel>Cancelar</button><button class=on>Guardar bot</button></div><p id=err></p></form>'
+let f=$('editor');bindTiming(f,b);
+if(b.id&&access.league_profit===true&&allowLeagueMute){
+ const scopeRoot=$('editorActiveScope')
+ request('rest/v1/rpc/sc_bt_league_scope',{target:b.id,operation:'get'}).then(s=>{
+  if(tab==='edit'&&version===editVersion&&scopeRoot?.isConnected)btScopeBotSummary(scopeRoot,b,s)
+ }).catch(()=>{if(tab==='edit'&&version===editVersion&&scopeRoot?.isConnected)scopeRoot.innerHTML='<small>No se pudo consultar la selección activa. Las casillas inferiores son las ligas base.</small>'})
+}
+f.querySelectorAll('[data-ev-sign]').forEach(btn=>btn.onclick=()=>negateEvInput(f.elements[btn.dataset.evSign]))
 const houseField=f.elements.bookmaker,houseHint=$('botHouseHelp')
 const updateHouseHint=()=>{houseHint.textContent=houseField.value?'Solo se usan cuotas vigentes de '+houseField.value+'. Si no están disponibles, el bot espera.':'Se usa la cuota más alta disponible para cada selección.'}
 houseField.onchange=updateHouseHint
