@@ -202,6 +202,14 @@ jobs:
           PGPASSWORD=test createdb -h 127.0.0.1 -p 5432 -U postgres test
           python3 scripts/test-pg17-behavioral.py
 
+      - name: Verify exact Backtesting lazy frequency result parity and rollback (#148)
+        env:
+          PGPASSWORD: test
+        run: |
+          createdb -h 127.0.0.1 -p 5432 -U postgres backtest_lazy_test
+          psql -X -h 127.0.0.1 -p 5432 -U postgres -d backtest_lazy_test -v ON_ERROR_STOP=1 -f tests/backtest-lazy-frequency.sql
+          dropdb -h 127.0.0.1 -p 5432 -U postgres backtest_lazy_test
+
   match-stats-stage2-pg17:
     runs-on: ubuntu-latest
     services:
