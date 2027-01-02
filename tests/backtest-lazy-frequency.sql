@@ -136,7 +136,7 @@ from pg_proc p where p.oid='public.sc_backtest_prices(uuid,date,date,text,intege
 \ir ../docs/proposals/backtest-timeout-one-minute.sql
 \ir ../docs/proposals/backtest-timeout-one-minute.sql
 
-do $ declare c record; v jsonb;
+do $$ declare c record; v jsonb;
 begin
  assert exists(select from before_timeout b, pg_proc p
    where p.oid='public.sc_backtest_prices(uuid,date,date,text,integer)'::regprocedure
@@ -150,14 +150,14 @@ begin
   v:=public.sc_backtest_prices(c.id,'2026-01-12','2026-01-12',c.house,c.page);
   assert v is not distinct from c.value,'timeout adjustment changed the result';
  end loop;
-end $;
+end $$;
 \ir ../docs/proposals/backtest-timeout-one-minute-rollback.sql
-do $ begin
+do $$ begin
  assert exists(select from before_timeout b, pg_proc p
    where p.oid='public.sc_backtest_prices(uuid,date,date,text,integer)'::regprocedure
    and b.invariant=to_jsonb(p)-'proconfig' and p.proconfig=b.proconfig),
    'timeout rollback must restore exact catalog fields';
-end $;
+end $$;
 
 \ir ../docs/proposals/backtest-lazy-frequency-rollback.sql
 do $$ declare c record; v jsonb;
