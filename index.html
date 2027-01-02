@@ -3612,17 +3612,18 @@ function btScopeSelector(root,r,b,range,draft,scope,getCurrent,onSaved){
  for(const e of [min,y,profit])e.oninput=()=>{if(readFilters())refresh()}
  root.querySelector('[data-scope-all]').onclick=()=>{if(readFilters()){draft.keys=new Set(groups.filter(eligible).map(g=>g.key));refresh()}}
  root.querySelector('[data-scope-none]').onclick=()=>{draft.keys.clear();if(readFilters())refresh()}
- async function saveSelection(chosen){
+ async function saveSelection(chosen,allEligible=false){
   if(busy||!root.isConnected||!chosen.length||chosen.length>700)return
   const status=getCurrent()
   if(!status?.permitted||!r.league_snapshot||status.signature!==r.league_scope?.signature){msg.textContent='Las reglas cambiaron. Ejecuta de nuevo la prueba.';return}
   const houseChanged=(r.house||null)!==(b.bookmaker||null)
-  if(!confirm('¿Aplicar '+chosen.length+' combinaciones de liga y mercado a «'+b.name+'»?\n\nLa selección sustituirá cualquier filtro anterior. Solo se registrarán nuevas señales de estas combinaciones. Se conservarán el historial y las ligas originales. '+(houseChanged?'La casa de la simulación difiere de la del bot. No se cambiará su casa de apuestas. ':'' )+'La rentabilidad histórica no garantiza resultados futuros.'))return
+  const leagueCount=new Set(chosen.map(g=>g.lid)).size
+  if(!confirm('¿Guardar '+(allEligible?'todas las combinaciones rentables que cumplen los filtros de esta prueba':'las combinaciones seleccionadas manualmente')+' en «'+b.name+'»?\n\n'+chosen.length+' combinaciones de liga y mercado · '+leagueCount+' ligas. La selección sustituirá cualquier filtro anterior. Solo se registrarán nuevas señales de estas combinaciones. Las alertas pendientes de envío fuera de la nueva selección quedarán excluidas del envío. Se conservarán las señales ya registradas, el historial y las ligas originales. '+(houseChanged?'La casa de la simulación difiere de la del bot. No se cambiará su casa de apuestas. ':'' )+'La rentabilidad histórica no garantiza resultados futuros.'))return
   busy=true;apply.disabled=use.disabled=true;msg.textContent='Verificando el backtesting y guardando…'
   try{
    const saved=await request('rest/v1/rpc/sc_bt_league_scope',{target:b.id,operation:'apply',first_day:range.first_day,last_day:range.last_day,house:range.house??'',snapshot:r.league_snapshot,signature:r.league_scope.signature,expected_revision:status.revision,selected:chosen.map(g=>({lid:g.lid,market:g.market})),min_sample:draft.min,min_yield:draft.y})
    if(!root.isConnected)return
-   onSaved(saved);msg.textContent='Selección aplicada. '+(saved.expired_unsent? saved.expired_unsent+' alertas no enviadas excluidas. ':'')+'Solo se filtrarán señales nuevas.'
+   onSaved(saved);msg.textContent='Selección aplicada. '+(saved.expired_unsent? saved.expired_unsent+' alertas no enviadas excluidas. ':'')+'Solo se registrarán nuevas señales de las combinaciones guardadas.'
    const nowActive=btScopeKeys(saved.selection)
    existing.clear();for(const k of nowActive)existing.add(k)
    draft.keys=new Set(nowActive)
@@ -3631,7 +3632,7 @@ function btScopeSelector(root,r,b,range,draft,scope,getCurrent,onSaved){
   finally{busy=false;if(root.isConnected)updatePreview()}
  }
  apply.onclick=()=>{if(!busy&&readFilters())return saveSelection(groups.filter(g=>draft.keys.has(g.key)&&eligible(g)))}
- use.onclick=()=>{if(!busy&&readFilters())return saveSelection(groups.filter(eligible))}
+ use.onclick=()=>{if(!busy&&readFilters())return saveSelection(groups.filter(eligible),true)}
  refresh()
 }
 
@@ -4929,7 +4930,7 @@ function drawScope(){
  if(!scopeState.isConnected||!scopeStatus)return
  const keys=btScopeKeys(scopeStatus.selection)
  if(!scopeStatus.permitted&&!keys.size){scopeState.innerHTML='';return}
- scopeState.innerHTML=keys.size?'<div class="btScopeState"><strong class=pos>Selección de ligas activa</strong><p>'+keys.size+' combinaciones · '+btScopeFormat(scopeStatus.selection)+'</p><small>La prueba base incluye todas las ligas originales, para que puedas volver a evaluarlas. La aplicación del filtro afecta solo las nuevas señales.</small><details><summary>Ver ligas activas</summary>'+Object.entries(scopeStatus.selection).map(([m,ids])=>'<p><b>'+esc(labels[m]||m)+'</b><br>'+ids.map(id=>esc(btScopeName(id))).join(' · ')+'</p>').join('')+'</details>'+(scopeStatus.source?'<small>Periodo de origen: '+esc(scopeStatus.source.first_day)+' — '+esc(scopeStatus.source.last_day)+' · Muestra mínima '+scopeStatus.source.min_sample+' · Yield mínimo '+fmt(scopeStatus.source.min_yield)+'%</small>':'')+'<button type=button data-scope-reset style="width:100%;margin:8px 0">Restaurar todas las ligas originales</button><small data-scope-status role=status></small></div>':'<small>Tras ejecutar la prueba podrás seleccionar las ligas y mercados rentables. No se cambia el bot automáticamente.</small>'
+ scopeState.innerHTML=keys.size?'<div class="btScopeState"><strong class=pos>Selección de ligas activa</strong><p>'+keys.size+' combinaciones · '+btScopeFormat(scopeStatus.selection)+'</p><small>La prueba base incluye todas las ligas originales, para que puedas volver a evaluarlas. La selección limita las nuevas señales y excluye del envío las alertas pendientes fuera del alcance. Conserva el historial.</small><details><summary>Ver ligas activas</summary>'+Object.entries(scopeStatus.selection).map(([m,ids])=>'<p><b>'+esc(labels[m]||m)+'</b><br>'+ids.map(id=>esc(btScopeName(id))).join(' · ')+'</p>').join('')+'</details>'+(scopeStatus.source?'<small>Periodo de origen: '+esc(scopeStatus.source.first_day)+' — '+esc(scopeStatus.source.last_day)+' · Muestra mínima '+scopeStatus.source.min_sample+' · Yield mínimo '+fmt(scopeStatus.source.min_yield)+'%</small>':'')+'<button type=button data-scope-reset style="width:100%;margin:8px 0">Restaurar todas las ligas originales</button><small data-scope-status role=status></small></div>':'<small>Tras ejecutar la prueba podrás seleccionar las ligas y mercados rentables. No se cambia el bot automáticamente.</small>'
  const reset=scopeState.querySelector('[data-scope-reset]')
  if(reset)reset.onclick=async()=>{
   if(reset.disabled||!confirm('¿Restaurar todas las ligas y mercados originales de este bot? El historial se conservará.'))return
