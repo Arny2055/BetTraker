@@ -170,6 +170,17 @@ async function browserCheck(width){
  require(scopeCalls.length===1&&scopeCalls[0].url==='rest/v1/rpc/sc_bt_league_scope','Must use the existing league-scope save');
  require(JSON.stringify(scopeCalls[0].args.selected)===JSON.stringify([{lid:1,market:'O'}]),'Must not save the losing market of a profitable league');
  require(scopePanel.textContent.includes('Selección aplicada')&&scopePanel.querySelector('[data-scope-key="1|O"]').checked,'Saved selection visible');
+ const activeHost=document.createElement('section');scopePanel.before(activeHost);
+ btScopeBotSummary(activeHost,{leagues:[1,2,3],markets:['O','Y']},scope);
+ require(activeHost.textContent.includes('1 liga activa por Backtesting')&&activeHost.textContent.includes('3 ligas base'),'Confirmed active vs base league scope visible');
+ activeHost.querySelector('summary').click();
+ require(activeHost.scrollWidth<=activeHost.clientWidth+1&&document.documentElement.scrollWidth<=width+1,'Active scope summary overflow');
+ const recoveryPanel=document.createElement('section');scopePanel.after(recoveryPanel);
+ const recoveryCalls=[];let recovered=null;
+ window.request=(url,args)=>{recoveryCalls.push({url,args});return Promise.reject(Error('Los datos del backtesting cambiaron. Ejecuta de nuevo la simulación.'))};
+ btScopeSelector(recoveryPanel,scopeReport,{id:'demo',name:'Sintético'},period,{min:2,y:0,profit:0,keys:new Set(['1|O'])},scope,()=>scope,()=>{throw Error('Unexpected save')},args=>{recovered=args});
+ recoveryPanel.querySelector('[data-scope-apply]').click();await Promise.resolve();await Promise.resolve();
+ require(recoveryCalls.length===1&&recovered?.keys[0]==='1|O'&&recoveryPanel.textContent.includes('no se guardó'),'Snapshot conflict should preserve explicit selection and never retry a write');
  window.confirm=oldConfirm;
  // Real restricted renderer must not reveal controls.
  const restricted=document.createElement('div');
