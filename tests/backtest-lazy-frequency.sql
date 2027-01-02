@@ -128,6 +128,37 @@ begin
  raise notice 'Synthetic exact-normalization timing only: eager % ms, lazy % ms; not a production benchmark',round(eager_ms,2),round(lazy_ms,2);
 end $$;
 
+-- #148 follow-up: change only the RPC's timeout, after the lazy-reader patch.
+-- Compare every other catalog field (including implementation, ACL and owner).
+create temp table before_timeout as
+select to_jsonb(p) - 'proconfig' invariant, p.proconfig
+from pg_proc p where p.oid='public.sc_backtest_prices(uuid,date,date,text,integer)'::regprocedure;
+\ir ../docs/proposals/backtest-timeout-one-minute.sql
+\ir ../docs/proposals/backtest-timeout-one-minute.sql
+
+do $ declare c record; v jsonb;
+begin
+ assert exists(select from before_timeout b, pg_proc p
+   where p.oid='public.sc_backtest_prices(uuid,date,date,text,integer)'::regprocedure
+   and b.invariant=to_jsonb(p)-'proconfig'
+   and 'statement_timeout=25s'=any(b.proconfig)
+   and p.proconfig=array_replace(b.proconfig,'statement_timeout=25s','statement_timeout=60s')),
+   'only the function timeout may change';
+ assert not has_function_privilege('anon','public.sc_backtest_prices(uuid,date,date,text,integer)','execute');
+ for c in select distinct on (id) * from before_output where access='on' and house='A' and page=1 order by id loop
+  perform set_config('test.access',c.access,true);
+  v:=public.sc_backtest_prices(c.id,'2026-01-12','2026-01-12',c.house,c.page);
+  assert v is not distinct from c.value,'timeout adjustment changed the result';
+ end loop;
+end $;
+\ir ../docs/proposals/backtest-timeout-one-minute-rollback.sql
+do $ begin
+ assert exists(select from before_timeout b, pg_proc p
+   where p.oid='public.sc_backtest_prices(uuid,date,date,text,integer)'::regprocedure
+   and b.invariant=to_jsonb(p)-'proconfig' and p.proconfig=b.proconfig),
+   'timeout rollback must restore exact catalog fields';
+end $;
+
 \ir ../docs/proposals/backtest-lazy-frequency-rollback.sql
 do $$ declare c record; v jsonb;
 begin
@@ -141,4 +172,4 @@ begin
  end loop;
 end $$;
 rollback;
-\echo PASS #148: exact full JSONB parity, archive/local overlap, four windows, frequency rules, pagination, CLV, ACL, isolation, rollback
+\echo PASS #148: exact full JSONB parity, archive/local overlap, four windows, frequency rules, pagination, CLV, ACL, isolation, scoped timeout, rollback
