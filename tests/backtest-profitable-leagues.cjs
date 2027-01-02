@@ -23,7 +23,7 @@ function build(options={}){
   league_snapshot:'snapshot',league_scope:{signature:'signature'},...options.report}
  const draft={min:2,y:10,profit:0.5,keys:new Set(options.keys||[])}
  let current={permitted:true,revision:4,signature:'signature',selection:{},...options.status}
- const controls=new Map(),calls=[],confirmations=[],saved=[]
+ const controls=new Map(),calls=[],confirmations=[],saved=[],recovered=[]
  function node(key){
   if(!controls.has(key))controls.set(key,{value:key==='data-scope-min'?String(draft.min):key==='data-scope-yield'?String(draft.y):key==='data-scope-profit'?String(draft.profit):'',disabled:false,checkValidity(){return this.valid!==false},querySelectorAll(){return []}})
   return controls.get(key)
@@ -35,15 +35,15 @@ function build(options={}){
   confirm(message){confirmations.push(message);return options.cancel!==true},
   async request(endpoint,payload){
    calls.push({endpoint,payload:JSON.parse(JSON.stringify(payload))})
-   if(options.fail)throw Error('Conflict')
+   if(options.fail)throw Error(options.fail===true?'Conflict':options.fail)
    if(options.wait)await options.wait
    const selection={};for(const {lid,market} of payload.selected)(selection[market]??=[]).push(lid)
-   return {...current,revision:current.revision+1,selection,expired_unsent:0}
+   return {...current,revision:current.revision+1,selection:options.badResponse?{}:selection,expired_unsent:0}
   }
  }
  vm.createContext(ctx);vm.runInContext(source,ctx)
- ctx.btScopeSelector(root,report,base,range,draft,current,()=>current,s=>{saved.push(s);current=s})
- return {node,root,draft,calls,confirmations,saved,get status(){return current}}
+ ctx.btScopeSelector(root,report,base,range,draft,current,()=>current,s=>{saved.push(s);current=s},args=>{recovered.push(JSON.parse(JSON.stringify(args)))})
+ return {node,root,draft,calls,confirmations,saved,recovered,ctx,get status(){return current}}
 }
 async function run(){
  let h=build({keys:['101|O']})
@@ -108,6 +108,36 @@ async function run(){
  await h.node('data-scope-apply').onclick()
  assert.equal(h.calls.length,1)
  release();await pending;assert.equal(h.saved.length,1)
+ // Real snapshot conflict: fetch/review the new report, never retry a write.
+ h=build({fail:'Los datos del backtesting cambiaron. Ejecuta de nuevo la simulación.',keys:['101|O']})
+ await h.node('data-scope-apply').onclick()
+ assert.equal(h.calls.length,1);assert.equal(h.saved.length,0)
+ assert.deepEqual(h.recovered,[{min:2,y:10,profit:0.5,keys:['101|O']}])
+ assert.match(h.node('data-scope-msg').textContent,/no se guardó/)
+ const newReport={series:[[1,101,'O',1],[2,101,'O',-1],[3,102,'Y',1],[4,102,'Y',1]],total:4,stake:1}
+ const fresh=h.ctx.btScopeRecoveryDraft(newReport,'fresh',{min:2,y:10,profit:0.5,keys:['101|O','102|Y']})
+ assert.deepEqual([...fresh.keys],['102|Y'])
+ assert.equal(fresh.key,'fresh')
+ const noNew=h.ctx.btScopeRecoveryDraft(newReport,'fresh',{min:2,y:10,profit:0.5,keys:['101|O']})
+ assert.equal(noNew.keys.size,0,'must not add a different profitable league by itself')
+ const incomplete=h.ctx.btScopeRecoveryDraft({...newReport,total:5},'fresh',{min:2,y:10,profit:0.5,keys:['102|Y']})
+ assert.equal(incomplete.keys.size,0)
+ h=build({fail:'Conflict',keys:['101|O']})
+ await h.node('data-scope-apply').onclick()
+ assert.equal(h.recovered.length,0)
+ h=build({badResponse:true,keys:['101|O']})
+ await h.node('data-scope-apply').onclick()
+ assert.equal(h.saved.length,0);assert.match(h.node('data-scope-msg').textContent,/No se pudo confirmar/)
+ const host={isConnected:true,innerHTML:''}
+ h.ctx.btScopeBotSummary(host,{leagues:[101,102,103],markets:['O','Y']},{permitted:true,selection:{O:[101,101,999],Y:[101,102],N:[103]}})
+ assert.match(host.innerHTML,/2 ligas activas por Backtesting/)
+ assert.match(host.innerHTML,/3 ligas base/)
+ assert(!host.innerHTML.includes('Liga 999'))
+ assert(!host.innerHTML.includes('Liga 103'))
+ h.ctx.btScopeBotSummary(host,{leagues:[101,102,103],markets:['O']},{permitted:true,selection:null})
+ assert.match(host.innerHTML,/3 ligas configuradas/)
+ h.ctx.btScopeBotSummary(host,{leagues:[101,102,103],markets:['O']},{permitted:false,selection:{O:[101]}})
+ assert.match(host.innerHTML,/permiso no disponible/)
  console.log('Backtesting profitable league scope: OK')
 }
 run().catch(e=>{console.error(e);process.exitCode=1})
