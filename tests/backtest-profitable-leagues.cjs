@@ -51,6 +51,9 @@ async function run(){
  assert(!h.node('data-scope-use').disabled)
  await h.node('data-scope-use').onclick()
  assert.equal(h.confirmations.length,1)
+ assert.match(h.confirmations[0],/todas las combinaciones rentables que cumplen los filtros/)
+ assert.match(h.confirmations[0],/2 combinaciones de liga y mercado · 2 ligas/)
+ assert.match(h.confirmations[0],/alertas pendientes de envío fuera de la nueva selección quedarán excluidas del envío/)
  assert.equal(h.calls.length,1)
  assert.deepEqual(h.calls[0],{endpoint:'rest/v1/rpc/sc_bt_league_scope',payload:{
   target:'test-bot',operation:'apply',first_day:range.first_day,last_day:range.last_day,
@@ -67,8 +70,11 @@ async function run(){
  h=build({keys:['101|O']})
  await h.node('data-scope-apply').onclick()
  assert.deepEqual(h.calls[0].payload.selected,[{lid:101,market:'O'}])
+ assert.match(h.confirmations[0],/combinaciones seleccionadas manualmente/)
+ assert.match(h.confirmations[0],/alertas pendientes de envío fuera de la nueva selección quedarán excluidas del envío/)
  h=build({cancel:true,keys:['101|O']})
  await h.node('data-scope-use').onclick()
+ assert.match(h.confirmations[0],/alertas pendientes de envío fuera de la nueva selección quedarán excluidas del envío/)
  assert.equal(h.calls.length,0);assert.deepEqual([...h.draft.keys],['101|O'])
  h=build({status:{signature:'changed'}})
  await h.node('data-scope-use').onclick()
