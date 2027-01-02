@@ -3634,12 +3634,13 @@ function btScopeSelector(root,r,b,range,draft,scope,getCurrent,onSaved,onStale){
   const houseChanged=(r.house||null)!==(b.bookmaker||null)
   const leagueCount=new Set(chosen.map(g=>g.lid)).size
   if(!confirm('¿Guardar '+(allEligible?'todas las combinaciones rentables que cumplen los filtros de esta prueba':'las combinaciones seleccionadas manualmente')+' en «'+b.name+'»?\n\n'+chosen.length+' combinaciones de liga y mercado · '+leagueCount+' ligas. La selección sustituirá cualquier filtro anterior. Solo se registrarán nuevas señales de estas combinaciones. Las alertas pendientes de envío fuera de la nueva selección quedarán excluidas del envío. Se conservarán las señales ya registradas, el historial y las ligas originales. '+(houseChanged?'La casa de la simulación difiere de la del bot. No se cambiará su casa de apuestas. ':'' )+'La rentabilidad histórica no garantiza resultados futuros.'))return
+  const confirmed={min:draft.min,y:draft.y,profit:draft.profit,keys:chosen.map(g=>g.key)}
   busy=true;apply.disabled=use.disabled=true;msg.textContent='Verificando el backtesting y guardando…'
   try{
-   const saved=await request('rest/v1/rpc/sc_bt_league_scope',{target:b.id,operation:'apply',first_day:range.first_day,last_day:range.last_day,house:range.house??'',snapshot:r.league_snapshot,signature:r.league_scope.signature,expected_revision:status.revision,selected:chosen.map(g=>({lid:g.lid,market:g.market})),min_sample:draft.min,min_yield:draft.y})
+   const saved=await request('rest/v1/rpc/sc_bt_league_scope',{target:b.id,operation:'apply',first_day:range.first_day,last_day:range.last_day,house:range.house??'',snapshot:r.league_snapshot,signature:r.league_scope.signature,expected_revision:status.revision,selected:chosen.map(g=>({lid:g.lid,market:g.market})),min_sample:confirmed.min,min_yield:confirmed.y})
    if(!root.isConnected)return
    const nowActive=btScopeKeys(saved?.selection)
-   if(!saved?.permitted||Number(saved.revision)<=Number(status.revision)||nowActive.size!==chosen.length||chosen.some(g=>!nowActive.has(g.key)))throw Error('No se pudo confirmar la selección guardada. Actualiza el bot antes de volver a aplicar.')
+   if(!saved?.permitted||!Number.isFinite(Number(saved.revision))||Number(saved.revision)<=Number(status.revision)||nowActive.size!==chosen.length||chosen.some(g=>!nowActive.has(g.key)))throw Error('No se pudo confirmar la selección guardada. Actualiza el bot antes de volver a aplicar.')
    onSaved(saved);msg.textContent='Selección aplicada. '+(saved.expired_unsent? saved.expired_unsent+' alertas no enviadas excluidas. ':'')+'Solo se registrarán nuevas señales de las combinaciones guardadas.'
    existing.clear();for(const k of nowActive)existing.add(k)
    draft.keys=new Set(nowActive)
@@ -3648,7 +3649,7 @@ function btScopeSelector(root,r,b,range,draft,scope,getCurrent,onSaved,onStale){
    if(root.isConnected){
     if(typeof onStale==='function'&&String(e?.message||'').includes('Los datos del backtesting cambiaron')){
      msg.textContent='El informe cambió; no se guardó. Actualizando para que revises y confirmes otra vez…'
-     await onStale({min:draft.min,y:draft.y,profit:draft.profit,keys:chosen.map(g=>g.key)})
+     await onStale(confirmed)
     }else msg.textContent=e.message||'No se pudo confirmar el cambio. Actualiza y vuelve a ejecutar la prueba.'
    }
   }
@@ -5119,9 +5120,15 @@ const activeScopeRoot=$('botActiveScope')
 const scopeAlive=()=>reviewing===reviewState&&version===reviewVersion&&session?.email===owner&&activeScopeRoot.isConnected
 let currentScope=null
 const acceptScope=s=>{if(scopeAlive()&&s&&typeof s.permitted==='boolean'&&(!currentScope||Number(s.revision)>=Number(currentScope.revision))){currentScope=s;btScopeBotSummary(activeScopeRoot,b,s)}}
-const scopeRequest=request('rest/v1/rpc/sc_bt_league_scope',{target:b.id,operation:'get'})
-scopeRequest.then(acceptScope).catch(()=>{if(scopeAlive()&&!currentScope)activeScopeRoot.innerHTML='<small>'+b.leagues.length+' ligas base · No se pudo consultar la selección activa</small>'})
-const readScope=()=>currentScope?Promise.resolve(currentScope):scopeRequest
+let scopeRequest=null
+const readScope=()=>{
+ if(scopeRequest)return scopeRequest
+ scopeRequest=request('rest/v1/rpc/sc_bt_league_scope',{target:b.id,operation:'get'})
+ const pending=scopeRequest
+ pending.then(acceptScope).catch(()=>{if(scopeAlive()&&!currentScope)activeScopeRoot.innerHTML='<small>'+b.leagues.length+' ligas base · No se pudo consultar la selección activa</small>'}).finally(()=>{if(scopeRequest===pending)scopeRequest=null})
+ return pending
+}
+readScope()
 function show(which){
 const revision=++viewRevision
 if(which==='leagueProfit'&&!b.access?.league_profit)which='profit'
