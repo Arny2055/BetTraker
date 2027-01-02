@@ -26,12 +26,12 @@ create temp table all_history as
 select g.id fid,g.lid,g.kick,g.kick-interval '1 hour' observed,g.kick-interval '1 hour' seen,
   1 slot,m.market,0.63::numeric prob,1.8::numeric lo,2.1::numeric hi,2 cnt,'A'::text book,
   case m.market when 'O' then 2::numeric else 2.1::numeric end price,true in_window,
-  greatest(w.window,4)::bigint home_n,greatest(w.window,4)::bigint away_n,
+  greatest(w.form_window,4)::bigint home_n,greatest(w.form_window,4)::bigint away_n,
   case when g.id%9=0 then null else jsonb_build_object('version',2,'allow',case when g.id%2=0 then 'yes' else 'no' end,
      'nested',jsonb_build_object('x',7,'other',jsonb_build_array(null,1.250,'value','áéí')), 'raw',repeat('a',5000)) end frequency_snapshot,
-  scanner.model_history_key(w.model,w.window) model
+  scanner.model_history_key(w.model,w.form_window) model
 from public.sc_games g
-cross join (values ('cmp_poisson_v1',0),('cmp_poisson_v1',5),('cmp_poisson_v1',10),('cmp_poisson_v1',15),('frequency_pure_v1',0)) w(model,window)
+cross join (values ('cmp_poisson_v1',0),('cmp_poisson_v1',5),('cmp_poisson_v1',10),('cmp_poisson_v1',15),('frequency_pure_v1',0)) w(model,form_window)
 cross join (values ('O'),('Y')) m(market);
 
 insert into scanner.market_history
