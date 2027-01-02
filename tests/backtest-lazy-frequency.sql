@@ -208,6 +208,8 @@ select to_jsonb(p)-'proconfig' invariant,p.proconfig
 from pg_proc p where p.oid='public.sc_bt_league_scope(uuid,text,date,date,text,text,text,bigint,jsonb,integer,numeric)'::regprocedure;
 create temp table before_scope_backtest as
 select to_jsonb(p) invariant from pg_proc p where p.oid='public.sc_backtest_prices(uuid,date,date,text,integer)'::regprocedure;
+select set_config('test.uid','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',true);
+select set_config('test.access','on',true);
 create temp table scope_check as
 select id,to_jsonb(b) base,public.sc_backtest_prices(id,'2026-01-12','2026-01-12','A',0) report
 from public.sc_bots b where model='cmp_poisson_v1' and poisson_window=0 and frequency_rules='{}'::jsonb;
